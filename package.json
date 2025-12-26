@@ -1,0 +1,40 @@
+{
+  "name": "intellibooks-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Intellibooks Studio - AI-Powered Document Intelligence Platform",
+  "scripts": {
+    "build": "turbo build",
+    "dev": "turbo dev",
+    "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag -c blue,cyan,green,yellow \"pnpm dev:ui\" \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\"",
+    "dev:ui": "turbo dev --filter=@intellibooks/ui",
+    "dev:ws": "node scripts/run-python-service.js websocket",
+    "dev:agents": "node scripts/run-python-service.js agents",
+    "dev:rag": "node scripts/run-python-service.js rag",
+    "dev:rbac": "turbo dev --filter=@intellibooks/rbac-service",
+    "dev:mcp": "turbo dev --filter=./mcp-servers/*",
+    "lint": "turbo lint",
+    "test": "turbo test",
+    "test:contract": "turbo test:contract",
+    "typecheck": "turbo typecheck",
+    "clean": "turbo clean",
+    "format": "prettier --write \"**/*.{ts,tsx,md,json}\"",
+    "docker:up": "docker-compose -f infrastructure/docker/docker-compose.yml up -d",
+    "docker:down": "docker-compose -f infrastructure/docker/docker-compose.yml down",
+    "db:migrate": "cd packages/database && alembic upgrade head",
+    "db:seed": "cd packages/database && python -m src.seed"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "prettier": "^3.2.0",
+    "turbo": "^2.0.0",
+    "typescript": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "packageManager": "pnpm@8.15.0",
+  "dependencies": {
+    "pnpm": "^10.26.1"
+  }
+}
