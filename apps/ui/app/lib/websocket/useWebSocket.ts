@@ -78,8 +78,15 @@ export function useWebSocket(config: WebSocketConfig) {
       };
 
       ws.onerror = (event) => {
-        setStatus("error");
-        setError("WebSocket connection error");
+        // Only set error status if we've exhausted reconnect attempts
+        // This prevents showing error during normal reconnection flow
+        if (reconnectAttemptsRef.current >= maxReconnectAttempts - 1) {
+          setStatus("error");
+          setError("WebSocket connection error - please refresh the page");
+        } else {
+          // Just set to connecting during reconnect attempts
+          setStatus("connecting");
+        }
         callbacksRef.current.onError?.(event);
       };
 

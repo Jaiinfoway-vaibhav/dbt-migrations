@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 import uuid
 import aiofiles
 import os
+import time
 from pathlib import Path
 
 from ..config import get_settings
@@ -92,14 +93,33 @@ class TextAnalysisRequest(BaseModel):
     options: Optional[Dict[str, Any]] = None
 
 
+# Track processing stats
+processing_stats = {
+    "total_tasks": 0,
+    "successful_tasks": 0,
+    "failed_tasks": 0,
+    "total_processing_time_ms": 0,
+}
+
+
 # Endpoints
+@app.get("/health")
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint."""
+    agent_count = sum(1 for a in [transcription_agent, translation_agent, summarization_agent, intent_agent, keyword_agent] if a)
+    avg_response_time = "N/A"
+    if processing_stats["total_tasks"] > 0:
+        avg_ms = processing_stats["total_processing_time_ms"] / processing_stats["total_tasks"]
+        avg_response_time = f"{avg_ms:.0f}ms" if avg_ms < 1000 else f"{avg_ms/1000:.1f}s"
+
     return {
         "status": "healthy",
         "service": "agent-service",
         "version": "1.0.0",
+        "active_agents": agent_count,
+        "total_agents": 6,
+        "avg_response_time": avg_response_time,
         "agents": {
             "transcription": transcription_agent.agent_id if transcription_agent else None,
             "translation": translation_agent.agent_id if translation_agent else None,
@@ -107,6 +127,33 @@ async def health_check():
             "intent": intent_agent.agent_id if intent_agent else None,
             "keyword": keyword_agent.agent_id if keyword_agent else None,
         },
+    }
+
+
+@app.get("/api/agents/stats")
+async def get_agent_stats():
+    """Get agent processing statistics."""
+    agent_count = sum(1 for a in [transcription_agent, translation_agent, summarization_agent, intent_agent, keyword_agent] if a)
+    avg_response_time = "N/A"
+    if processing_stats["total_tasks"] > 0:
+        avg_ms = processing_stats["total_processing_time_ms"] / processing_stats["total_tasks"]
+        avg_response_time = f"{avg_ms:.0f}ms" if avg_ms < 1000 else f"{avg_ms/1000:.1f}s"
+
+    return {
+        "active_agents": agent_count,
+        "total_agents": 6,
+        "tasks_processed": processing_stats["total_tasks"],
+        "successful_tasks": processing_stats["successful_tasks"],
+        "failed_tasks": processing_stats["failed_tasks"],
+        "avg_response_time": avg_response_time,
+        "agents": [
+            {"id": "transcription", "name": "Transcription Agent", "status": "active" if transcription_agent else "inactive"},
+            {"id": "translation", "name": "Translation Agent", "status": "active" if translation_agent else "inactive"},
+            {"id": "summarization", "name": "Summarization Agent", "status": "active" if summarization_agent else "inactive"},
+            {"id": "intent", "name": "Intent Detection Agent", "status": "active" if intent_agent else "inactive"},
+            {"id": "keyword", "name": "Keyword Extraction Agent", "status": "active" if keyword_agent else "inactive"},
+            {"id": "research", "name": "Research Agent", "status": "inactive"},
+        ],
     }
 
 
@@ -145,6 +192,8 @@ async def upload_audio(file: UploadFile = File(...)):
 @app.post("/api/agents/process")
 async def process_audio(request: ProcessingRequest):
     """Process audio with selected agents."""
+    global processing_stats
+    start_time = time.time()
     results = {}
     errors = []
 
@@ -226,6 +275,17 @@ async def process_audio(request: ProcessingRequest):
         else:
             errors.append({"task": "extract_keywords", "error": result.error})
 
+    # Update processing stats
+    elapsed_ms = (time.time() - start_time) * 1000
+    task_count = len(request.tasks)
+    processing_stats["total_tasks"] += task_count
+    processing_stats["total_processing_time_ms"] += elapsed_ms
+    if len(errors) == 0:
+        processing_stats["successful_tasks"] += task_count
+    else:
+        processing_stats["successful_tasks"] += task_count - len(errors)
+        processing_stats["failed_tasks"] += len(errors)
+
     return {
         "success": len(errors) == 0,
         "results": results,
@@ -236,6 +296,8 @@ async def process_audio(request: ProcessingRequest):
 @app.post("/api/agents/analyze-text")
 async def analyze_text(request: TextAnalysisRequest):
     """Analyze text directly (without audio)."""
+    global processing_stats
+    start_time = time.time()
     results = {}
     errors = []
     options = request.options or {}
@@ -276,6 +338,17 @@ async def analyze_text(request: TextAnalysisRequest):
             results["keywords"] = result.data
         else:
             errors.append({"task": "extract_keywords", "error": result.error})
+
+    # Update processing stats
+    elapsed_ms = (time.time() - start_time) * 1000
+    task_count = len(request.tasks)
+    processing_stats["total_tasks"] += task_count
+    processing_stats["total_processing_time_ms"] += elapsed_ms
+    if len(errors) == 0:
+        processing_stats["successful_tasks"] += task_count
+    else:
+        processing_stats["successful_tasks"] += task_count - len(errors)
+        processing_stats["failed_tasks"] += len(errors)
 
     return {
         "success": len(errors) == 0,

@@ -3,13 +3,25 @@
  * Provides functions to interact with the WebSocket and RAG services.
  */
 
-// API Configuration
-const WS_API_URL = process.env.NEXT_PUBLIC_WS_API_URL || "http://localhost:8004";
+// API Configuration - use environment variables with smart fallbacks
+const getWsApiUrl = () => {
+    const wsUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8004";
+    // Convert ws:// to http:// for REST calls
+    if (wsUrl.startsWith("ws://")) {
+        return wsUrl.replace("ws://", "http://");
+    } else if (wsUrl.startsWith("wss://")) {
+        return wsUrl.replace("wss://", "https://");
+    }
+    return wsUrl;
+};
+
+const WS_API_URL = getWsApiUrl();
 const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
 
 // Types
 export interface Session {
     session_id: string;
+    user_id?: string;
     title: string;
     document_count: number;
     message_count: number;
@@ -56,10 +68,14 @@ export interface SessionsResponse {
 // Session API functions
 
 /**
- * List all sessions
+ * List all sessions, optionally filtered by user
  */
-export async function listSessions(): Promise<SessionsResponse> {
-    const response = await fetch(`${WS_API_URL}/api/sessions`);
+export async function listSessions(userId?: string): Promise<SessionsResponse> {
+    const url = userId
+        ? `${WS_API_URL}/api/sessions?user_id=${encodeURIComponent(userId)}`
+        : `${WS_API_URL}/api/sessions`;
+
+    const response = await fetch(url);
     if (!response.ok) {
         throw new Error(`Failed to list sessions: ${response.statusText}`);
     }
@@ -69,11 +85,19 @@ export async function listSessions(): Promise<SessionsResponse> {
 /**
  * Create a new session (notebook)
  */
-export async function createSession(title: string = "New Notebook", sessionId?: string): Promise<Session> {
+export async function createSession(
+    title: string = "New Notebook",
+    sessionId?: string,
+    userId?: string
+): Promise<Session> {
     const response = await fetch(`${WS_API_URL}/api/sessions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, session_id: sessionId }),
+        body: JSON.stringify({
+            title,
+            session_id: sessionId,
+            user_id: userId,
+        }),
     });
     if (!response.ok) {
         throw new Error(`Failed to create session: ${response.statusText}`);

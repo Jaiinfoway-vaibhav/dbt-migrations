@@ -1,5 +1,5 @@
 import React, { FC, RefObject, useEffect, useState, JSX } from "react";
-import { PlusSquare, Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp } from "lucide-react";
+import { PlusSquare, Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -91,10 +91,29 @@ const getLoadingInfo = (processingStatus?: ProcessingStatus | null): { icon: Rea
 const ActionBadge: FC<{ metadata?: Record<string, unknown> }> = ({ metadata }) => {
     const intent = metadata?.detected_intent as string;
     const ragUsed = metadata?.rag_used as boolean;
+    const mcpUsed = metadata?.mcp_used as boolean;
+    const mcpTools = metadata?.mcp_tools as string[] | undefined;
     const sourcesCount = metadata?.sources_count as number;
     const rowCount = metadata?.row_count as number;
 
-    if (!intent && !ragUsed) return null;
+    if (!intent && !ragUsed && !mcpUsed) return null;
+
+    // MCP takes priority if integration tools were used
+    if (mcpUsed) {
+        // Get a friendly name for the integration
+        const toolName = mcpTools?.[0] || "";
+        let integrationName = "Integration";
+        if (toolName.includes("gmail")) integrationName = "Gmail";
+        else if (toolName.includes("github")) integrationName = "GitHub";
+        else if (toolName.includes("zoho")) integrationName = "Zoho";
+
+        return (
+            <div className="flex items-center gap-1 text-xs text-orange-600 bg-orange-50 px-2 py-1 rounded-full max-w-fit">
+                <Plug className="w-3 h-3" />
+                <span>MCP: {integrationName}</span>
+            </div>
+        );
+    }
 
     if (intent === "analytics_query") {
         return (

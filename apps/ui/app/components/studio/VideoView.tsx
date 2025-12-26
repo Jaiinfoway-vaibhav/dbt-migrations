@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Play, Pause, Share2, Download, Maximize2, Settings, Volume2, VolumeX, Loader2, RefreshCw, Film } from 'lucide-react';
+import { Play, Pause, Share2, Download, Maximize2, Settings, Volume2, VolumeX, Loader2, RefreshCw, Film, X } from 'lucide-react';
 
 const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
 
@@ -154,18 +154,39 @@ const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessi
         setIsFullscreen(!isFullscreen);
     };
 
-    const downloadVideo = () => {
+    const downloadVideo = async () => {
         if (videoData?.video_path) {
-            const pathParts = videoData.video_path.split(/[/\\]/);
-            const filename = pathParts[pathParts.length - 1];
-            const videoUrl = sessionId
-                ? `${RAG_API_URL}/api/rag/video/${sessionId}/${filename}`
-                : `${RAG_API_URL}/api/rag/video/default/${filename}`;
+            try {
+                const pathParts = videoData.video_path.split(/[/\\]/);
+                const filename = pathParts[pathParts.length - 1];
+                const videoUrl = sessionId
+                    ? `${RAG_API_URL}/api/rag/video/${sessionId}/${filename}`
+                    : `${RAG_API_URL}/api/rag/video/default/${filename}`;
 
-            const a = document.createElement('a');
-            a.href = videoUrl;
-            a.download = `${videoData.title || 'video'}.mp4`;
-            a.click();
+                // Fetch the file and create a blob URL for download
+                const response = await fetch(videoUrl);
+                if (!response.ok) throw new Error('Download failed');
+
+                const blob = await response.blob();
+                const blobUrl = URL.createObjectURL(blob);
+
+                const a = document.createElement('a');
+                a.href = blobUrl;
+                a.download = `${videoData.title || 'video'}.mp4`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(blobUrl);
+            } catch (error) {
+                console.error('Download failed:', error);
+                // Fallback: open in new tab
+                const pathParts = videoData.video_path.split(/[/\\]/);
+                const filename = pathParts[pathParts.length - 1];
+                const videoUrl = sessionId
+                    ? `${RAG_API_URL}/api/rag/video/${sessionId}/${filename}`
+                    : `${RAG_API_URL}/api/rag/video/default/${filename}`;
+                window.open(videoUrl, '_blank');
+            }
         }
     };
 
@@ -184,18 +205,29 @@ const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessi
                 className="hidden"
             />
 
-            {!isModal && (
-                <div className="flex items-center justify-between mb-8">
-                    <div className="flex items-center gap-2 text-[10px] text-gray-400 font-bold uppercase tracking-wider">
-                        <span>Studio</span>
-                        <span>&gt;</span>
-                        <span className="text-gray-900">Video Overview</span>
-                    </div>
-                    <button onClick={onExpand} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                        <Maximize2 size={16} />
-                    </button>
+            <div className="flex items-center justify-between mb-8">
+                <div className="flex items-center gap-2 text-[10px] text-gray-400 font-bold uppercase tracking-wider">
+                    <span>Studio</span>
+                    <span>&gt;</span>
+                    <span className="text-gray-900">Video Overview</span>
                 </div>
-            )}
+                <div className="flex items-center gap-2">
+                    {!isModal && onExpand && (
+                        <button onClick={onExpand} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
+                            <Maximize2 size={16} />
+                        </button>
+                    )}
+                    {onClose && (
+                        <button
+                            onClick={onClose}
+                            className="p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 rounded-lg transition-colors"
+                            title="Close"
+                        >
+                            <X size={16} />
+                        </button>
+                    )}
+                </div>
+            </div>
 
             <div className={`flex-1 flex flex-col ${isModal ? 'max-w-4xl mx-auto w-full' : ''}`}>
                 {/* Video Player */}

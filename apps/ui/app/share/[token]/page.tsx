@@ -5,6 +5,18 @@ import { useParams } from "next/navigation";
 import ChatPanel from "../../components/studio/ChatPanel";
 import { Loader2 } from "lucide-react";
 
+// Get API URL from environment
+const getApiUrl = () => {
+    const wsUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8004";
+    // Convert ws:// to http:// for REST calls
+    if (wsUrl.startsWith("ws://")) {
+        return wsUrl.replace("ws://", "http://");
+    } else if (wsUrl.startsWith("wss://")) {
+        return wsUrl.replace("wss://", "https://");
+    }
+    return wsUrl;
+};
+
 interface PublicConversation {
     id: string;
     title: string;
@@ -30,7 +42,8 @@ export default function PublicChatPage() {
 
         const fetchChat = async () => {
             try {
-                const res = await fetch(`http://localhost:8004/api/conversations/public/${token}`);
+                const apiUrl = getApiUrl();
+                const res = await fetch(`${apiUrl}/api/conversations/public/${token}`);
                 if (!res.ok) {
                     throw new Error("Chat not found or private");
                 }

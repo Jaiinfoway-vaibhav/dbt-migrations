@@ -722,17 +722,19 @@ function KnowledgePageContent({
 export default function KnowledgePage() {
     const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
     const [isInitialized, setIsInitialized] = useState(false);
-    const { isSignedIn, isLoaded } = useUser();
+    const { isSignedIn, isLoaded, user } = useUser();
     const router = useRouter();
 
     // Initialize session from database or generate new one
     useEffect(() => {
         const initSession = async () => {
-            if (!isLoaded || !isSignedIn) return;
+            if (!isLoaded || !isSignedIn || !user) return;
+
+            const userId = user.id;
 
             try {
-                // Try to fetch existing sessions first
-                const response = await listSessions();
+                // Try to fetch existing sessions for this user
+                const response = await listSessions(userId);
 
                 if (response.sessions.length > 0) {
                     // Use the most recent session
@@ -742,7 +744,7 @@ export default function KnowledgePage() {
                     // No existing sessions - create a new one
                     const newSessionId = generateSessionId();
                     setCurrentSessionId(newSessionId);
-                    await createSession("New Notebook", newSessionId);
+                    await createSession("New Notebook", newSessionId, userId);
                 }
             } catch (error) {
                 console.error("Failed to initialize session:", error);
@@ -755,7 +757,7 @@ export default function KnowledgePage() {
         };
 
         initSession();
-    }, [isLoaded, isSignedIn]);
+    }, [isLoaded, isSignedIn, user]);
 
     // Redirect if not signed in
     useEffect(() => {

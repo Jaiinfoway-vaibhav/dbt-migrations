@@ -63,6 +63,9 @@ logger = logging.getLogger(__name__)
 # This ensures all services use the same RAG instance
 RAG_SERVICE_URL = os.getenv("RAG_SERVICE_URL", "http://localhost:8002")
 
+# UI API URL for Nango integrations
+UI_API_URL = os.getenv("UI_API_URL", "http://localhost:3000")
+
 
 def knowledge_search(
     query: str,
@@ -167,22 +170,22 @@ def query_knowledge_base(
 ) -> str:
     """
     Query the knowledge base and return a formatted answer with sources.
-    
+
     Args:
         question: The research question
         max_results: Maximum number of sources to include
-    
+
     Returns:
         Formatted string with answer and source citations
     """
     result = knowledge_search(question, top_k=max_results)
-    
+
     if result.get("error"):
         return result["answer"]
-    
+
     # Format response with sources
     response_parts = [result["answer"]]
-    
+
     if result.get("sources"):
         response_parts.append("\n\n--- Sources ---")
         for i, source in enumerate(result["sources"][:max_results], 1):
@@ -192,8 +195,297 @@ def query_knowledge_base(
             response_parts.append(
                 f"\n[{i}] Transcript: {transcript_id} (Relevance: {score:.2f})\n   {preview}"
             )
-    
+
     return "\n".join(response_parts)
+
+
+def get_github_repos(
+    user_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Fetch GitHub repositories for the connected user via Nango integration.
+
+    This tool uses the Nango OAuth connection to fetch the user's GitHub repositories.
+    The user must have connected their GitHub account via the Integrations panel first.
+
+    Args:
+        user_id: Optional user ID to fetch repos for (uses default connection if not provided)
+
+    Returns:
+        Dictionary with repos list and connection info
+    """
+    logger.info(f"🐙 Fetching GitHub repos for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        logger.error("❌ httpx not available - cannot fetch GitHub repos")
+        return {
+            "error": "HTTP client not available",
+            "repos": [],
+        }
+
+    try:
+        import httpx
+
+        # Call the UI API endpoint that handles Nango proxy
+        url = f"{UI_API_URL}/api/nango/github/repos"
+        if user_id:
+            url += f"?userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return {
+                    "error": "No GitHub connection found. Please connect GitHub via Integrations first.",
+                    "repos": [],
+                    "help": "Go to /studio, click Integrations, and connect your GitHub account.",
+                }
+
+            response.raise_for_status()
+            data = response.json()
+
+        repos = data.get("repos", [])
+        logger.info(f"✅ Retrieved {len(repos)} GitHub repositories")
+
+        # Format repos for easy reading
+        formatted_repos = []
+        for repo in repos:
+            formatted_repos.append({
+                "name": repo.get("name"),
+                "full_name": repo.get("full_name"),
+                "description": repo.get("description") or "No description",
+                "url": repo.get("html_url"),
+                "language": repo.get("language") or "Unknown",
+                "stars": repo.get("stargazers_count", 0),
+                "forks": repo.get("forks_count", 0),
+                "private": repo.get("private", False),
+                "updated_at": repo.get("updated_at"),
+            })
+
+        return {
+            "repos": formatted_repos,
+            "total": len(formatted_repos),
+            "connection": data.get("connection", {}),
+        }
+    except httpx.HTTPStatusError as e:
+        logger.error(f"❌ GitHub API error: {e.response.status_code}")
+        return {
+            "error": f"GitHub API error: {e.response.status_code}",
+            "repos": [],
+        }
+    except httpx.ConnectError as e:
+        logger.error(f"❌ Cannot connect to UI API: {e}")
+        return {
+            "error": "Cannot connect to the application API. Make sure the UI is running.",
+            "repos": [],
+        }
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch GitHub repos: {e}")
+        return {
+            "error": str(e),
+            "repos": [],
+        }
+
+
+def list_github_repos(user_id: Optional[str] = None) -> str:
+    """
+    List GitHub repositories for the connected user in a human-readable format.
+
+    Args:
+        user_id: Optional user ID (uses default connection if not provided)
+
+    Returns:
+        Formatted string listing all repositories
+    """
+    result = get_github_repos(user_id)
+
+    if result.get("error"):
+        return f"❌ Error: {result['error']}\n\n{result.get('help', '')}"
+
+    repos = result.get("repos", [])
+    if not repos:
+        return "No repositories found for this GitHub account."
+
+    # Format the output
+    lines = [f"📚 Found {len(repos)} GitHub repositories:\n"]
+
+    for i, repo in enumerate(repos, 1):
+        visibility = "🔒 Private" if repo.get("private") else "🌍 Public"
+        stars = repo.get("stars", 0)
+        lang = repo.get("language", "Unknown")
+
+        lines.append(f"\n{i}. **{repo['name']}** ({visibility})")
+        lines.append(f"   📝 {repo.get('description', 'No description')}")
+        lines.append(f"   🔗 {repo.get('url', 'N/A')}")
+        lines.append(f"   💻 Language: {lang} | ⭐ Stars: {stars}")
+
+    return "\n".join(lines)
+
+
+def get_gmail_messages(
+    user_id: Optional[str] = None,
+    max_results: int = 10,
+    query: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Fetch Gmail messages for the connected user via Nango integration.
+
+    This tool uses the Nango OAuth connection to fetch the user's Gmail messages.
+    The user must have connected their Gmail account via the Integrations panel first.
+
+    Args:
+        user_id: Optional user ID to fetch emails for
+        max_results: Maximum number of messages to fetch (default: 10)
+        query: Optional Gmail search query (e.g., "from:someone@example.com")
+
+    Returns:
+        Dictionary with messages list and connection info
+    """
+    logger.info(f"📧 Fetching Gmail messages for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        logger.error("❌ httpx not available - cannot fetch Gmail messages")
+        return {"error": "HTTP client not available", "messages": []}
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/gmail/messages?maxResults={max_results}"
+        if user_id:
+            url += f"&userId={user_id}"
+        if query:
+            url += f"&q={query}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return {
+                    "error": "No Gmail connection found. Please connect Gmail via Integrations first.",
+                    "messages": [],
+                    "help": "Go to /studio, click Integrations, and connect your Gmail account.",
+                }
+
+            response.raise_for_status()
+            return response.json()
+
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch Gmail messages: {e}")
+        return {"error": str(e), "messages": []}
+
+
+def list_gmail_messages(
+    user_id: Optional[str] = None,
+    max_results: int = 10,
+    query: Optional[str] = None,
+) -> str:
+    """
+    List Gmail messages for the connected user in a human-readable format.
+
+    Args:
+        user_id: Optional user ID
+        max_results: Maximum number of messages (default: 10)
+        query: Optional Gmail search query
+
+    Returns:
+        Formatted string listing emails
+    """
+    result = get_gmail_messages(user_id, max_results, query)
+
+    if result.get("error"):
+        return f"❌ Error: {result['error']}\n\n{result.get('help', '')}"
+
+    messages = result.get("messages", [])
+    if not messages:
+        return "No emails found in Gmail."
+
+    lines = [f"📬 Found {len(messages)} Gmail messages:\n"]
+
+    for i, msg in enumerate(messages, 1):
+        lines.append(f"\n{i}. **{msg.get('subject', 'No Subject')}**")
+        lines.append(f"   📤 From: {msg.get('from', 'Unknown')}")
+        lines.append(f"   📅 Date: {msg.get('date', 'Unknown')}")
+        if msg.get('snippet'):
+            lines.append(f"   📝 {msg['snippet'][:100]}...")
+
+    return "\n".join(lines)
+
+
+def get_zoho_messages(
+    user_id: Optional[str] = None,
+    limit: int = 10,
+) -> Dict[str, Any]:
+    """
+    Fetch Zoho Mail messages for the connected user via Nango integration.
+
+    Args:
+        user_id: Optional user ID to fetch emails for
+        limit: Maximum number of messages to fetch (default: 10)
+
+    Returns:
+        Dictionary with messages list and connection info
+    """
+    logger.info(f"📧 Fetching Zoho Mail messages for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        logger.error("❌ httpx not available - cannot fetch Zoho messages")
+        return {"error": "HTTP client not available", "messages": []}
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/zoho/messages?limit={limit}"
+        if user_id:
+            url += f"&userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return {
+                    "error": "No Zoho Mail connection found. Please connect Zoho Mail via Integrations first.",
+                    "messages": [],
+                    "help": "Go to /studio, click Integrations, and connect your Zoho Mail account.",
+                }
+
+            response.raise_for_status()
+            return response.json()
+
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch Zoho Mail messages: {e}")
+        return {"error": str(e), "messages": []}
+
+
+def list_zoho_messages(user_id: Optional[str] = None, limit: int = 10) -> str:
+    """
+    List Zoho Mail messages for the connected user in a human-readable format.
+
+    Args:
+        user_id: Optional user ID
+        limit: Maximum number of messages (default: 10)
+
+    Returns:
+        Formatted string listing emails
+    """
+    result = get_zoho_messages(user_id, limit)
+
+    if result.get("error"):
+        return f"❌ Error: {result['error']}\n\n{result.get('help', '')}"
+
+    messages = result.get("messages", [])
+    if not messages:
+        return "No emails found in Zoho Mail."
+
+    lines = [f"📬 Found {len(messages)} Zoho Mail messages:\n"]
+
+    for i, msg in enumerate(messages, 1):
+        lines.append(f"\n{i}. **{msg.get('subject', 'No Subject')}**")
+        lines.append(f"   📤 From: {msg.get('from', 'Unknown')}")
+        lines.append(f"   📅 Date: {msg.get('date', 'Unknown')}")
+        if msg.get('snippet'):
+            lines.append(f"   📝 {msg['snippet'][:100]}...")
+
+    return "\n".join(lines)
 
 
 class ResearchAgent(BaseAgent):
@@ -287,6 +579,34 @@ Parameters:
 ### `query_knowledge_base`
 Use this for direct questions. It will search the knowledge base and return a formatted answer with source citations.
 
+### `list_github_repos`
+Use this to list the user's GitHub repositories. The user must have connected their GitHub account via the Integrations panel.
+Returns a formatted list of all repositories with names, descriptions, languages, and stars.
+
+### `get_github_repos`
+Use this to get raw GitHub repository data as a dictionary. Useful when you need to process the data programmatically.
+Parameters:
+- user_id: Optional user ID (uses default connection if not provided)
+
+### `list_gmail_messages`
+Use this to list the user's Gmail messages. The user must have connected their Gmail account via the Integrations panel.
+Parameters:
+- user_id: Optional user ID
+- max_results: Maximum number of messages (default: 10)
+- query: Optional Gmail search query (e.g., "from:someone@example.com", "subject:invoice")
+
+### `get_gmail_messages`
+Use this to get raw Gmail message data as a dictionary.
+
+### `list_zoho_messages`
+Use this to list the user's Zoho Mail messages. The user must have connected their Zoho Mail account via the Integrations panel.
+Parameters:
+- user_id: Optional user ID
+- limit: Maximum number of messages (default: 10)
+
+### `get_zoho_messages`
+Use this to get raw Zoho Mail message data as a dictionary.
+
 ## Guidelines
 
 1. **Planning**: Use the built-in `write_todos` tool to break down complex research tasks
@@ -343,7 +663,16 @@ Example workflow for "check our memory of vishal kumar":
 Remember: Your goal is to provide accurate, well-researched answers with proper source attribution."""
 
         # Create tools list
-        tools = [knowledge_search, query_knowledge_base]
+        tools = [
+            knowledge_search,
+            query_knowledge_base,
+            get_github_repos,
+            list_github_repos,
+            get_gmail_messages,
+            list_gmail_messages,
+            get_zoho_messages,
+            list_zoho_messages,
+        ]
         
         # Create compliance middleware
         compliance_middleware = ComplianceMiddleware(
@@ -709,12 +1038,18 @@ Focus on identifying patterns, connections, and key insights across sources.""",
             # Deep agents may include tool calls in the messages
             sources = []
             confidence = 0.0
-            
+
+            # Track MCP (integration) tools used
+            mcp_tools_used = []
+            mcp_integration_tools = ['list_gmail_messages', 'get_gmail_messages',
+                                      'list_github_repos', 'get_github_repos',
+                                      'list_zoho_messages', 'get_zoho_messages']
+
             # Look for tool calls in messages that might contain RAG results
             # Deep agents store tool calls and results in the message history
             for i, msg in enumerate(messages):
                 msg_dict = msg if isinstance(msg, dict) else msg.__dict__ if hasattr(msg, "__dict__") else {}
-                
+
                 # Check for tool_calls (when agent calls a tool)
                 tool_calls = msg_dict.get("tool_calls", [])
                 if tool_calls:
@@ -724,6 +1059,13 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                         tool_args = tc.get('args', {}) if isinstance(tc, dict) else getattr(tc, 'args', {})
                         self.logger.info(f"      Tool call: {tool_name}")
                         self.logger.info(f"         Args: {tool_args}")
+
+                        # Track MCP tool usage
+                        if tool_name in mcp_integration_tools:
+                            self.logger.info(f"         🔌 MCP INTEGRATION TOOL DETECTED: '{tool_name}'")
+                            if tool_name not in mcp_tools_used:
+                                mcp_tools_used.append(tool_name)
+
                         # Log filesystem tool usage for memory access tracking
                         filesystem_tools = ['read_file', 'write_file', 'ls', 'glob', 'grep', 'edit_file', 'execute']
                         if tool_name in filesystem_tools:
@@ -809,8 +1151,13 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 "sources": sources,
                 "confidence": confidence,
             }
-            
-            self.logger.info(f"📤 Final response data: {len(sources)} sources, confidence: {confidence:.4f}")
+
+            # Track if MCP tools were used
+            mcp_used = len(mcp_tools_used) > 0
+            if mcp_used:
+                self.logger.info(f"🔌 MCP tools used: {mcp_tools_used}")
+
+            self.logger.info(f"📤 Final response data: {len(sources)} sources, confidence: {confidence:.4f}, mcp_used: {mcp_used}")
 
             # Note: Memory is now saved automatically when agent uses filesystem tools
             # The agent can use write_file("/memories/...") to save data
@@ -828,6 +1175,8 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 "deep_agent_used": True,
                 "sources_count": len(sources),
                 "confidence": confidence,
+                "mcp_used": mcp_used,
+                "mcp_tools": mcp_tools_used,
             }
             result.mark_complete()
             return result

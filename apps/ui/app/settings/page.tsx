@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
 import { PageLayout } from "../components/PageLayout";
 import {
@@ -13,6 +13,8 @@ import {
   Globe,
   Shield,
   Save,
+  Loader2,
+  Check,
 } from "lucide-react";
 
 const tabs = [
@@ -22,16 +24,71 @@ const tabs = [
   { id: "notifications", label: "Notifications", icon: Bell },
 ];
 
+interface UserSettings {
+  whisperModel: string;
+  defaultLanguage: string;
+  llmProvider: string;
+  emailNotifications: boolean;
+  processingAlerts: boolean;
+}
+
 export default function SettingsPage() {
   const { isSignedIn, isLoaded, user } = useUser();
   const [activeTab, setActiveTab] = useState("profile");
-  const [settings, setSettings] = useState({
+  const [settings, setSettings] = useState<UserSettings>({
     whisperModel: "base",
     defaultLanguage: "en",
     llmProvider: "openrouter",
     emailNotifications: true,
     processingAlerts: true,
   });
+  const [isLoadingSettings, setIsLoadingSettings] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+
+  // Load settings from API on mount
+  useEffect(() => {
+    const loadSettings = async () => {
+      try {
+        const response = await fetch("/api/settings");
+        if (response.ok) {
+          const data = await response.json();
+          if (data.settings) {
+            setSettings((prev) => ({ ...prev, ...data.settings }));
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load settings:", error);
+      } finally {
+        setIsLoadingSettings(false);
+      }
+    };
+
+    if (isSignedIn) {
+      loadSettings();
+    }
+  }, [isSignedIn]);
+
+  // Save settings to API
+  const handleSaveSettings = async () => {
+    setIsSaving(true);
+    setSaveSuccess(false);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ settings }),
+      });
+      if (response.ok) {
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 2000);
+      }
+    } catch (error) {
+      console.error("Failed to save settings:", error);
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   if (!isLoaded || !isSignedIn) {
     return null;
@@ -70,10 +127,22 @@ export default function SettingsPage() {
           )}
           {activeTab === "api" && <APISettings />}
           {activeTab === "agents" && (
-            <AgentSettings settings={settings} setSettings={setSettings} />
+            <AgentSettings
+              settings={settings}
+              setSettings={setSettings}
+              onSave={handleSaveSettings}
+              isSaving={isSaving}
+              saveSuccess={saveSuccess}
+            />
           )}
           {activeTab === "notifications" && (
-            <NotificationSettings settings={settings} setSettings={setSettings} />
+            <NotificationSettings
+              settings={settings}
+              setSettings={setSettings}
+              onSave={handleSaveSettings}
+              isSaving={isSaving}
+              saveSuccess={saveSuccess}
+            />
           )}
         </div>
       </div>
@@ -204,9 +273,15 @@ function APISettings() {
 function AgentSettings({
   settings,
   setSettings,
+  onSave,
+  isSaving,
+  saveSuccess,
 }: {
-  settings: any;
-  setSettings: (s: any) => void;
+  settings: UserSettings;
+  setSettings: (s: UserSettings) => void;
+  onSave: () => void;
+  isSaving: boolean;
+  saveSuccess: boolean;
 }) {
   return (
     <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-6">
@@ -260,9 +335,19 @@ function AgentSettings({
       </div>
 
       <div className="mt-6">
-        <button className="px-4 py-2 bg-indigo-500 text-white rounded-xl font-medium hover:bg-indigo-600 transition-colors flex items-center gap-2">
-          <Save className="w-4 h-4" />
-          Save Settings
+        <button
+          onClick={onSave}
+          disabled={isSaving}
+          className="px-4 py-2 bg-indigo-500 text-white rounded-xl font-medium hover:bg-indigo-600 transition-colors flex items-center gap-2 disabled:opacity-50"
+        >
+          {isSaving ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : saveSuccess ? (
+            <Check className="w-4 h-4" />
+          ) : (
+            <Save className="w-4 h-4" />
+          )}
+          {isSaving ? "Saving..." : saveSuccess ? "Saved!" : "Save Settings"}
         </button>
       </div>
     </div>
@@ -272,9 +357,15 @@ function AgentSettings({
 function NotificationSettings({
   settings,
   setSettings,
+  onSave,
+  isSaving,
+  saveSuccess,
 }: {
-  settings: any;
-  setSettings: (s: any) => void;
+  settings: UserSettings;
+  setSettings: (s: UserSettings) => void;
+  onSave: () => void;
+  isSaving: boolean;
+  saveSuccess: boolean;
 }) {
   return (
     <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-6">
@@ -318,6 +409,23 @@ function NotificationSettings({
             />
           </button>
         </div>
+      </div>
+
+      <div className="mt-6">
+        <button
+          onClick={onSave}
+          disabled={isSaving}
+          className="px-4 py-2 bg-indigo-500 text-white rounded-xl font-medium hover:bg-indigo-600 transition-colors flex items-center gap-2 disabled:opacity-50"
+        >
+          {isSaving ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : saveSuccess ? (
+            <Check className="w-4 h-4" />
+          ) : (
+            <Save className="w-4 h-4" />
+          )}
+          {isSaving ? "Saving..." : saveSuccess ? "Saved!" : "Save Preferences"}
+        </button>
       </div>
     </div>
   );

@@ -57,7 +57,7 @@ services:
     ports:
       - "8000:8000"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/heartbeat"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v2/heartbeat"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -250,7 +250,7 @@ services:
       - app
 
   # ============================================
-  # Ray Cluster (included in app profile)
+  # Ray Cluster (Infrastructure - Always run)
   # ============================================
 
   ray-head:
@@ -267,8 +267,6 @@ services:
     shm_size: '2gb'
     networks:
       - intellibooks-network
-    profiles:
-      - app
 
   ray-worker:
     image: rayproject/ray:2.52.0-py312
@@ -281,8 +279,6 @@ services:
       - ray-head
     networks:
       - intellibooks-network
-    profiles:
-      - app
 
   # ============================================
   # Development Tools (profile: tools)

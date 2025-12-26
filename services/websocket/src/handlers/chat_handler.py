@@ -15,57 +15,61 @@ from ..models.db import SessionLocal, Conversation, Message
 logger = logging.getLogger(__name__)
 
 # Import ChatAgent with proper path resolution
-# Try installed package first, then fallback to direct import with sys.path manipulation
+# Try MCP-enabled ChatAgent first, then fallback to regular ChatAgent
+MCPChatAgent = None
+ChatAgent = None
+
 try:
     # First try: If services are installed as editable packages
+    from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
     from services.agents.src.agents.chat_agent import ChatAgent
-    logger.debug("Imported ChatAgent from installed package")
+    logger.debug("Imported MCPChatAgent from installed package")
 except ImportError:
     try:
         # Second try: Direct import (if running from workspace root)
+        from agents.src.agents.mcp_chat_agent import MCPChatAgent
         from agents.src.agents.chat_agent import ChatAgent
-        logger.debug("Imported ChatAgent via direct import")
+        logger.debug("Imported MCPChatAgent via direct import")
     except ImportError:
         # Third try: Add project root to path and import
         project_root = Path(__file__).parent.parent.parent.parent.parent
         if str(project_root) not in sys.path:
             sys.path.insert(0, str(project_root))
         try:
+            from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
             from services.agents.src.agents.chat_agent import ChatAgent
-            logger.info(f"Imported ChatAgent by adding project root to path: {project_root}")
+            logger.info(f"Imported MCPChatAgent by adding project root to path: {project_root}")
         except ImportError as e:
-            logger.error(f"Failed to import ChatAgent: {e}")
-            logger.warning("ChatAgent not available. Using demo responses.")
-            ChatAgent = None
+            logger.error(f"Failed to import MCPChatAgent: {e}")
+            logger.warning("MCPChatAgent not available. Using demo responses.")
 
 
 
 async def process_chat_message(message: ChatMessage) -> ChatResponse:
     """
     Process a chat message and return a response.
-    
-    TODO: In the future, this will:
-    1. Publish message to Redis pub/sub channel
-    2. Agent service will subscribe, process with ChatAgent, and respond
-    3. Response will be published back via Redis
-    4. This handler will receive and return the response
-    
-    For now, directly calls the ChatAgent for testing.
+
+    Uses MCPChatAgent for MCP tool access (Gmail, Zoho, etc.) when available,
+    otherwise falls back to regular ChatAgent.
     """
     logger.info(f"Processing chat message for session {message.session_id}")
-    
+
     try:
-        # TODO: Replace with Redis pub/sub integration
-        # For now, directly import and call ChatAgent for testing
-        if ChatAgent is None:
+        # Use MCP-enabled agent if available, otherwise fall back to regular ChatAgent
+        if MCPChatAgent is not None:
+            chat_agent = MCPChatAgent()
+            agent_type = "mcp-chat-agent"
+        elif ChatAgent is not None:
+            chat_agent = ChatAgent()
+            agent_type = "chat-agent"
+        else:
             return _get_demo_response(message)
-        
-        chat_agent = ChatAgent()
-        
-        # Process message with chat agent
+
+        # Process message with chat agent (include user_id for MCP tool calls)
         agent_result = await chat_agent.safe_execute({
             "message": message.content,
             "text": message.content,  # Support both keys
+            "user_id": message.user_id or "unknown",  # For MCP tool authentication
         })
         
         if agent_result.success and agent_result.data:
@@ -80,9 +84,11 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                 message_id=str(uuid4()),
                 timestamp=datetime.utcnow(),
                 metadata={
-                    "agent_id": result_metadata.get("agent_id", "simple-chat-agent"),
+                    "agent_id": result_metadata.get("agent_id", agent_type),
+                    "agent_type": agent_type,
                     "input_length": result_metadata.get("input_length", 0),
                     "response_length": result_metadata.get("response_length", 0),
+                    "mcp_call_made": result_metadata.get("mcp_call_made", False),
                 },
             )
         else:

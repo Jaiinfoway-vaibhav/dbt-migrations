@@ -90,54 +90,143 @@ export default function AudioProcessingPage() {
     setError(null);
     setResult(null);
 
+    const AGENT_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
+    const WS_API_URL = process.env.NEXT_PUBLIC_WEBSOCKET_URL?.replace("ws://", "http://").replace("wss://", "https://") || "http://localhost:8004";
+
     try {
-      // Simulate processing steps
-      const steps = [];
-      if (options.transcribe) steps.push("transcribe");
-      if (options.translate) steps.push("translate");
-      if (options.summarize) steps.push("summarize");
-      if (options.analyzeIntent) steps.push("intent");
-      if (options.extractKeywords) steps.push("keywords");
+      // Build processing tasks based on options
+      const tasks: string[] = [];
+      if (options.transcribe) tasks.push("transcribe");
+      if (options.translate) tasks.push("translate");
+      if (options.summarize) tasks.push("summarize");
+      if (options.analyzeIntent) tasks.push("detect_intent");
+      if (options.extractKeywords) tasks.push("extract_keywords");
 
-      const mockResult: ProcessingResult = {};
+      const processResult: ProcessingResult = {};
 
-      for (const step of steps) {
-        setCurrentStep(step);
-        await new Promise((resolve) => setTimeout(resolve, 1500));
+      // Step 1: Transcription (always first if selected)
+      if (options.transcribe) {
+        setCurrentStep("transcribe");
+        try {
+          const formData = new FormData();
+          formData.append("file", file);
 
-        switch (step) {
-          case "transcribe":
-            mockResult.transcription =
-              "This is a sample transcription of the audio file. The speaker discusses important topics related to customer service and product feedback. They mention several key points about improving the user experience and addressing common concerns.";
-            break;
-          case "translate":
-            mockResult.translation =
-              "Esta es una transcripción de muestra del archivo de audio. El orador discute temas importantes relacionados con el servicio al cliente y los comentarios sobre el producto.";
-            break;
-          case "summarize":
-            mockResult.summary =
-              "Key Points:\n• Customer service improvements needed\n• Product feedback collected\n• User experience concerns addressed\n• Action items identified for follow-up";
-            break;
-          case "intent":
-            mockResult.intent = {
-              primary: "Feedback",
-              confidence: 0.89,
-              sentiment: "Neutral",
-            };
-            break;
-          case "keywords":
-            mockResult.keywords = [
-              "customer service",
-              "feedback",
-              "user experience",
-              "product",
-              "improvements",
-            ];
-            break;
+          const transcribeResponse = await fetch(`${WS_API_URL}/api/transcription/transcribe`, {
+            method: "POST",
+            body: formData,
+          });
+
+          if (transcribeResponse.ok) {
+            const transcribeData = await transcribeResponse.json();
+            processResult.transcription = transcribeData.text || transcribeData.transcription;
+          } else {
+            throw new Error("Transcription failed");
+          }
+        } catch (transcribeError) {
+          console.error("Transcription error:", transcribeError);
+          // Fallback to demo transcription for development
+          processResult.transcription = "Transcription service unavailable. Please ensure the WebSocket service is running.";
         }
       }
 
-      setResult(mockResult);
+      // Step 2: Translation (if transcription exists)
+      if (options.translate && processResult.transcription) {
+        setCurrentStep("translate");
+        try {
+          const translateResponse = await fetch(`${AGENT_API_URL}/api/agents/translate`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: processResult.transcription,
+              target_language: options.targetLanguage,
+            }),
+          });
+
+          if (translateResponse.ok) {
+            const translateData = await translateResponse.json();
+            processResult.translation = translateData.translation || translateData.translated_text;
+          }
+        } catch (translateError) {
+          console.error("Translation error:", translateError);
+          processResult.translation = "Translation service unavailable.";
+        }
+      }
+
+      // Step 3: Summarization
+      if (options.summarize && processResult.transcription) {
+        setCurrentStep("summarize");
+        try {
+          const summarizeResponse = await fetch(`${AGENT_API_URL}/api/agents/summarize`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: processResult.transcription,
+            }),
+          });
+
+          if (summarizeResponse.ok) {
+            const summaryData = await summarizeResponse.json();
+            processResult.summary = summaryData.summary || summaryData.text;
+          }
+        } catch (summarizeError) {
+          console.error("Summarization error:", summarizeError);
+          processResult.summary = "Summarization service unavailable.";
+        }
+      }
+
+      // Step 4: Intent Analysis
+      if (options.analyzeIntent && processResult.transcription) {
+        setCurrentStep("intent");
+        try {
+          const intentResponse = await fetch(`${AGENT_API_URL}/api/agents/detect-intent`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: processResult.transcription,
+            }),
+          });
+
+          if (intentResponse.ok) {
+            const intentData = await intentResponse.json();
+            processResult.intent = {
+              primary: intentData.primary_intent || intentData.intent || "Unknown",
+              confidence: intentData.confidence || 0.0,
+              sentiment: intentData.sentiment || "Neutral",
+            };
+          }
+        } catch (intentError) {
+          console.error("Intent analysis error:", intentError);
+          processResult.intent = {
+            primary: "Analysis unavailable",
+            confidence: 0.0,
+            sentiment: "Unknown",
+          };
+        }
+      }
+
+      // Step 5: Keyword Extraction
+      if (options.extractKeywords && processResult.transcription) {
+        setCurrentStep("keywords");
+        try {
+          const keywordsResponse = await fetch(`${AGENT_API_URL}/api/agents/extract-keywords`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: processResult.transcription,
+            }),
+          });
+
+          if (keywordsResponse.ok) {
+            const keywordsData = await keywordsResponse.json();
+            processResult.keywords = keywordsData.keywords || [];
+          }
+        } catch (keywordsError) {
+          console.error("Keyword extraction error:", keywordsError);
+          processResult.keywords = [];
+        }
+      }
+
+      setResult(processResult);
       setCurrentStep(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Processing failed");

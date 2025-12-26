@@ -10,6 +10,7 @@ import {
   FaExternalLinkAlt,
 } from "react-icons/fa";
 import { SiZoho, SiClickup, SiZoom, SiSlack, SiNotion, SiGithub } from "react-icons/si";
+import { MdEmail } from "react-icons/md";
 
 interface Integration {
   id: string;
@@ -37,6 +38,14 @@ const INTEGRATION_CONFIGS: IntegrationConfig[] = [
     icon: <FaGoogle className="w-6 h-6" />,
     color: "bg-red-500",
     services: ["Gmail", "Drive", "Calendar"],
+  },
+  {
+    id: "zoho-mail",
+    displayName: "Zoho Mail",
+    description: "Email and communication",
+    icon: <SiZoho className="w-6 h-6" />,
+    color: "bg-yellow-500",
+    services: ["Email", "Contacts"],
   },
   {
     id: "zoom",
@@ -80,9 +89,7 @@ const INTEGRATION_CONFIGS: IntegrationConfig[] = [
   },
 ];
 
-// Nango configuration
-const NANGO_PUBLIC_KEY = process.env.NEXT_PUBLIC_NANGO_PUBLIC_KEY || "";
-const NANGO_HOST = process.env.NEXT_PUBLIC_NANGO_HOST || "https://api.nango.dev";
+// Nango now uses session tokens (public keys are deprecated)
 
 export default function IntegrationsPage() {
   const { user, isLoaded } = useUser();
@@ -90,10 +97,12 @@ export default function IntegrationsPage() {
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [nangoReady, setNangoReady] = useState(false);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [nangoConfigured, setNangoConfigured] = useState(true);
 
   // Load Nango frontend SDK
   useEffect(() => {
-    if (typeof window !== "undefined" && NANGO_PUBLIC_KEY) {
+    if (typeof window !== "undefined") {
       const script = document.createElement("script");
       script.src = "https://cdn.nango.dev/nango-frontend.js";
       script.async = true;
@@ -101,6 +110,34 @@ export default function IntegrationsPage() {
       document.body.appendChild(script);
     }
   }, []);
+
+  // Get session token from backend
+  const fetchSessionToken = useCallback(async () => {
+    if (!user) return null;
+
+    try {
+      const response = await fetch("/api/nango/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        setSessionToken(data.token);
+        setNangoConfigured(true);
+        return data.token;
+      } else if (response.status === 503) {
+        // Nango not configured
+        setNangoConfigured(false);
+        return null;
+      }
+    } catch (error) {
+      console.error("Failed to get session token:", error);
+      setNangoConfigured(false);
+    }
+    return null;
+  }, [user]);
 
   // Initialize integrations list
   useEffect(() => {
@@ -115,19 +152,18 @@ export default function IntegrationsPage() {
       );
       setLoading(false);
 
-      // If Nango is configured, fetch actual connection status
-      if (NANGO_PUBLIC_KEY) {
-        fetchConnections();
-      }
+      // Fetch session token and connections
+      fetchSessionToken();
+      fetchConnections();
     }
-  }, [isLoaded, user]);
+  }, [isLoaded, user, fetchSessionToken]);
 
   const fetchConnections = async () => {
-    if (!user || !NANGO_PUBLIC_KEY) return;
+    if (!user) return;
 
     try {
-      // Fetch connections from your backend which queries Nango
-      const response = await fetch(`/api/integrations?userId=${user.id}`);
+      // Fetch connections from backend which queries Nango
+      const response = await fetch(`/api/nango/connections?userId=${user.id}`);
       if (response.ok) {
         const data = await response.json();
         setIntegrations(prev =>
@@ -151,12 +187,6 @@ export default function IntegrationsPage() {
   const handleConnect = useCallback(async (providerId: string) => {
     if (!user) return;
 
-    // Check if Nango is configured
-    if (!NANGO_PUBLIC_KEY) {
-      alert("OAuth integrations require Nango configuration. See setup instructions.");
-      return;
-    }
-
     if (!nangoReady || !(window as any).Nango) {
       alert("Loading... please try again in a moment.");
       return;
@@ -165,13 +195,25 @@ export default function IntegrationsPage() {
     setConnecting(providerId);
 
     try {
+      // Get fresh session token
+      let token = sessionToken;
+      if (!token) {
+        token = await fetchSessionToken();
+      }
+
+      if (!token) {
+        alert("Nango is not configured. Please add NANGO_SECRET_KEY to your environment.");
+        setConnecting(null);
+        return;
+      }
+
+      // Initialize Nango with session token (new approach)
       const nango = new (window as any).Nango({
-        publicKey: NANGO_PUBLIC_KEY,
-        host: NANGO_HOST,
+        connectSessionToken: token,
       });
 
       // Start OAuth flow via Nango
-      const result = await nango.auth(providerId, user.id);
+      const result = await nango.auth(providerId);
 
       if (result) {
         // Update local state
@@ -180,6 +222,8 @@ export default function IntegrationsPage() {
             i.provider === providerId ? { ...i, connected: true } : i
           )
         );
+        // Refresh session token for next connection
+        fetchSessionToken();
       }
     } catch (error: any) {
       console.error("OAuth error:", error);
@@ -189,14 +233,14 @@ export default function IntegrationsPage() {
     } finally {
       setConnecting(null);
     }
-  }, [user, nangoReady]);
+  }, [user, nangoReady, sessionToken, fetchSessionToken]);
 
   const handleDisconnect = async (providerId: string) => {
-    if (!user || !NANGO_PUBLIC_KEY) return;
+    if (!user) return;
 
     try {
-      // Call your backend to delete the connection
-      const response = await fetch(`/api/integrations/${providerId}?userId=${user.id}`, {
+      // Call backend to delete the connection
+      const response = await fetch(`/api/nango/connections/${providerId}?userId=${user.id}`, {
         method: "DELETE",
       });
 
@@ -228,7 +272,7 @@ export default function IntegrationsPage() {
     );
   }
 
-  const showSetupNotice = !NANGO_PUBLIC_KEY;
+  const showSetupNotice = !nangoConfigured;
 
   return (
     <div className="min-h-screen bg-gray-900 py-8 px-4">
@@ -253,8 +297,9 @@ export default function IntegrationsPage() {
             </p>
             <ol className="text-gray-400 text-sm space-y-1 list-decimal list-inside mb-3">
               <li>Sign up at <a href="https://nango.dev" target="_blank" rel="noopener" className="text-blue-400 hover:underline">nango.dev</a> (free tier available)</li>
-              <li>Get your public key from the Nango dashboard</li>
-              <li>Add to your .env: <code className="bg-gray-800 px-1 rounded">NEXT_PUBLIC_NANGO_PUBLIC_KEY=your-key</code></li>
+              <li>Get your Secret Key from: Dashboard → Environment Settings</li>
+              <li>Add to your .env: <code className="bg-gray-800 px-1 rounded">NANGO_SECRET_KEY=your-secret-key</code></li>
+              <li>Enable integrations (Google, Zoho, etc.) in the Nango dashboard</li>
             </ol>
             <a
               href="https://docs.nango.dev/introduction"

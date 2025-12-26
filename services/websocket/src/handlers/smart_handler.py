@@ -71,6 +71,23 @@ class MessageIntent(Enum):
     HYBRID = "hybrid"
 
 
+# Keywords and patterns that suggest MCP/integration queries (Gmail, GitHub, Zoho, etc.)
+# These should be checked BEFORE analytics patterns
+MCP_INTEGRATION_PATTERNS = [
+    # Email integrations
+    r"\b(email|emails|mail|inbox|gmail|zoho mail|outlook)\b",
+    r"\b(unread|read|sent|received|from|to)\b.*\b(email|mail|message)\b",
+    # GitHub integration
+    r"\b(github|repo|repos|repository|repositories|pull request|pr|issue|issues)\b",
+    r"\b(my|list|show|get)\b.*\b(repos|repositories)\b",
+    # Calendar/meeting integrations
+    r"\b(calendar|meeting|meetings|event|events|schedule)\b",
+    # Slack integration
+    r"\b(slack|channel|channels|dm|direct message)\b",
+    # Generic integration patterns
+    r"\b(my|list|show|get|fetch)\b.*\b(emails|messages|repos)\b",
+]
+
 # Keywords and patterns that suggest analytics/database queries
 ANALYTICS_QUERY_PATTERNS = [
     # Database-related keywords
@@ -135,67 +152,35 @@ def detect_intent(message: str) -> Tuple[MessageIntent, float]:
     """
     Detect the intent of a message.
 
+    Simplified approach: Use Research agent for almost everything, letting the LLM
+    choose the appropriate tools (knowledge_search, list_gmail_messages, etc.).
+    Only use Chat agent for simple greetings/acknowledgments.
+
     Returns:
         Tuple of (intent, confidence)
     """
     message_lower = message.lower().strip()
 
-    # Check for general chat patterns first
+    # Check for general chat patterns ONLY for simple greetings/acknowledgments
     for pattern in GENERAL_CHAT_PATTERNS:
         if re.search(pattern, message_lower, re.IGNORECASE):
             return MessageIntent.GENERAL_CHAT, 0.9
 
-    # Check for analytics query patterns
-    analytics_matches = 0
-    for pattern in ANALYTICS_QUERY_PATTERNS:
-        if re.search(pattern, message_lower, re.IGNORECASE):
-            analytics_matches += 1
-
-    # If multiple analytics patterns match, high confidence it's an analytics query
-    if analytics_matches >= 2:
-        return MessageIntent.ANALYTICS_QUERY, 0.95
-    elif analytics_matches == 1:
-        return MessageIntent.ANALYTICS_QUERY, 0.75
-
-    # Check for knowledge query patterns
-    knowledge_matches = 0
-    for pattern in KNOWLEDGE_QUERY_PATTERNS:
-        if re.search(pattern, message_lower, re.IGNORECASE):
-            knowledge_matches += 1
-
-    # If multiple knowledge patterns match, high confidence it's a knowledge query
-    if knowledge_matches >= 2:
-        return MessageIntent.KNOWLEDGE_QUERY, 0.95
-    elif knowledge_matches == 1:
-        return MessageIntent.KNOWLEDGE_QUERY, 0.75
-
-    # Check message length and question marks
-    is_question = message.strip().endswith("?")
-    is_long = len(message) > 50
-
-    # Long questions are likely knowledge queries
-    if is_question and is_long:
-        return MessageIntent.KNOWLEDGE_QUERY, 0.7
-
-    # Short questions might be either
-    if is_question:
-        return MessageIntent.HYBRID, 0.5
-
-    # Default to general chat for short messages
-    if len(message) < 30:
-        return MessageIntent.GENERAL_CHAT, 0.6
-
-    # For medium-length non-questions, use hybrid approach
-    return MessageIntent.HYBRID, 0.5
+    # For everything else, use the Research agent which has access to:
+    # - Knowledge base (RAG)
+    # - MCP integrations (Gmail, GitHub, Zoho, etc.)
+    # - Filesystem tools (memory)
+    # Let the LLM decide which tools to use based on the query
+    return MessageIntent.KNOWLEDGE_QUERY, 0.95
 
 
 def get_intent_description(intent: MessageIntent) -> str:
     """Get a human-readable description of what the system is doing."""
     descriptions = {
         MessageIntent.GENERAL_CHAT: "Thinking...",
-        MessageIntent.KNOWLEDGE_QUERY: "Searching knowledge base...",
+        MessageIntent.KNOWLEDGE_QUERY: "Connecting to tools...",
         MessageIntent.ANALYTICS_QUERY: "Querying database...",
-        MessageIntent.HYBRID: "Analyzing query and searching knowledge...",
+        MessageIntent.HYBRID: "Processing request...",
     }
     return descriptions.get(intent, "Processing...")
 
@@ -367,6 +352,10 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
         sources = response_data.get("sources", [])
         confidence = response_data.get("confidence", 0.0)
 
+        # Check if MCP tools were used (from metadata)
+        mcp_used = agent_result.metadata.get("mcp_used", False) if agent_result.metadata else False
+        mcp_tools = agent_result.metadata.get("mcp_tools", []) if agent_result.metadata else []
+
         return ChatResponse(
             type="message",
             content=response_content,
@@ -377,6 +366,8 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
             metadata={
                 "intent": "knowledge_query",
                 "rag_used": True,
+                "mcp_used": mcp_used,
+                "mcp_tools": mcp_tools,
                 "sources": sources,
                 "sources_count": len(sources),
                 "confidence": confidence,

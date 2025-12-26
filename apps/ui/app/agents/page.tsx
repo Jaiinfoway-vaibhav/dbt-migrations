@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
 import { PageLayout } from "../components/PageLayout";
 import {
@@ -13,47 +13,60 @@ import {
   Pause,
   Settings,
   MoreVertical,
+  Loader2,
 } from "lucide-react";
 
-const agents = [
+interface Agent {
+  id: string;
+  name: string;
+  description: string;
+  status: "active" | "idle" | "error";
+  tasks: number;
+  avgTime: string;
+  accuracy: number;
+  icon: string;
+}
+
+// Default agent definitions - status will be updated from API
+const DEFAULT_AGENTS: Agent[] = [
   {
     id: "transcription",
     name: "Transcription Agent",
-    description: "Converts audio to text using OpenAI Whisper",
-    status: "active",
-    tasks: 1247,
-    avgTime: "4.2s",
-    accuracy: 94,
+    description: "Converts audio to text using Whisper",
+    status: "idle",
+    tasks: 0,
+    avgTime: "N/A",
+    accuracy: 0,
     icon: "bg-green-500",
   },
   {
     id: "translation",
     name: "Translation Agent",
     description: "Multi-language translation with context preservation",
-    status: "active",
-    tasks: 892,
-    avgTime: "2.1s",
-    accuracy: 89,
+    status: "idle",
+    tasks: 0,
+    avgTime: "N/A",
+    accuracy: 0,
     icon: "bg-amber-500",
   },
   {
     id: "summarization",
     name: "Summarization Agent",
     description: "Generates summaries with key points extraction",
-    status: "active",
-    tasks: 654,
-    avgTime: "8.7s",
-    accuracy: 92,
+    status: "idle",
+    tasks: 0,
+    avgTime: "N/A",
+    accuracy: 0,
     icon: "bg-blue-500",
   },
   {
     id: "intent",
     name: "Intent Detection Agent",
     description: "Classifies content intent and sentiment",
-    status: "active",
-    tasks: 423,
-    avgTime: "1.5s",
-    accuracy: 97,
+    status: "idle",
+    tasks: 0,
+    avgTime: "N/A",
+    accuracy: 0,
     icon: "bg-purple-500",
   },
   {
@@ -61,19 +74,19 @@ const agents = [
     name: "Keyword Extraction Agent",
     description: "Extracts keywords, keyphrases, and entities",
     status: "idle",
-    tasks: 312,
-    avgTime: "1.2s",
-    accuracy: 91,
+    tasks: 0,
+    avgTime: "N/A",
+    accuracy: 0,
     icon: "bg-pink-500",
   },
   {
-    id: "orchestrator",
-    name: "Orchestrator Agent",
-    description: "Coordinates multi-agent workflows",
-    status: "active",
-    tasks: 2156,
-    avgTime: "0.5s",
-    accuracy: 99,
+    id: "research",
+    name: "Research Agent",
+    description: "Performs web research and knowledge retrieval",
+    status: "idle",
+    tasks: 0,
+    avgTime: "N/A",
+    accuracy: 0,
     icon: "bg-indigo-500",
   },
 ];
@@ -81,6 +94,43 @@ const agents = [
 export default function AgentsPage() {
   const { isSignedIn, isLoaded } = useUser();
   const [filter, setFilter] = useState<"all" | "active" | "idle">("all");
+  const [agents, setAgents] = useState<Agent[]>(DEFAULT_AGENTS);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Fetch agent status from backend
+  useEffect(() => {
+    const fetchAgentStatus = async () => {
+      const AGENT_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
+
+      try {
+        const response = await fetch(`${AGENT_API_URL}/health`);
+        if (response.ok) {
+          const data = await response.json();
+          // Update agents based on service health
+          setAgents(prev => prev.map(agent => ({
+            ...agent,
+            status: data.status === "healthy" ? "active" : "idle",
+          })));
+        }
+      } catch (error) {
+        console.error("Failed to fetch agent status:", error);
+        // All agents idle if service unreachable
+        setAgents(prev => prev.map(agent => ({
+          ...agent,
+          status: "idle",
+        })));
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    if (isSignedIn) {
+      fetchAgentStatus();
+      // Refresh every 30 seconds
+      const interval = setInterval(fetchAgentStatus, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [isSignedIn]);
 
   if (!isLoaded || !isSignedIn) {
     return null;
@@ -93,6 +143,9 @@ export default function AgentsPage() {
 
   const activeCount = agents.filter((a) => a.status === "active").length;
   const totalTasks = agents.reduce((sum, a) => sum + a.tasks, 0);
+  const avgAccuracy = agents.length > 0
+    ? (agents.reduce((sum, a) => sum + a.accuracy, 0) / agents.length).toFixed(1)
+    : "0";
 
   return (
     <PageLayout
@@ -119,7 +172,7 @@ export default function AgentsPage() {
         />
         <StatCard
           label="Avg Accuracy"
-          value="93.7%"
+          value={`${avgAccuracy}%`}
           icon={<Clock className="w-5 h-5" />}
         />
       </div>
@@ -177,7 +230,7 @@ function StatCard({
   );
 }
 
-function AgentCard({ agent }: { agent: typeof agents[0] }) {
+function AgentCard({ agent }: { agent: Agent }) {
   const isActive = agent.status === "active";
 
   return (

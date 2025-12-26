@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
 import { PageLayout } from "../components/PageLayout";
 import {
@@ -13,18 +13,31 @@ import {
   Plus,
   ArrowRight,
   MoreVertical,
+  Loader2,
 } from "lucide-react";
 
-const workflows = [
+interface WorkflowConfig {
+  id: string;
+  name: string;
+  description: string;
+  steps: string[];
+  status: "active" | "idle";
+  runs: number;
+  lastRun: string;
+  avgDuration: string;
+}
+
+// Available workflow templates - runs will be fetched from metrics
+const DEFAULT_WORKFLOWS: WorkflowConfig[] = [
   {
     id: "full-pipeline",
     name: "Full Audio Pipeline",
     description: "Transcribe, translate, summarize, and analyze audio",
     steps: ["Transcribe", "Translate", "Summarize", "Intent", "Keywords"],
     status: "active",
-    runs: 1247,
-    lastRun: "2 min ago",
-    avgDuration: "45s",
+    runs: 0,
+    lastRun: "Never",
+    avgDuration: "~45s",
   },
   {
     id: "transcribe-translate",
@@ -32,9 +45,9 @@ const workflows = [
     description: "Convert audio to text and translate to multiple languages",
     steps: ["Transcribe", "Translate"],
     status: "active",
-    runs: 892,
-    lastRun: "5 min ago",
-    avgDuration: "12s",
+    runs: 0,
+    lastRun: "Never",
+    avgDuration: "~12s",
   },
   {
     id: "analysis-only",
@@ -42,9 +55,9 @@ const workflows = [
     description: "Analyze existing text for intent and keywords",
     steps: ["Intent", "Keywords", "Summarize"],
     status: "active",
-    runs: 654,
-    lastRun: "10 min ago",
-    avgDuration: "8s",
+    runs: 0,
+    lastRun: "Never",
+    avgDuration: "~8s",
   },
   {
     id: "meeting-notes",
@@ -52,18 +65,61 @@ const workflows = [
     description: "Generate structured meeting notes from audio recordings",
     steps: ["Transcribe", "Summarize", "Keywords"],
     status: "idle",
-    runs: 234,
-    lastRun: "1 hour ago",
-    avgDuration: "30s",
+    runs: 0,
+    lastRun: "Never",
+    avgDuration: "~30s",
   },
 ];
 
 export default function WorkflowsPage() {
   const { isSignedIn, isLoaded } = useUser();
+  const [workflows, setWorkflows] = useState<WorkflowConfig[]>(DEFAULT_WORKFLOWS);
+  const [isLoading, setIsLoading] = useState(true);
+  const [avgDuration, setAvgDuration] = useState("N/A");
+
+  // Check agent service health to determine workflow status
+  useEffect(() => {
+    const fetchWorkflowStatus = async () => {
+      const AGENT_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
+
+      try {
+        const response = await fetch(`${AGENT_API_URL}/health`);
+        if (response.ok) {
+          const data = await response.json();
+          const isHealthy = data.status === "healthy";
+
+          // Update workflows based on service health
+          setWorkflows(prev => prev.map(wf => ({
+            ...wf,
+            status: isHealthy && wf.status !== "idle" ? "active" : "idle",
+          })));
+
+          if (data.avg_response_time) {
+            setAvgDuration(data.avg_response_time);
+          }
+        }
+      } catch (error) {
+        console.error("Failed to check workflow status:", error);
+        // All workflows idle if service unreachable
+        setWorkflows(prev => prev.map(wf => ({
+          ...wf,
+          status: "idle",
+        })));
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    if (isSignedIn) {
+      fetchWorkflowStatus();
+    }
+  }, [isSignedIn]);
 
   if (!isLoaded || !isSignedIn) {
     return null;
   }
+
+  const totalRuns = workflows.reduce((sum, w) => sum + w.runs, 0);
 
   return (
     <PageLayout
@@ -86,9 +142,9 @@ export default function WorkflowsPage() {
         />
         <StatCard
           label="Total Runs"
-          value={workflows.reduce((sum, w) => sum + w.runs, 0).toLocaleString()}
+          value={totalRuns.toLocaleString()}
         />
-        <StatCard label="Avg Duration" value="24s" />
+        <StatCard label="Avg Duration" value={avgDuration} />
       </div>
 
       {/* Workflow List */}
@@ -118,7 +174,7 @@ function StatCard({
   );
 }
 
-function WorkflowCard({ workflow }: { workflow: typeof workflows[0] }) {
+function WorkflowCard({ workflow }: { workflow: WorkflowConfig }) {
   const isActive = workflow.status === "active";
 
   return (

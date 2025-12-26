@@ -5,8 +5,14 @@ const isPublicRoute = createRouteMatcher([
   "/", // Root route - handled by client-side redirect logic
   "/sign-in(.*)",
   "/sign-up(.*)",
+  "/share/(.*)", // Public shared chat links
   "/api/health(.*)",
   "/api/webhooks(.*)",
+  // Allow internal service-to-service calls for MCP integrations
+  // These endpoints authenticate via Nango, not Clerk
+  "/api/nango/gmail(.*)",
+  "/api/nango/github(.*)",
+  "/api/nango/zoho(.*)",
 ]);
 
 export default clerkMiddleware(async (auth, request) => {

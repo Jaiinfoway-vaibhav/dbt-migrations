@@ -1,4 +1,4 @@
-"""Video Generator using DALL-E + MoviePy for document video summaries."""
+"""Video Generator using AI image models + ffmpeg for document video summaries."""
 
 import asyncio
 import logging
@@ -6,6 +6,9 @@ import os
 import time
 import hashlib
 import tempfile
+import base64
+import subprocess
+import shutil
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 from dataclasses import dataclass, field
@@ -66,6 +69,13 @@ SCENE_COUNTS = {
     VideoDetailLevel.DETAILED: 10,
 }
 
+# OpenRouter image generation models (in order of preference)
+IMAGE_MODELS = [
+    "black-forest-labs/flux-schnell",  # Fast FLUX model
+    "black-forest-labs/flux-1.1-pro",  # FLUX Pro
+    "stabilityai/stable-diffusion-3",  # Stable Diffusion 3
+]
+
 
 @dataclass
 class Scene:
@@ -81,14 +91,29 @@ class VideoGenerator:
     Generates video summaries from document content.
 
     Uses:
-    - DALL-E (OpenAI) for AI-generated images
+    - OpenRouter for AI-generated images (FLUX, Stable Diffusion)
     - Edge TTS for narration
-    - MoviePy for video composition
+    - ffmpeg for video composition (slideshow)
     """
 
     def __init__(self, output_dir: Optional[str] = None):
         self.output_dir = Path(output_dir) if output_dir else Path("data/video_output")
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        self._check_ffmpeg()
+
+    def _check_ffmpeg(self) -> bool:
+        """Check if ffmpeg is available."""
+        try:
+            result = subprocess.run(
+                ["ffmpeg", "-version"],
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            return result.returncode == 0
+        except Exception:
+            logger.warning("ffmpeg not found. Video composition may fail.")
+            return False
 
     async def generate_video_summary(
         self,
@@ -127,8 +152,8 @@ class VideoGenerator:
 
             logger.info(f"Generated {len(scenes)} scenes")
 
-            # Step 2: Generate images for each scene using DALL-E
-            logger.info("Generating images with DALL-E...")
+            # Step 2: Generate images for each scene using OpenRouter
+            logger.info("Generating images with AI...")
             images = await self._generate_images(scenes, config)
 
             if not images or len(images) != len(scenes):
@@ -144,7 +169,7 @@ class VideoGenerator:
                 logger.info("Generating audio narration...")
                 audio_path = await self._generate_narration(scenes, config, session_id)
 
-            # Step 4: Compose video with MoviePy
+            # Step 4: Compose video slideshow with ffmpeg
             logger.info("Composing final video...")
             video_path = await self._compose_video(
                 scenes, images, audio_path, document_title, config, session_id
@@ -219,7 +244,7 @@ Document Content (excerpt):
 Create exactly {scene_count} scenes for this video. For each scene provide:
 1. A short title (3-5 words)
 2. Narration text (2-3 sentences, about 30-50 words)
-3. An image prompt for DALL-E (describe a professional, clean visual that represents the content)
+3. An image prompt for AI image generation (describe a professional, clean visual)
 
 Format your response as JSON array:
 [
@@ -236,6 +261,7 @@ Guidelines for image prompts:
 - Prefer abstract/conceptual visualizations
 - Use clean, modern design aesthetic
 - Include relevant visual metaphors
+- Be specific about colors, composition, and style
 
 Generate the storyboard now:"""
 
@@ -286,7 +312,7 @@ Generate the storyboard now:"""
 
         # Split content into chunks
         words = content.split()
-        chunk_size = len(words) // scene_count
+        chunk_size = max(1, len(words) // scene_count)
 
         scenes = []
         for i in range(scene_count):
@@ -300,7 +326,7 @@ Generate the storyboard now:"""
             scenes.append(Scene(
                 title=f"{title} - Part {i+1}",
                 narration=narration if narration else f"Section {i+1} of the document.",
-                image_prompt=f"Professional business illustration representing {title}, modern clean design, section {i+1}",
+                image_prompt=f"Professional business illustration representing {title}, modern clean design, abstract visualization, corporate style, vibrant colors, section {i+1}",
                 duration=config.scene_duration,
             ))
 
@@ -311,67 +337,106 @@ Generate the storyboard now:"""
         scenes: List[Scene],
         config: VideoConfig,
     ) -> List[bytes]:
-        """Generate images for scenes using DALL-E."""
+        """Generate images for scenes using OpenRouter image models."""
         try:
-            from openai import AsyncOpenAI
+            import httpx
             from ..config import get_settings
 
             settings = get_settings()
 
-            # Use OpenAI directly for DALL-E (not OpenRouter)
-            if not settings.openai_api_key:
-                logger.warning("OpenAI API key not set, using placeholder images")
+            if not settings.openrouter_api_key:
+                logger.warning("OpenRouter API key not set, using placeholder images")
                 return await self._generate_placeholder_images(scenes, config)
 
-            client = AsyncOpenAI(api_key=settings.openai_api_key)
-
             # Determine size based on orientation
-            size_map = {
-                VideoOrientation.LANDSCAPE: "1792x1024",
-                VideoOrientation.PORTRAIT: "1024x1792",
-                VideoOrientation.SQUARE: "1024x1024",
-            }
-            size = size_map.get(config.orientation, "1792x1024")
+            width, height = RESOLUTIONS[config.orientation]
 
             images = []
             for i, scene in enumerate(scenes):
-                try:
-                    logger.info(f"Generating image {i+1}/{len(scenes)}...")
-                    response = await client.images.generate(
-                        model="dall-e-3",
-                        prompt=scene.image_prompt,
-                        size=size,
-                        quality="standard",
-                        n=1,
-                    )
+                logger.info(f"Generating image {i+1}/{len(scenes)}...")
 
-                    # Download image
-                    import httpx
-                    async with httpx.AsyncClient() as http:
-                        img_response = await http.get(response.data[0].url)
-                        images.append(img_response.content)
+                image_bytes = await self._generate_single_image(
+                    scene.image_prompt,
+                    width,
+                    height,
+                    settings.openrouter_api_key
+                )
 
-                except Exception as e:
-                    logger.warning(f"Failed to generate image for scene {i+1}: {e}")
-                    # Use placeholder
+                if image_bytes:
+                    images.append(image_bytes)
+                else:
+                    # Use placeholder if generation fails
+                    logger.warning(f"Using placeholder for scene {i+1}")
                     placeholder = await self._create_placeholder_image(scene.title, config)
                     images.append(placeholder)
 
             return images
 
-        except ImportError:
-            logger.warning("OpenAI package not available, using placeholders")
-            return await self._generate_placeholder_images(scenes, config)
         except Exception as e:
-            logger.warning(f"DALL-E generation failed: {e}, using placeholders")
+            logger.warning(f"Image generation failed: {e}, using placeholders")
             return await self._generate_placeholder_images(scenes, config)
+
+    async def _generate_single_image(
+        self,
+        prompt: str,
+        width: int,
+        height: int,
+        api_key: str,
+    ) -> Optional[bytes]:
+        """Generate a single image using OpenRouter."""
+        import httpx
+
+        # Try each model in order
+        for model in IMAGE_MODELS:
+            try:
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    response = await client.post(
+                        "https://openrouter.ai/api/v1/images/generations",
+                        headers={
+                            "Authorization": f"Bearer {api_key}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": model,
+                            "prompt": prompt,
+                            "n": 1,
+                            "size": f"{width}x{height}",
+                            "response_format": "b64_json",
+                        },
+                    )
+
+                    if response.status_code == 200:
+                        data = response.json()
+                        if "data" in data and len(data["data"]) > 0:
+                            b64_image = data["data"][0].get("b64_json")
+                            if b64_image:
+                                logger.info(f"Successfully generated image with {model}")
+                                return base64.b64decode(b64_image)
+
+                            # If URL is provided instead
+                            url = data["data"][0].get("url")
+                            if url:
+                                img_response = await client.get(url)
+                                if img_response.status_code == 200:
+                                    logger.info(f"Successfully downloaded image from {model}")
+                                    return img_response.content
+                    else:
+                        logger.warning(f"Model {model} failed: {response.status_code} - {response.text[:200]}")
+
+            except Exception as e:
+                logger.warning(f"Model {model} error: {e}")
+                continue
+
+        # If all OpenRouter models fail, try using Together AI or fallback to placeholder
+        logger.warning("All image models failed, using placeholder")
+        return None
 
     async def _generate_placeholder_images(
         self,
         scenes: List[Scene],
         config: VideoConfig,
     ) -> List[bytes]:
-        """Generate placeholder images when DALL-E is not available."""
+        """Generate placeholder images when AI generation is not available."""
         images = []
         for scene in scenes:
             img = await self._create_placeholder_image(scene.title, config)
@@ -383,7 +448,7 @@ Generate the storyboard now:"""
         title: str,
         config: VideoConfig,
     ) -> bytes:
-        """Create a placeholder image with text."""
+        """Create a placeholder image with text and gradient."""
         try:
             from PIL import Image, ImageDraw, ImageFont
 
@@ -393,37 +458,81 @@ Generate the storyboard now:"""
             img = Image.new("RGB", (width, height), "#1a1a2e")
             draw = ImageDraw.Draw(img)
 
-            # Draw gradient effect
+            # Draw gradient effect (purple to blue)
             for i in range(height):
-                r = int(26 + (i / height) * 20)
-                g = int(26 + (i / height) * 10)
-                b = int(46 + (i / height) * 30)
+                progress = i / height
+                r = int(26 + progress * 40)
+                g = int(26 + progress * 20)
+                b = int(80 + progress * 60)
                 draw.line([(0, i), (width, i)], fill=(r, g, b))
+
+            # Add decorative elements
+            # Draw some abstract shapes
+            import random
+            random.seed(hash(title) % 1000)  # Consistent based on title
+
+            for _ in range(5):
+                x1 = random.randint(0, width)
+                y1 = random.randint(0, height)
+                size = random.randint(50, 200)
+                alpha = random.randint(20, 60)
+
+                # Draw semi-transparent circles
+                for offset in range(size, 0, -5):
+                    color = (100 + alpha, 100 + alpha, 200 + alpha // 2)
+                    draw.ellipse(
+                        [x1 - offset, y1 - offset, x1 + offset, y1 + offset],
+                        outline=color
+                    )
 
             # Add title text
             try:
-                font = ImageFont.truetype("arial.ttf", 48)
+                # Try to use a nice font
+                font_size = min(width, height) // 20
+                font = ImageFont.truetype("arial.ttf", font_size)
             except:
                 font = ImageFont.load_default()
 
+            # Wrap text if too long
+            max_chars = 30
+            wrapped_title = title[:max_chars] + "..." if len(title) > max_chars else title
+
             # Center text
-            text_bbox = draw.textbbox((0, 0), title, font=font)
+            text_bbox = draw.textbbox((0, 0), wrapped_title, font=font)
             text_width = text_bbox[2] - text_bbox[0]
             text_height = text_bbox[3] - text_bbox[1]
             x = (width - text_width) // 2
             y = (height - text_height) // 2
 
-            draw.text((x, y), title, fill="white", font=font)
+            # Draw text with shadow
+            shadow_offset = 3
+            draw.text((x + shadow_offset, y + shadow_offset), wrapped_title, fill="#000000", font=font)
+            draw.text((x, y), wrapped_title, fill="white", font=font)
 
             # Save to bytes
             buffer = io.BytesIO()
-            img.save(buffer, format="PNG")
+            img.save(buffer, format="PNG", quality=95)
             return buffer.getvalue()
 
         except Exception as e:
             logger.error(f"Failed to create placeholder: {e}")
-            # Return minimal valid PNG
-            return b'\x89PNG\r\n\x1a\n'
+            # Return a minimal valid PNG (1x1 pixel)
+            return self._create_minimal_png()
+
+    def _create_minimal_png(self) -> bytes:
+        """Create a minimal valid 1x1 PNG."""
+        # Minimal valid PNG (1x1 black pixel)
+        return bytes([
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+            0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+            0x54, 0x08, 0xD7, 0x63, 0x60, 0x60, 0x60, 0x00,
+            0x00, 0x00, 0x04, 0x00, 0x01, 0x5C, 0xCD, 0xFF,
+            0x69, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+            0x44, 0xAE, 0x42, 0x60, 0x82
+        ])
 
     async def _generate_narration(
         self,
@@ -435,7 +544,7 @@ Generate the storyboard now:"""
         try:
             import edge_tts
 
-            # Combine all narrations
+            # Combine all narrations with pauses
             full_narration = " ... ".join(s.narration for s in scenes)
 
             # Get voice for language
@@ -457,6 +566,7 @@ Generate the storyboard now:"""
             communicate = edge_tts.Communicate(full_narration, voice)
             await communicate.save(str(output_path))
 
+            logger.info(f"Narration saved to: {output_path}")
             return str(output_path)
 
         except Exception as e:
@@ -472,66 +582,38 @@ Generate the storyboard now:"""
         config: VideoConfig,
         session_id: Optional[str] = None,
     ) -> Optional[str]:
-        """Compose final video using MoviePy."""
+        """Compose final video slideshow using ffmpeg."""
+        temp_dir = None
         try:
-            from moviepy.editor import (
-                ImageClip, concatenate_videoclips, AudioFileClip,
-                CompositeVideoClip, TextClip
-            )
             from PIL import Image
-            import numpy as np
 
             width, height = RESOLUTIONS[config.orientation]
-            fps = 24
 
-            clips = []
-            temp_files = []
+            # Create temp directory for images
+            temp_dir = tempfile.mkdtemp(prefix="video_gen_")
 
+            # Save images to temp files and create file list
+            image_files = []
             for i, (scene, img_bytes) in enumerate(zip(scenes, images)):
-                # Save image to temp file
-                temp_img = tempfile.NamedTemporaryFile(delete=False, suffix=".png")
-                temp_files.append(temp_img.name)
+                img_path = os.path.join(temp_dir, f"scene_{i:03d}.png")
 
                 # Resize image to target resolution
                 img = Image.open(io.BytesIO(img_bytes))
+                img = img.convert("RGB")
                 img = img.resize((width, height), Image.Resampling.LANCZOS)
-                img.save(temp_img.name)
-                temp_img.close()
+                img.save(img_path, "PNG")
 
-                # Create clip
-                clip = ImageClip(temp_img.name).set_duration(scene.duration)
+                image_files.append((img_path, scene.duration))
 
-                # Add title overlay
-                try:
-                    txt_clip = TextClip(
-                        scene.title,
-                        fontsize=36,
-                        color="white",
-                        font="Arial",
-                        stroke_color="black",
-                        stroke_width=1,
-                    ).set_position(("center", height - 100)).set_duration(scene.duration)
-
-                    clip = CompositeVideoClip([clip, txt_clip])
-                except Exception as e:
-                    logger.warning(f"Text overlay failed: {e}")
-
-                clips.append(clip)
-
-            # Concatenate all clips
-            final_clip = concatenate_videoclips(clips, method="compose")
-
-            # Add audio if available
-            if audio_path and Path(audio_path).exists():
-                try:
-                    audio = AudioFileClip(audio_path)
-                    # Adjust video duration to match audio
-                    if audio.duration > final_clip.duration:
-                        # Extend last clip
-                        pass  # Keep as is for now
-                    final_clip = final_clip.set_audio(audio)
-                except Exception as e:
-                    logger.warning(f"Audio overlay failed: {e}")
+            # Create ffmpeg concat file
+            concat_file = os.path.join(temp_dir, "concat.txt")
+            with open(concat_file, "w") as f:
+                for img_path, duration in image_files:
+                    f.write(f"file '{img_path}'\n")
+                    f.write(f"duration {duration}\n")
+                # Add last frame again (ffmpeg concat quirk)
+                if image_files:
+                    f.write(f"file '{image_files[-1][0]}'\n")
 
             # Generate output path
             content_hash = hashlib.md5(title.encode()).hexdigest()[:8]
@@ -545,28 +627,66 @@ Generate the storyboard now:"""
             else:
                 output_path = self.output_dir / filename
 
-            # Write video
-            final_clip.write_videofile(
-                str(output_path),
-                fps=fps,
-                codec="libx264",
-                audio_codec="aac",
-                logger=None,  # Suppress moviepy logs
+            # Build ffmpeg command
+            if audio_path and Path(audio_path).exists():
+                # With audio
+                cmd = [
+                    "ffmpeg", "-y",
+                    "-f", "concat",
+                    "-safe", "0",
+                    "-i", concat_file,
+                    "-i", audio_path,
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-c:a", "aac",
+                    "-b:a", "192k",
+                    "-shortest",
+                    "-movflags", "+faststart",
+                    str(output_path)
+                ]
+            else:
+                # Without audio
+                cmd = [
+                    "ffmpeg", "-y",
+                    "-f", "concat",
+                    "-safe", "0",
+                    "-i", concat_file,
+                    "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p",
+                    "-movflags", "+faststart",
+                    str(output_path)
+                ]
+
+            logger.info(f"Running ffmpeg: {' '.join(cmd)}")
+
+            # Run ffmpeg
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=300  # 5 minute timeout
             )
 
-            # Cleanup
-            final_clip.close()
-            for temp_file in temp_files:
-                try:
-                    os.unlink(temp_file)
-                except:
-                    pass
+            if result.returncode != 0:
+                logger.error(f"ffmpeg failed: {result.stderr}")
+                return None
 
+            logger.info(f"Video created: {output_path}")
             return str(output_path)
 
-        except ImportError as e:
-            logger.error(f"MoviePy not available: {e}")
+        except subprocess.TimeoutExpired:
+            logger.error("ffmpeg timed out")
+            return None
+        except FileNotFoundError:
+            logger.error("ffmpeg not found. Please install ffmpeg.")
             return None
         except Exception as e:
             logger.exception(f"Video composition failed: {e}")
             return None
+        finally:
+            # Cleanup temp directory
+            if temp_dir and os.path.exists(temp_dir):
+                try:
+                    shutil.rmtree(temp_dir)
+                except Exception as e:
+                    logger.warning(f"Failed to cleanup temp dir: {e}")

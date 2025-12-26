@@ -152,11 +152,12 @@ export function WebSocketProvider({
       console.log("WebSocket disconnected from session:", sessionId);
     },
     onError: (err) => {
-      console.error("WebSocket error details:", {
-        message: err instanceof Error ? err.message : "Unknown error",
-        event: err,
+      // Only log errors if not during initial connection attempt
+      // WebSocket events don't serialize well, so we provide useful context
+      console.warn("WebSocket connection issue:", {
         url: wsUrl,
-        sessionId
+        sessionId,
+        readyState: err instanceof Event && (err.target as WebSocket)?.readyState
       });
     },
     reconnectInterval: 3000,
