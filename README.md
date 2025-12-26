@@ -34,8 +34,8 @@ Edit `.env` and add your API keys:
 # Required - Choose at least one LLM provider
 OPENROUTER_API_KEY=your-openrouter-key
 
-# Optional - For OAuth integrations (see below)
-NEXT_PUBLIC_NANGO_PUBLIC_KEY=your-nango-public-key
+# Optional - For OAuth integrations (see Nango section below)
+NANGO_SECRET_KEY=your-nango-secret-key
 ```
 
 ### Step 3: Run Everything
@@ -70,17 +70,24 @@ This project uses **Nango** to handle OAuth connections (Google, Zoom, Slack, et
 - Handles token refresh automatically
 - Supports 500+ services
 
+### How Nango Authentication Works
+
+Nango uses a **session token** approach (public keys are deprecated):
+
+1. **Backend** creates a connect session token using your secret key
+2. **Frontend** uses that session token to initialize the Nango SDK
+3. Users authenticate through Nango's Connect UI
+
 ### Setup Steps
 
 1. **Sign up at [nango.dev](https://nango.dev)** (free)
 
-2. **Get your keys** from the Nango dashboard:
-   - Public Key (for frontend)
-   - Secret Key (for backend)
+2. **Get your Secret Key** from:
+   - Nango Dashboard → [Environment Settings](https://app.nango.dev/dev/environment-settings)
 
 3. **Add to your `.env` file**:
    ```env
-   NEXT_PUBLIC_NANGO_PUBLIC_KEY=your-public-key
+   # Backend only - never expose this to the frontend
    NANGO_SECRET_KEY=your-secret-key
    ```
 
@@ -94,6 +101,34 @@ This project uses **Nango** to handle OAuth connections (Google, Zoom, Slack, et
    docker-compose --profile app down
    docker-compose --profile app up -d --build
    ```
+
+### How Session Tokens Work
+
+The backend creates session tokens for authenticated users:
+
+```javascript
+// Backend creates a session token for the user
+const response = await fetch('https://api.nango.dev/connect/sessions', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${NANGO_SECRET_KEY}`,
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    end_user: { id: userId }
+  })
+});
+const { token } = await response.json();
+// Send this token to the frontend
+```
+
+```javascript
+// Frontend uses the session token
+import Nango from '@nangohq/frontend';
+
+const nango = new Nango({ connectSessionToken: token });
+await nango.auth('google'); // Opens OAuth flow
+```
 
 Now users can connect their accounts from the Settings > Integrations page!
 
@@ -112,6 +147,7 @@ Now users can connect their accounts from the Settings > Integrations page!
 | ChromaDB | 8000 | http://localhost:8000 |
 | Neo4j | 7474/7687 | http://localhost:7474 |
 | RabbitMQ | 15672 | http://localhost:15672 |
+| Ray Dashboard | 8265 | http://localhost:8265 |
 
 ---
 
@@ -233,9 +269,9 @@ docker-compose --profile app logs -f
 ```
 
 ### OAuth not working
-1. Check that `NEXT_PUBLIC_NANGO_PUBLIC_KEY` is set in `.env`
+1. Check that `NANGO_SECRET_KEY` is set in `.env`
 2. Verify integrations are configured in Nango dashboard
-3. Restart: `docker-compose --profile app restart ui`
+3. Restart: `docker-compose --profile app restart`
 
 ---
 

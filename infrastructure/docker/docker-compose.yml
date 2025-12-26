@@ -1,7 +1,7 @@
 # Intellibooks Studio - Docker Compose
 # =====================================
 # Run everything: docker-compose --profile app up -d --build
-# With Ray:       docker-compose --profile app --profile ray up -d --build
+
 # With tools:     docker-compose --profile app --profile tools up -d --build
 
 services:
@@ -250,7 +250,7 @@ services:
       - app
 
   # ============================================
-  # Ray Cluster (profile: ray)
+  # Ray Cluster (included in app profile)
   # ============================================
 
   ray-head:
@@ -268,7 +268,7 @@ services:
     networks:
       - intellibooks-network
     profiles:
-      - ray
+      - app
 
   ray-worker:
     image: rayproject/ray:2.52.0-py312
@@ -282,7 +282,7 @@ services:
     networks:
       - intellibooks-network
     profiles:
-      - ray
+      - app
 
   # ============================================
   # Development Tools (profile: tools)
