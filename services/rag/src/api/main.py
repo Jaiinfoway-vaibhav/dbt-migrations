@@ -111,6 +111,7 @@ class QueryRequest(BaseModel):
     query: str
     top_k: Optional[int] = 5
     filters: Optional[Dict[str, Any]] = None
+    skip_llm: Optional[bool] = False  # Skip LLM synthesis, return raw sources only
 
 
 class ChatRequest(BaseModel):
@@ -331,6 +332,7 @@ async def query_knowledge_base(request: QueryRequest):
             query=request.query,
             top_k=request.top_k,
             filters=request.filters,
+            skip_llm=request.skip_llm or False,
         )
 
         return {

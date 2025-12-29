@@ -35,21 +35,29 @@ async def _try_connect(config: DatabaseConfig, host: str) -> Optional[Pool]:
         logger.info(f"Min pool size: {config.min_pool_size}")
         logger.info(f"Max pool size: {config.max_pool_size}")
         logger.info(f"Command timeout: 60")
-        pool = await asyncpg.create_pool(
-            host=host,
-            port=config.port,
-            database=config.database,
-            user=config.user,
-            password=config.password,
-            min_size=config.min_pool_size,
-            max_size=config.max_pool_size,
-            command_timeout=60,
+
+        # Use timeout to avoid long waits when PostgreSQL is not available
+        pool = await asyncio.wait_for(
+            asyncpg.create_pool(
+                host=host,
+                port=config.port,
+                database=config.database,
+                user=config.user,
+                password=config.password,
+                min_size=config.min_pool_size,
+                max_size=config.max_pool_size,
+                command_timeout=60,
+            ),
+            timeout=3.0  # 3 second timeout for connection
         )
         # Test connection
         async with pool.acquire() as conn:
             await conn.fetchval("SELECT 1")
         logger.info(f"✅ Connected to PostgreSQL at {host}:{config.port}")
         return pool
+    except asyncio.TimeoutError:
+        logger.debug(f"Connection to PostgreSQL at {host} timed out")
+        return None
     except Exception as e:
         logger.debug(f"Failed to connect to PostgreSQL at {host}: {e}")
         return None

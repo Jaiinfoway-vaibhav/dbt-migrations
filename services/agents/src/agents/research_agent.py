@@ -100,14 +100,16 @@ def knowledge_search(
     try:
         import httpx
 
-        # Call the RAG service API
-        with httpx.Client(timeout=60.0) as client:
+        # Call the RAG service API with skip_llm=True
+        # This skips LLM synthesis in RAG since the Research agent will use its own LLM
+        with httpx.Client(timeout=30.0) as client:
             response = client.post(
                 f"{RAG_SERVICE_URL}/api/rag/query",
                 json={
                     "query": query,
                     "top_k": top_k,
                     "filters": filters,
+                    "skip_llm": True,  # Skip RAG's LLM to avoid double processing
                 }
             )
             response.raise_for_status()

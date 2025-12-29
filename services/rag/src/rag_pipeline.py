@@ -1308,8 +1308,18 @@ class IntelliBooksPipeline:
         query: str,
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
+        skip_llm: bool = False,
     ) -> RAGResponse:
-        """Query the knowledge base with RAG."""
+        """Query the knowledge base with RAG.
+
+        Args:
+            query: The search query
+            top_k: Number of results to return
+            filters: Optional metadata filters
+            skip_llm: If True, skip LLM answer generation and return raw sources only.
+                     This is useful when the caller (e.g., Research agent) will use
+                     their own LLM to synthesize the response.
+        """
         start_time = time.time()
 
         # Search for relevant documents
@@ -1339,8 +1349,12 @@ class IntelliBooksPipeline:
 
         context = "\n\n".join(context_parts)
 
-        # Generate answer
-        answer = await self._generate_answer(query, context)
+        # Generate answer (skip if caller will use their own LLM)
+        if skip_llm:
+            # Return context as the "answer" so caller has the raw content
+            answer = context
+        else:
+            answer = await self._generate_answer(query, context)
 
         # Calculate retrieval statistics
         scores = [r.score for r in search_results]
