@@ -18,13 +18,6 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get("userId");
 
-    if (!userId) {
-      return NextResponse.json(
-        { error: "userId is required" },
-        { status: 400 }
-      );
-    }
-
     // First, get the user's GitHub connection from Nango
     const connectionsResponse = await fetch(
       `https://api.nango.dev/connections`,
@@ -46,10 +39,12 @@ export async function GET(request: NextRequest) {
     const allConnections = connectionsData.connections || [];
 
     // Find GitHub connection for this user
-    const githubConnection = allConnections.find((conn: any) =>
-      (conn.provider_config_key === "github" || conn.provider === "github") &&
-      (conn.end_user?.id === userId || conn.connection_id?.includes(userId))
-    );
+    const githubConnection = userId
+      ? allConnections.find((conn: any) =>
+          (conn.provider_config_key === "github" || conn.provider === "github") &&
+          (conn.end_user?.id === userId || conn.connection_id?.includes(userId))
+        )
+      : null;
 
     // If no user-specific connection, try the first GitHub connection (for demo)
     const connection = githubConnection || allConnections.find((conn: any) =>

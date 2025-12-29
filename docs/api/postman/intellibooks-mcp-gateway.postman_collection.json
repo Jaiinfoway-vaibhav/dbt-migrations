@@ -1,0 +1,151 @@
+{
+  "info": {
+    "name": "Intellibooks MCP Gateway API",
+    "description": "API collection for the MCP Gateway service",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8005",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": ["{{base_url}}"],
+              "path": ["health"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Servers",
+      "item": [
+        {
+          "name": "List MCP Servers",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mcp/servers",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mcp", "servers"]
+            },
+            "description": "List all registered MCP servers"
+          },
+          "response": []
+        },
+        {
+          "name": "Get Server Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mcp/servers/{{server_name}}/status",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mcp", "servers", "{{server_name}}", "status"]
+            },
+            "description": "Get status of a specific MCP server"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Tools",
+      "item": [
+        {
+          "name": "List Tools",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mcp/tools",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mcp", "tools"]
+            },
+            "description": "List all available MCP tools across servers"
+          },
+          "response": []
+        },
+        {
+          "name": "Call Tool",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"server\": \"github-mcp\",\n  \"tool\": \"list_issues\",\n  \"arguments\": {\n    \"owner\": \"anthropics\",\n    \"repo\": \"claude-code\",\n    \"state\": \"open\",\n    \"per_page\": 5\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/mcp/call",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mcp", "call"]
+            },
+            "description": "Call an MCP tool"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Resources",
+      "item": [
+        {
+          "name": "List Resources",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/mcp/resources",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mcp", "resources"]
+            },
+            "description": "List all available MCP resources"
+          },
+          "response": []
+        },
+        {
+          "name": "Read Resource",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"server\": \"github-mcp\",\n  \"uri\": \"github://repos/anthropics/claude-code\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/mcp/resources/read",
+              "host": ["{{base_url}}"],
+              "path": ["api", "mcp", "resources", "read"]
+            },
+            "description": "Read an MCP resource"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

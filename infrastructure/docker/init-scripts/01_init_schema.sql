@@ -1,10 +1,12 @@
 -- ============================================
 -- PostgreSQL Schema for Intellibooks Studio
 -- Document and Chat Session Persistence
+-- With pgvector for Vector Embeddings
 -- ============================================
 
--- Enable UUID extension
+-- Enable required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "vector";  -- pgvector for embeddings
 
 -- ============================================
 -- Chat Sessions Table (Notebooks)
@@ -188,8 +190,126 @@ CREATE INDEX IF NOT EXISTS idx_processing_jobs_job_id ON processing_jobs(job_id)
 CREATE INDEX IF NOT EXISTS idx_processing_jobs_user_id ON processing_jobs(user_id);
 CREATE INDEX IF NOT EXISTS idx_processing_jobs_status ON processing_jobs(status);
 
+-- ============================================
+-- Vector Embeddings Table (pgvector)
+-- Replaces ChromaDB for vector storage
+-- ============================================
+CREATE TABLE IF NOT EXISTS document_embeddings (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    document_id VARCHAR(255) NOT NULL,
+    chunk_id VARCHAR(255) UNIQUE NOT NULL,
+    session_id VARCHAR(255),
+    content TEXT NOT NULL,
+    embedding vector(384),  -- all-MiniLM-L6-v2 produces 384-dim vectors
+    metadata JSONB DEFAULT '{}',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- Index for fast similarity search using HNSW (Hierarchical Navigable Small World)
+CREATE INDEX IF NOT EXISTS idx_document_embeddings_hnsw ON document_embeddings
+    USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
+
+-- Additional indexes for filtering
+CREATE INDEX IF NOT EXISTS idx_document_embeddings_document_id ON document_embeddings(document_id);
+CREATE INDEX IF NOT EXISTS idx_document_embeddings_session_id ON document_embeddings(session_id);
+CREATE INDEX IF NOT EXISTS idx_document_embeddings_metadata ON document_embeddings USING GIN(metadata);
+
+-- Update trigger
+DROP TRIGGER IF EXISTS update_document_embeddings_updated_at ON document_embeddings;
+CREATE TRIGGER update_document_embeddings_updated_at
+    BEFORE UPDATE ON document_embeddings
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+-- ============================================
+-- Vector Collections Table
+-- Manages named collections of embeddings
+-- ============================================
+CREATE TABLE IF NOT EXISTS vector_collections (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) UNIQUE NOT NULL,
+    description TEXT,
+    embedding_dimension INTEGER DEFAULT 384,
+    distance_metric VARCHAR(50) DEFAULT 'cosine',
+    metadata JSONB DEFAULT '{}',
+    document_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_vector_collections_name ON vector_collections(name);
+
+-- Insert default collection
+INSERT INTO vector_collections (name, description, embedding_dimension, distance_metric)
+VALUES ('intellibooks_knowledge', 'Default knowledge base collection', 384, 'cosine')
+ON CONFLICT (name) DO NOTHING;
+
+-- ============================================
+-- Function to search similar vectors
+-- ============================================
+CREATE OR REPLACE FUNCTION search_similar_vectors(
+    query_embedding vector(384),
+    collection_name VARCHAR(255) DEFAULT 'intellibooks_knowledge',
+    match_count INTEGER DEFAULT 5,
+    filter_metadata JSONB DEFAULT NULL
+)
+RETURNS TABLE (
+    chunk_id VARCHAR(255),
+    document_id VARCHAR(255),
+    content TEXT,
+    metadata JSONB,
+    similarity FLOAT
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        de.chunk_id,
+        de.document_id,
+        de.content,
+        de.metadata,
+        1 - (de.embedding <=> query_embedding) as similarity
+    FROM document_embeddings de
+    WHERE
+        (filter_metadata IS NULL OR de.metadata @> filter_metadata)
+    ORDER BY de.embedding <=> query_embedding
+    LIMIT match_count;
+END;
+$$ LANGUAGE plpgsql;
+
+-- ============================================
+-- Function to upsert embeddings
+-- ============================================
+CREATE OR REPLACE FUNCTION upsert_embedding(
+    p_chunk_id VARCHAR(255),
+    p_document_id VARCHAR(255),
+    p_session_id VARCHAR(255),
+    p_content TEXT,
+    p_embedding vector(384),
+    p_metadata JSONB DEFAULT '{}'
+)
+RETURNS UUID AS $$
+DECLARE
+    result_id UUID;
+BEGIN
+    INSERT INTO document_embeddings (chunk_id, document_id, session_id, content, embedding, metadata)
+    VALUES (p_chunk_id, p_document_id, p_session_id, p_content, p_embedding, p_metadata)
+    ON CONFLICT (chunk_id) DO UPDATE SET
+        document_id = EXCLUDED.document_id,
+        session_id = EXCLUDED.session_id,
+        content = EXCLUDED.content,
+        embedding = EXCLUDED.embedding,
+        metadata = EXCLUDED.metadata,
+        updated_at = NOW()
+    RETURNING id INTO result_id;
+
+    RETURN result_id;
+END;
+$$ LANGUAGE plpgsql;
+
 -- Log success
 DO $$
 BEGIN
-    RAISE NOTICE 'Intellibooks schema initialized successfully';
+    RAISE NOTICE 'Intellibooks schema with pgvector initialized successfully';
 END $$;

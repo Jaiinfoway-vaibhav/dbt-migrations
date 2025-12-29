@@ -18,19 +18,19 @@ export async function DELETE(
     }
 
     const { searchParams } = new URL(request.url);
-    const userId = searchParams.get("userId");
+    const connectionId = searchParams.get("connectionId");
 
-    if (!userId) {
+    if (!connectionId) {
       return NextResponse.json(
-        { error: "userId is required" },
+        { error: "connectionId is required" },
         { status: 400 }
       );
     }
 
-    // Delete the connection from Nango
-    // Connection ID in Nango is typically the userId for this integration
+    // Delete the connection from Nango using the actual connection_id
+    // Nango API: DELETE /connection/{connection_id}?provider_config_key={provider}
     const response = await fetch(
-      `https://api.nango.dev/connection/${encodeURIComponent(userId)}?provider_config_key=${encodeURIComponent(providerId)}`,
+      `https://api.nango.dev/connection/${encodeURIComponent(connectionId)}?provider_config_key=${encodeURIComponent(providerId)}`,
       {
         method: "DELETE",
         headers: {
@@ -43,7 +43,7 @@ export async function DELETE(
       const errorData = await response.json().catch(() => ({}));
       console.error("Nango connection deletion failed:", errorData);
       return NextResponse.json(
-        { error: "Failed to delete connection" },
+        { error: "Failed to delete connection", details: errorData },
         { status: response.status }
       );
     }

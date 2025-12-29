@@ -634,6 +634,99 @@ class ChromaDBStore:
             return 0
 
 
+class PgVectorDBStore:
+    """Vector store using PostgreSQL pgvector - uses the same PostgreSQL as other data."""
+
+    def __init__(self, config: RAGConfig):
+        self.config = config
+        self._store = None
+        self._embedding_service = EmbeddingService(config.embedding_model)
+
+    @property
+    def store(self):
+        """Lazy load PgVectorStore."""
+        if self._store is None:
+            from .vector_store.pgvector_store import PgVectorStore
+            self._store = PgVectorStore(
+                collection_name=self.config.chroma_collection,  # Reuse collection name config
+                embedding_model=self.config.embedding_model,
+                embedding_dim=384,  # all-MiniLM-L6-v2 produces 384-dim vectors
+            )
+        return self._store
+
+    @property
+    def collection_name(self) -> str:
+        """Get collection name."""
+        return self.config.chroma_collection
+
+    async def add_documents(self, documents: List[Document]) -> List[str]:
+        """Add documents to vector store."""
+        if not documents:
+            return []
+
+        # Convert to pgvector Document format
+        from .vector_store.pgvector_store import Document as PgDocument
+        pg_docs = [
+            PgDocument(
+                id=doc.id,
+                content=doc.content,
+                metadata=doc.metadata,
+            )
+            for doc in documents
+        ]
+
+        ids = await self.store.add_documents(pg_docs)
+        logger.info(f"Added {len(documents)} documents to pgvector")
+        return ids
+
+    async def search(
+        self,
+        query: str,
+        top_k: int = 5,
+        filters: Optional[Dict[str, Any]] = None,
+    ) -> List[SearchResult]:
+        """Search for similar documents."""
+        from .vector_store import SearchResult as VectorStoreSearchResult
+
+        results = await self.store.search(query, top_k, filters)
+
+        # Convert to SearchResult format expected by the pipeline
+        return [
+            VectorStoreSearchResult(
+                id=r.id,
+                content=r.content,
+                score=r.score,
+                metadata=r.metadata,
+            )
+            for r in results
+        ]
+
+    async def delete_by_document_id(self, document_id: str) -> bool:
+        """Delete all chunks for a document."""
+        return await self.store.delete_by_metadata("document_id", document_id)
+
+    async def clear(self) -> bool:
+        """Clear all documents."""
+        return await self.store.clear()
+
+    async def count(self) -> int:
+        """Get document count."""
+        return await self.store.count()
+
+
+def get_vector_store(config: RAGConfig):
+    """Factory function to get the appropriate vector store based on configuration."""
+    import os
+    vector_store_type = os.getenv("VECTOR_STORE_TYPE", "pgvector").lower()
+
+    if vector_store_type == "chroma":
+        logger.info("Using ChromaDB vector store")
+        return ChromaDBStore(config)
+    else:
+        logger.info("Using PostgreSQL pgvector store")
+        return PgVectorDBStore(config)
+
+
 # ============ Document Processing ============
 
 class DocumentProcessor:
@@ -1060,7 +1153,7 @@ class IntelliBooksPipeline:
 
     def __init__(self, config: Optional[RAGConfig] = None):
         self.config = config or load_config()
-        self.vector_store = ChromaDBStore(self.config)
+        self.vector_store = get_vector_store(self.config)  # Uses pgvector by default
         self.processor = DocumentProcessor(self.config)
         self.embedding_service = EmbeddingService(self.config.embedding_model)
 
@@ -1078,6 +1171,11 @@ class IntelliBooksPipeline:
         self._neo4j_store = None
         self._entity_extractor = None
         self._neo4j_initialized = False
+
+    @property
+    def neo4j_store(self):
+        """Public accessor for Neo4j store (for API endpoints)."""
+        return self._neo4j_store
 
     async def _init_knowledge_graph(self):
         """Lazily initialize Neo4j and entity extractor."""

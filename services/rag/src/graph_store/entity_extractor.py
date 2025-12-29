@@ -116,45 +116,106 @@ class EntityExtractor:
 
     Uses OpenRouter/OpenAI/Anthropic to extract entities and relationships
     from text chunks for building a knowledge graph.
+
+    Includes fallback to gpt-4o-mini for more reliable structured output.
     """
 
     def __init__(self):
         self.settings = get_settings()
-        self._client = None
+        self._primary_client = None
+        self._fallback_client = None
+        self._primary_model = None
+        self._fallback_model = None
 
-    async def _get_client(self):
-        """Lazy initialization of LLM client."""
-        if self._client is not None:
-            return self._client
+    async def _init_clients(self):
+        """Initialize primary and fallback LLM clients."""
+        if self._primary_client is not None:
+            return
 
         provider = self.settings.default_llm_provider
 
+        # Initialize primary client
         if provider == "openrouter" and self.settings.openrouter_api_key:
             from openai import AsyncOpenAI
-            self._client = AsyncOpenAI(
+            self._primary_client = AsyncOpenAI(
                 base_url="https://openrouter.ai/api/v1",
                 api_key=self.settings.openrouter_api_key,
             )
-            self._model = self.settings.openrouter_model
+            self._primary_model = self.settings.openrouter_model
         elif provider == "openai" and self.settings.openai_api_key:
             from openai import AsyncOpenAI
-            self._client = AsyncOpenAI(api_key=self.settings.openai_api_key)
-            self._model = "gpt-4o-mini"
+            self._primary_client = AsyncOpenAI(api_key=self.settings.openai_api_key)
+            self._primary_model = "gpt-4o-mini"
         elif provider == "anthropic" and self.settings.anthropic_api_key:
             from anthropic import AsyncAnthropic
-            self._client = AsyncAnthropic(api_key=self.settings.anthropic_api_key)
-            self._model = "claude-3-haiku-20240307"
+            self._primary_client = AsyncAnthropic(api_key=self.settings.anthropic_api_key)
+            self._primary_model = "claude-3-haiku-20240307"
         else:
             logger.warning("No LLM provider configured for entity extraction")
-            return None
 
-        return self._client
+        # Initialize fallback client (always use gpt-4o-mini via OpenAI or OpenRouter)
+        # gpt-4o-mini is more reliable with structured JSON output
+        if self.settings.openai_api_key:
+            from openai import AsyncOpenAI
+            self._fallback_client = AsyncOpenAI(api_key=self.settings.openai_api_key)
+            self._fallback_model = "gpt-4o-mini"
+            logger.info("Fallback entity extraction model: OpenAI gpt-4o-mini")
+        elif self.settings.openrouter_api_key:
+            from openai import AsyncOpenAI
+            self._fallback_client = AsyncOpenAI(
+                base_url="https://openrouter.ai/api/v1",
+                api_key=self.settings.openrouter_api_key,
+            )
+            self._fallback_model = "openai/gpt-4o-mini"
+            logger.info("Fallback entity extraction model: OpenRouter gpt-4o-mini")
+
+    async def _get_client(self):
+        """Get primary client (for backward compatibility)."""
+        await self._init_clients()
+        return self._primary_client
+
+    async def _call_llm(
+        self, client, model: str, prompt: str, is_anthropic: bool = False
+    ) -> Optional[str]:
+        """Make an LLM call and return the response text."""
+        try:
+            if is_anthropic:
+                response = await client.messages.create(
+                    model=model,
+                    max_tokens=2000,
+                    messages=[{"role": "user", "content": prompt}]
+                )
+                return response.content[0].text
+            else:
+                response = await client.chat.completions.create(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": "You are a precise entity extraction system. Output only valid JSON. Do not include any text before or after the JSON."},
+                        {"role": "user", "content": prompt}
+                    ],
+                    temperature=0.1,
+                    max_tokens=2000,
+                )
+                content = response.choices[0].message.content
+                # Ensure we return a string
+                if content is not None:
+                    if not isinstance(content, str):
+                        logger.warning(f"LLM response is not a string, type: {type(content).__name__}")
+                        content = str(content)
+                    logger.debug(f"LLM response ({model}): {content[:200]}...")
+                return content
+        except Exception as e:
+            logger.warning(f"LLM call to {model} failed: {type(e).__name__}: {e}")
+            return None
 
     async def extract_from_text(
         self, text: str, max_retries: int = 2
     ) -> Tuple[List[Entity], List[Relationship]]:
         """
         Extract entities and relationships from text using LLM.
+
+        Uses primary model first, falls back to gpt-4o-mini if primary fails
+        or returns invalid JSON.
 
         Args:
             text: The text to analyze
@@ -163,54 +224,87 @@ class EntityExtractor:
         Returns:
             Tuple of (entities, relationships)
         """
-        client = await self._get_client()
-        if client is None:
+        try:
+            await self._init_clients()
+
+            if self._primary_client is None and self._fallback_client is None:
+                logger.error("No LLM clients available for entity extraction")
+                return [], []
+
+            # Truncate text if too long
+            max_chars = 4000
+            if len(text) > max_chars:
+                text = text[:max_chars] + "..."
+
+            prompt = EXTRACTION_PROMPT.format(text=text)
+
+            # Try primary model first
+            if self._primary_client is not None:
+                is_anthropic = hasattr(self._primary_client, 'messages') and not hasattr(self._primary_client, 'chat')
+
+                for attempt in range(max_retries + 1):
+                    try:
+                        result_text = await self._call_llm(
+                            self._primary_client,
+                            self._primary_model,
+                            prompt,
+                            is_anthropic
+                        )
+
+                        if result_text:
+                            logger.debug(f"Primary model raw response (first 500 chars): {result_text[:500]}")
+                            entities, relationships = self._parse_extraction_result(result_text)
+                            if entities or relationships:
+                                return entities, relationships
+                            logger.warning(f"Primary model returned invalid/empty result (attempt {attempt + 1})")
+                    except Exception as e:
+                        logger.warning(f"Primary model attempt {attempt + 1} exception: {type(e).__name__}: {e}")
+
+                logger.warning(f"Primary model ({self._primary_model}) failed after {max_retries + 1} attempts, trying fallback")
+
+            # Fallback to gpt-4o-mini
+            if self._fallback_client is not None:
+                logger.info(f"Using fallback model: {self._fallback_model}")
+
+                for attempt in range(max_retries + 1):
+                    try:
+                        result_text = await self._call_llm(
+                            self._fallback_client,
+                            self._fallback_model,
+                            prompt,
+                            is_anthropic=False  # Fallback is always OpenAI-style
+                        )
+
+                        if result_text:
+                            logger.debug(f"Fallback model raw response (first 500 chars): {result_text[:500]}")
+                            entities, relationships = self._parse_extraction_result(result_text)
+                            if entities or relationships:
+                                logger.info(f"Fallback model succeeded: {len(entities)} entities, {len(relationships)} relationships")
+                                return entities, relationships
+                            logger.warning(f"Fallback model returned invalid/empty result (attempt {attempt + 1})")
+                    except Exception as e:
+                        logger.warning(f"Fallback model attempt {attempt + 1} exception: {type(e).__name__}: {e}")
+
+                logger.error(f"Fallback model ({self._fallback_model}) also failed after {max_retries + 1} attempts")
+
             return [], []
 
-        # Truncate text if too long
-        max_chars = 4000
-        if len(text) > max_chars:
-            text = text[:max_chars] + "..."
-
-        prompt = EXTRACTION_PROMPT.format(text=text)
-
-        for attempt in range(max_retries + 1):
-            try:
-                if hasattr(client, 'chat'):  # OpenAI-style
-                    response = await client.chat.completions.create(
-                        model=self._model,
-                        messages=[
-                            {"role": "system", "content": "You are a precise entity extraction system. Output only valid JSON."},
-                            {"role": "user", "content": prompt}
-                        ],
-                        temperature=0.1,
-                        max_tokens=2000,
-                    )
-                    result_text = response.choices[0].message.content
-                else:  # Anthropic-style
-                    response = await client.messages.create(
-                        model=self._model,
-                        max_tokens=2000,
-                        messages=[{"role": "user", "content": prompt}]
-                    )
-                    result_text = response.content[0].text
-
-                # Parse JSON response
-                return self._parse_extraction_result(result_text)
-
-            except Exception as e:
-                logger.warning(f"Entity extraction attempt {attempt + 1} failed: {e}")
-                if attempt == max_retries:
-                    logger.error(f"Entity extraction failed after {max_retries + 1} attempts")
-                    return [], []
-
-        return [], []
+        except Exception as e:
+            import traceback
+            logger.error(f"Unexpected error in extract_from_text: {type(e).__name__}: {e}")
+            logger.error(f"Full traceback: {traceback.format_exc()}")
+            return [], []
 
     def _parse_extraction_result(
         self, result_text: str
     ) -> Tuple[List[Entity], List[Relationship]]:
         """Parse the LLM response into Entity and Relationship objects."""
         try:
+            # Ensure result_text is actually a string
+            if not isinstance(result_text, str):
+                logger.warning(f"_parse_extraction_result received non-string: {type(result_text).__name__}")
+                return [], []
+
             # Try to extract JSON from the response
             result_text = result_text.strip()
 
@@ -220,58 +314,126 @@ class EntityExtractor:
             elif "```" in result_text:
                 result_text = result_text.split("```")[1].split("```")[0]
 
+            # Handle truncated/incomplete JSON responses
+            result_text = result_text.strip()
+
+            # Try to find a complete JSON object
+            if not result_text.startswith("{"):
+                # If response doesn't start with {, try to find it
+                start_idx = result_text.find("{")
+                if start_idx != -1:
+                    result_text = result_text[start_idx:]
+                else:
+                    logger.warning(f"No JSON object found in response: {result_text[:100]}")
+                    return [], []
+
+            # Try to repair truncated JSON by finding matching braces
+            brace_count = 0
+            end_idx = -1
+            for i, char in enumerate(result_text):
+                if char == "{":
+                    brace_count += 1
+                elif char == "}":
+                    brace_count -= 1
+                    if brace_count == 0:
+                        end_idx = i + 1
+                        break
+
+            if end_idx > 0:
+                result_text = result_text[:end_idx]
+
+            # If JSON is clearly truncated (no closing brace), return empty
+            if result_text.count("{") != result_text.count("}"):
+                logger.warning("Truncated JSON response from LLM - skipping entity extraction for this chunk")
+                return [], []
+
             data = json.loads(result_text)
+
+            # Validate that data is a dictionary
+            if not isinstance(data, dict):
+                logger.warning(f"JSON parsed to non-dict type: {type(data).__name__}")
+                return [], []
 
             # Parse entities
             entities = []
             entity_map = {}  # name -> Entity for relationship resolution
 
-            for e_data in data.get("entities", []):
-                try:
-                    entity_type = EntityType(e_data.get("type", "Concept"))
-                except ValueError:
-                    entity_type = EntityType.CONCEPT
+            entities_data = data.get("entities", [])
+            if not isinstance(entities_data, list):
+                logger.warning(f"'entities' is not a list: {type(entities_data).__name__}")
+                return [], []
 
-                entity = Entity(
-                    name=e_data["name"],
-                    type=entity_type,
-                    description=e_data.get("description"),
-                    confidence=float(e_data.get("confidence", 0.8)),
-                )
-                entities.append(entity)
-                entity_map[entity.name.lower()] = entity
+            for e_data in entities_data:
+                try:
+                    if not isinstance(e_data, dict):
+                        logger.warning(f"Entity data is not a dict: {type(e_data).__name__}")
+                        continue
+
+                    name = e_data.get("name")
+                    if not name:
+                        logger.warning("Entity missing 'name' field, skipping")
+                        continue
+
+                    try:
+                        entity_type = EntityType(e_data.get("type", "Concept"))
+                    except ValueError:
+                        entity_type = EntityType.CONCEPT
+
+                    entity = Entity(
+                        name=name,
+                        type=entity_type,
+                        description=e_data.get("description"),
+                        confidence=float(e_data.get("confidence", 0.8)),
+                    )
+                    entities.append(entity)
+                    entity_map[entity.name.lower()] = entity
+                except Exception as entity_err:
+                    logger.warning(f"Error parsing entity: {entity_err}")
 
             # Parse relationships
             relationships = []
-            for r_data in data.get("relationships", []):
-                source_name = r_data.get("source", "").lower()
-                target_name = r_data.get("target", "").lower()
+            relationships_data = data.get("relationships", [])
+            if not isinstance(relationships_data, list):
+                logger.warning(f"'relationships' is not a list: {type(relationships_data).__name__}")
+                relationships_data = []
 
-                source = entity_map.get(source_name)
-                target = entity_map.get(target_name)
+            for r_data in relationships_data:
+                try:
+                    if not isinstance(r_data, dict):
+                        logger.warning(f"Relationship data is not a dict: {type(r_data).__name__}")
+                        continue
 
-                if source and target:
-                    try:
-                        rel_type = RelationshipType(r_data.get("type", "RELATED_TO"))
-                    except ValueError:
-                        rel_type = RelationshipType.RELATED_TO
+                    source_name = r_data.get("source", "").lower()
+                    target_name = r_data.get("target", "").lower()
 
-                    relationship = Relationship(
-                        source=source,
-                        target=target,
-                        relationship_type=rel_type,
-                        confidence=float(r_data.get("confidence", 0.8)),
-                    )
-                    relationships.append(relationship)
+                    source = entity_map.get(source_name)
+                    target = entity_map.get(target_name)
+
+                    if source and target:
+                        try:
+                            rel_type = RelationshipType(r_data.get("type", "RELATED_TO"))
+                        except ValueError:
+                            rel_type = RelationshipType.RELATED_TO
+
+                        relationship = Relationship(
+                            source=source,
+                            target=target,
+                            relationship_type=rel_type,
+                            confidence=float(r_data.get("confidence", 0.8)),
+                        )
+                        relationships.append(relationship)
+                except Exception as rel_err:
+                    logger.warning(f"Error parsing relationship: {rel_err}")
 
             logger.info(f"Extracted {len(entities)} entities and {len(relationships)} relationships")
             return entities, relationships
 
         except json.JSONDecodeError as e:
             logger.warning(f"Failed to parse extraction result as JSON: {e}")
+            logger.debug(f"JSON that failed to parse: {result_text[:300] if result_text else 'empty'}")
             return [], []
         except Exception as e:
-            logger.error(f"Error parsing extraction result: {e}")
+            logger.error(f"Error parsing extraction result: {type(e).__name__}: {e}")
             return [], []
 
     async def extract_from_chunks(
@@ -297,9 +459,13 @@ class EntityExtractor:
             tasks = [self.extract_from_text(chunk) for chunk in batch]
             results = await asyncio.gather(*tasks, return_exceptions=True)
 
-            for result in results:
+            for idx, result in enumerate(results):
                 if isinstance(result, Exception):
-                    logger.error(f"Chunk extraction failed: {result}")
+                    logger.error(f"Chunk extraction failed with exception: {type(result).__name__}: {result}")
+                    continue
+
+                if not isinstance(result, tuple) or len(result) != 2:
+                    logger.error(f"Chunk extraction returned unexpected result type: {type(result)}")
                     continue
 
                 entities, relationships = result

@@ -4,17 +4,59 @@ import { useState, useEffect, useCallback } from "react";
 import { useUser } from "@clerk/nextjs";
 import Nango from "@nangohq/frontend";
 import {
-  Mail,
   Check,
   Loader2,
   ExternalLink,
-  Settings,
   Plug,
   RefreshCw,
   X,
+  Database,
+  MessageSquare,
+  Code,
+  FolderOpen,
+  Brain,
+  Briefcase,
+  Search,
+  Info,
+  Zap,
+  Shield,
+  ChevronRight,
+  LayoutGrid,
 } from "lucide-react";
-import { FaGoogle, FaGithub } from "react-icons/fa";
-import { SiZoho } from "react-icons/si";
+import { FaGoogle, FaGithub, FaMicrosoft, FaJira, FaDatabase } from "react-icons/fa";
+import {
+  SiZoho,
+  SiSlack,
+  SiNotion,
+  SiZoom,
+  SiClickup,
+  SiGoogledrive,
+  SiHuggingface,
+  SiKaggle,
+  SiNeo4J,
+  SiPostgresql,
+} from "react-icons/si";
+import { VscAzureDevops } from "react-icons/vsc";
+
+// Category definitions
+type CategoryId = "all" | "communication" | "productivity" | "code" | "database" | "ml" | "storage";
+
+interface Category {
+  id: CategoryId;
+  label: string;
+  icon: React.ReactNode;
+  description: string;
+}
+
+const CATEGORIES: Category[] = [
+  { id: "all", label: "All", icon: <LayoutGrid className="w-5 h-5" />, description: "All tools and providers" },
+  { id: "communication", label: "Communication", icon: <MessageSquare className="w-5 h-5" />, description: "Email, chat & meetings" },
+  { id: "productivity", label: "Productivity", icon: <Briefcase className="w-5 h-5" />, description: "Project & task management" },
+  { id: "code", label: "Development", icon: <Code className="w-5 h-5" />, description: "Git repositories & CI/CD" },
+  { id: "database", label: "Databases", icon: <Database className="w-5 h-5" />, description: "Database connections & data" },
+  { id: "ml", label: "AI & ML", icon: <Brain className="w-5 h-5" />, description: "Models, datasets & inference" },
+  { id: "storage", label: "Storage", icon: <FolderOpen className="w-5 h-5" />, description: "Files & document storage" },
+];
 
 interface Integration {
   id: string;
@@ -24,41 +66,243 @@ interface Integration {
   icon: React.ReactNode;
   color: string;
   connected: boolean;
+  connectionId?: string; // Nango connection ID for disconnect
   email?: string;
-  setupDifficulty: "easy" | "medium" | "advanced";
-  setupNote?: string;
+  configured: boolean;
+  category: Exclude<CategoryId, "all">;
+  authType: "oauth" | "apikey" | "connection-string";
+  envVars?: string[];
 }
 
-const INTEGRATIONS: Omit<Integration, "connected" | "email">[] = [
-  {
-    id: "github",
-    provider: "github",
-    displayName: "GitHub",
-    description: "Repositories, Issues, PRs",
-    icon: <FaGithub className="w-5 h-5" />,
-    color: "bg-gray-800",
-    setupDifficulty: "easy",
-    setupNote: "Configured",
-  },
+// All integrations organized by type
+const ALL_INTEGRATIONS: Omit<Integration, "connected" | "email">[] = [
+  // ============ COMMUNICATION ============
   {
     id: "google-mail",
     provider: "google-mail",
     displayName: "Gmail",
-    description: "Email & Attachments",
+    description: "Query emails, threads & attachments",
     icon: <FaGoogle className="w-5 h-5" />,
     color: "bg-red-500",
-    setupDifficulty: "easy",
-    setupNote: "Configured",
+    configured: true,
+    category: "communication",
+    authType: "oauth",
+  },
+  {
+    id: "slack",
+    provider: "slack",
+    displayName: "Slack",
+    description: "Access messages, channels & files",
+    icon: <SiSlack className="w-5 h-5" />,
+    color: "bg-[#4A154B]",
+    configured: true,
+    category: "communication",
+    authType: "oauth",
   },
   {
     id: "zoho-mail",
     provider: "zoho-mail",
     displayName: "Zoho Mail",
-    description: "Email & Contacts",
+    description: "Email & contact management",
     icon: <SiZoho className="w-5 h-5" />,
     color: "bg-yellow-500",
-    setupDifficulty: "easy",
-    setupNote: "Configured",
+    configured: true,
+    category: "communication",
+    authType: "oauth",
+  },
+  {
+    id: "microsoft-teams",
+    provider: "microsoft-teams",
+    displayName: "Microsoft Teams",
+    description: "Chats, channels & meeting data",
+    icon: <FaMicrosoft className="w-5 h-5" />,
+    color: "bg-[#6264A7]",
+    configured: true, // Configured in Nango
+    category: "communication",
+    authType: "oauth",
+  },
+  {
+    id: "zoom",
+    provider: "zoom",
+    displayName: "Zoom",
+    description: "Meeting recordings & transcripts",
+    icon: <SiZoom className="w-5 h-5" />,
+    color: "bg-[#2D8CFF]",
+    configured: true, // Configured in Nango
+    category: "communication",
+    authType: "oauth",
+  },
+  {
+    id: "zoho-cliq",
+    provider: "zoho-cliq",
+    displayName: "Zoho Cliq",
+    description: "Team messaging platform",
+    icon: <SiZoho className="w-5 h-5" />,
+    color: "bg-green-500",
+    configured: false,
+    category: "communication",
+    authType: "oauth",
+  },
+
+  // ============ PRODUCTIVITY ============
+  {
+    id: "jira",
+    provider: "jira",
+    displayName: "Jira",
+    description: "Issues, projects & sprint data",
+    icon: <FaJira className="w-5 h-5" />,
+    color: "bg-[#0052CC]",
+    configured: false,
+    category: "productivity",
+    authType: "oauth",
+  },
+  {
+    id: "notion",
+    provider: "notion",
+    displayName: "Notion",
+    description: "Pages, databases & documents",
+    icon: <SiNotion className="w-5 h-5" />,
+    color: "bg-gray-900",
+    configured: false,
+    category: "productivity",
+    authType: "oauth",
+  },
+  {
+    id: "clickup",
+    provider: "clickup",
+    displayName: "ClickUp",
+    description: "Tasks & project tracking",
+    icon: <SiClickup className="w-5 h-5" />,
+    color: "bg-[#7B68EE]",
+    configured: false,
+    category: "productivity",
+    authType: "oauth",
+  },
+
+  // ============ CODE & DEVOPS ============
+  {
+    id: "github",
+    provider: "github",
+    displayName: "GitHub",
+    description: "Repos, issues & pull requests",
+    icon: <FaGithub className="w-5 h-5" />,
+    color: "bg-gray-900",
+    configured: true,
+    category: "code",
+    authType: "oauth",
+  },
+  {
+    id: "azure-devops",
+    provider: "azure-devops",
+    displayName: "Azure DevOps",
+    description: "Repos, pipelines & boards",
+    icon: <VscAzureDevops className="w-5 h-5" />,
+    color: "bg-[#0078D7]",
+    configured: false,
+    category: "code",
+    authType: "apikey",
+    envVars: ["AZURE_DEVOPS_ORG", "AZURE_DEVOPS_PAT"],
+  },
+
+  // ============ DATABASE ============
+  {
+    id: "postgresql",
+    provider: "postgresql",
+    displayName: "PostgreSQL",
+    description: "Query relational database",
+    icon: <SiPostgresql className="w-5 h-5" />,
+    color: "bg-[#336791]",
+    configured: true,
+    category: "database",
+    authType: "connection-string",
+    envVars: ["DATABASE_URL"],
+  },
+  {
+    id: "pgvector",
+    provider: "pgvector",
+    displayName: "pgvector",
+    description: "Vector similarity search",
+    icon: <FaDatabase className="w-5 h-5" />,
+    color: "bg-indigo-600",
+    configured: true,
+    category: "database",
+    authType: "connection-string",
+    envVars: ["DATABASE_URL"],
+  },
+  {
+    id: "neo4j",
+    provider: "neo4j",
+    displayName: "Neo4j",
+    description: "Graph database queries",
+    icon: <SiNeo4J className="w-5 h-5" />,
+    color: "bg-[#008CC1]",
+    configured: true,
+    category: "database",
+    authType: "connection-string",
+    envVars: ["NEO4J_URI", "NEO4J_USER", "NEO4J_PASSWORD"],
+  },
+  {
+    id: "chromadb",
+    provider: "chromadb",
+    displayName: "ChromaDB",
+    description: "Vector embeddings store",
+    icon: <Database className="w-5 h-5" />,
+    color: "bg-orange-500",
+    configured: false,
+    category: "database",
+    authType: "connection-string",
+    envVars: ["CHROMA_HOST", "CHROMA_PORT"],
+  },
+
+  // ============ ML & DATA ============
+  {
+    id: "huggingface",
+    provider: "huggingface",
+    displayName: "Hugging Face",
+    description: "Models, datasets & inference",
+    icon: <SiHuggingface className="w-5 h-5" />,
+    color: "bg-[#FF9D00]",
+    configured: false,
+    category: "ml",
+    authType: "apikey",
+    envVars: ["HUGGINGFACE_TOKEN"],
+  },
+  {
+    id: "kaggle",
+    provider: "kaggle",
+    displayName: "Kaggle",
+    description: "Datasets & competitions",
+    icon: <SiKaggle className="w-5 h-5" />,
+    color: "bg-[#20BEFF]",
+    configured: false,
+    category: "ml",
+    authType: "apikey",
+    envVars: ["KAGGLE_USERNAME", "KAGGLE_KEY"],
+  },
+
+  // ============ STORAGE ============
+  {
+    id: "google-drive",
+    provider: "google-drive",
+    displayName: "Google Drive",
+    description: "Files, folders & documents",
+    icon: <SiGoogledrive className="w-5 h-5" />,
+    color: "bg-[#4285F4]",
+    configured: true, // Configured in Nango
+    category: "storage",
+    authType: "oauth",
+  },
+  {
+    id: "local-filesystem",
+    provider: "local-filesystem",
+    displayName: "Local Files",
+    description: "Access local directory",
+    icon: <FolderOpen className="w-5 h-5" />,
+    color: "bg-gray-600",
+    configured: true,
+    category: "storage",
+    authType: "connection-string",
+    envVars: ["FS_BASE_PATH"],
   },
 ];
 
@@ -74,9 +318,9 @@ export default function IntegrationsPanel({ isOpen, onClose }: IntegrationsPanel
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [nangoStatus, setNangoStatus] = useState<"checking" | "configured" | "not_configured">("checking");
-  const [activeTab, setActiveTab] = useState<"connect" | "setup">("connect");
+  const [activeCategory, setActiveCategory] = useState<CategoryId>("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
-  // Check Nango status and fetch connections
   const checkStatus = useCallback(async () => {
     if (!user) return;
 
@@ -84,33 +328,28 @@ export default function IntegrationsPanel({ isOpen, onClose }: IntegrationsPanel
     setError(null);
 
     try {
-      // Check Nango test endpoint
       const testResponse = await fetch("/api/nango/test");
       const testData = await testResponse.json();
 
       if (!testData.api_reachable) {
         setNangoStatus("not_configured");
-        setError("Nango API not reachable. Check your secret key.");
-        setLoading(false);
-        return;
+      } else {
+        setNangoStatus("configured");
       }
 
-      setNangoStatus("configured");
-
-      // Fetch user's connections
       const connectionsResponse = await fetch(`/api/nango/connections?userId=${user.id}`);
       const connectionsData = await connectionsResponse.json();
       const userConnections = connectionsData.connections || [];
 
-      // Map integrations with connection status
       setIntegrations(
-        INTEGRATIONS.map((integration) => {
+        ALL_INTEGRATIONS.map((integration) => {
           const connection = userConnections.find(
-            (c: any) => c.provider === integration.provider
+            (c: any) => c.provider === integration.provider || c.provider_config_key === integration.provider
           );
           return {
             ...integration,
             connected: !!connection,
+            connectionId: connection?.connectionId, // Store the actual Nango connection ID
             email: connection?.email,
           };
         })
@@ -129,37 +368,36 @@ export default function IntegrationsPanel({ isOpen, onClose }: IntegrationsPanel
     }
   }, [isLoaded, user, isOpen, checkStatus]);
 
-  const handleConnect = async (providerId: string) => {
+  const handleConnect = async (integration: Integration) => {
     if (!user) return;
 
-    setConnecting(providerId);
+    if (integration.authType === "apikey" || integration.authType === "connection-string") {
+      setError(`Configure ${integration.displayName} in .env: ${integration.envVars?.join(", ")}`);
+      return;
+    }
+
+    if (!integration.configured) {
+      setError(`Add ${integration.displayName} to Nango Dashboard first`);
+      return;
+    }
+
+    setConnecting(integration.id);
     setError(null);
 
     try {
-      // Get session token from backend
       const sessionResponse = await fetch("/api/nango/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id }),
       });
 
-      if (!sessionResponse.ok) {
-        throw new Error("Failed to create session");
-      }
+      if (!sessionResponse.ok) throw new Error("Failed to create session");
 
       const { token } = await sessionResponse.json();
+      if (!token) throw new Error("No session token received");
 
-      if (!token) {
-        throw new Error("No session token received");
-      }
-
-      // Initialize Nango with session token
       const nango = new Nango({ connectSessionToken: token });
-
-      // Start OAuth flow
-      await nango.auth(providerId);
-
-      // Refresh connections after successful auth
+      await nango.auth(integration.provider);
       await checkStatus();
     } catch (err: any) {
       console.error("OAuth error:", err);
@@ -171,258 +409,260 @@ export default function IntegrationsPanel({ isOpen, onClose }: IntegrationsPanel
     }
   };
 
-  const handleDisconnect = async (providerId: string) => {
-    if (!user) return;
+  const handleDisconnect = async (integration: Integration) => {
+    if (!user || !integration.connectionId) {
+      setError("Cannot disconnect: missing connection ID");
+      return;
+    }
 
     try {
-      await fetch(`/api/nango/connections/${providerId}?userId=${user.id}`, {
-        method: "DELETE",
-      });
+      const response = await fetch(
+        `/api/nango/connections/${integration.provider}?connectionId=${encodeURIComponent(integration.connectionId)}`,
+        { method: "DELETE" }
+      );
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || "Failed to disconnect");
+      }
+
       await checkStatus();
-    } catch (err) {
+    } catch (err: any) {
       console.error("Failed to disconnect:", err);
-      setError("Failed to disconnect");
+      setError(err.message || "Failed to disconnect");
     }
   };
+
+  const filteredIntegrations = integrations.filter((i) => {
+    const matchesCategory = activeCategory === "all" || i.category === activeCategory;
+    const matchesSearch = searchQuery === "" ||
+      i.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      i.description.toLowerCase().includes(searchQuery.toLowerCase());
+    return matchesCategory && matchesSearch;
+  });
+
+  const categoryCount = (cat: CategoryId) =>
+    cat === "all" ? integrations.length : integrations.filter(i => i.category === cat).length;
+
+  const currentCategory = CATEGORIES.find(c => c.id === activeCategory);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg mx-4 overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-blue-100 rounded-lg">
-              <Plug className="w-5 h-5 text-blue-600" />
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">Integrations</h2>
-              <p className="text-sm text-gray-500">Connect your accounts</p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden max-h-[85vh] flex">
+        {/* Left Sidebar - Categories */}
+        <div className="w-64 bg-gray-50 border-r border-gray-200 flex flex-col flex-shrink-0">
+          {/* Sidebar Header */}
+          <div className="p-4 border-b border-gray-200">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-blue-100 rounded-xl">
+                <Plug className="w-5 h-5 text-blue-600" />
+              </div>
+              <div>
+                <h2 className="font-semibold text-gray-900">Integrations</h2>
+                <p className="text-xs text-gray-500">Connect your tools</p>
+              </div>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <X className="w-5 h-5 text-gray-500" />
-          </button>
+
+          {/* Category Label */}
+          <div className="px-4 pt-4 pb-2">
+            <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+              Categories
+            </span>
+          </div>
+
+          {/* Category List */}
+          <nav className="flex-1 px-2 pb-4 overflow-y-auto">
+            {CATEGORIES.map((category) => (
+              <button
+                key={category.id}
+                onClick={() => setActiveCategory(category.id)}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all mb-1 ${
+                  activeCategory === category.id
+                    ? "bg-white shadow-sm border border-gray-200 text-gray-900"
+                    : "text-gray-600 hover:bg-white hover:text-gray-900"
+                }`}
+              >
+                <div className={`p-2 rounded-lg ${
+                  activeCategory === category.id
+                    ? "bg-blue-100 text-blue-600"
+                    : "bg-gray-100 text-gray-500"
+                }`}>
+                  {category.icon}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-medium text-sm">{category.label}</div>
+                  <div className="text-xs text-gray-400 truncate">{category.description}</div>
+                </div>
+                {categoryCount(category.id) > 0 && (
+                  <span className="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full">
+                    {categoryCount(category.id)}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+
+          {/* Sidebar Footer */}
+          <div className="p-3 border-t border-gray-200">
+            <a
+              href="https://app.nango.dev"
+              target="_blank"
+              rel="noopener"
+              className="flex items-center justify-center gap-2 w-full py-2 text-sm text-gray-600 hover:text-gray-900 hover:bg-white rounded-lg transition-colors"
+            >
+              Nango Dashboard
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
         </div>
 
-        {/* Tabs */}
-        <div className="flex border-b border-gray-200">
-          <button
-            onClick={() => setActiveTab("connect")}
-            className={`flex-1 py-3 text-sm font-medium transition-colors ${
-              activeTab === "connect"
-                ? "text-blue-600 border-b-2 border-blue-600"
-                : "text-gray-500 hover:text-gray-700"
-            }`}
-          >
-            Connect Accounts
-          </button>
-          <button
-            onClick={() => setActiveTab("setup")}
-            className={`flex-1 py-3 text-sm font-medium transition-colors ${
-              activeTab === "setup"
-                ? "text-blue-600 border-b-2 border-blue-600"
-                : "text-gray-500 hover:text-gray-700"
-            }`}
-          >
-            Setup Guide
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6">
-          {activeTab === "setup" ? (
-            <div className="space-y-4">
-              <div className="bg-blue-50 border border-blue-200 rounded-xl p-4">
-                <h3 className="font-semibold text-blue-900 mb-2">Quick Setup (5 minutes)</h3>
-                <ol className="text-sm text-blue-800 space-y-2 list-decimal list-inside">
-                  <li>Go to <a href="https://app.nango.dev" target="_blank" rel="noopener" className="underline font-medium">app.nango.dev</a> and sign in</li>
-                  <li>Click <span className="font-semibold">Integrations</span> in the sidebar</li>
-                  <li>Click <span className="font-semibold">+ New Integration</span></li>
-                  <li>Search for the service (e.g., "GitHub", "Slack")</li>
-                  <li>Follow the setup wizard - for "Easy Setup" integrations, you can often use Nango's pre-configured OAuth</li>
-                  <li>Come back here and click <span className="font-semibold">Connect</span></li>
-                </ol>
-              </div>
-
-              <div className="border border-gray-200 rounded-xl p-4">
-                <h3 className="font-semibold text-gray-900 mb-2">Integration Setup Notes</h3>
-                <div className="space-y-3 text-sm">
-                  <div className="flex gap-3">
-                    <span className="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full h-fit">Easy</span>
-                    <div>
-                      <p className="font-medium text-gray-800">GitHub, Slack, Notion</p>
-                      <p className="text-gray-500">Quick setup with minimal configuration. Some may have Nango-managed OAuth.</p>
-                    </div>
-                  </div>
-                  <div className="flex gap-3">
-                    <span className="text-xs text-yellow-600 bg-yellow-50 px-2 py-0.5 rounded-full h-fit">Medium</span>
-                    <div>
-                      <p className="font-medium text-gray-800">Gmail, Microsoft Teams, Zoho</p>
-                      <p className="text-gray-500">Requires setting up OAuth app in the provider's developer console.</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
-                <h3 className="font-semibold text-gray-900 mb-2">Already configured?</h3>
-                <p className="text-sm text-gray-600 mb-3">
-                  If you've already set up integrations in Nango, go to the "Connect Accounts" tab and click Connect on any integration.
-                </p>
-                <button
-                  onClick={() => setActiveTab("connect")}
-                  className="text-sm text-blue-600 hover:text-blue-700 font-medium"
-                >
-                  Go to Connect Accounts →
-                </button>
-              </div>
+        {/* Right Content Area */}
+        <div className="flex-1 flex flex-col min-w-0">
+          {/* Header */}
+          <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+            <div>
+              <h3 className="text-lg font-semibold text-gray-900">
+                {currentCategory?.label === "All" ? "All Integrations" : currentCategory?.label}
+              </h3>
+              <p className="text-sm text-gray-500">{currentCategory?.description}</p>
             </div>
-          ) : (
-            <>
-          {/* Status Banner */}
-          {nangoStatus === "not_configured" && (
-            <div className="mb-4 p-4 bg-yellow-50 border border-yellow-200 rounded-xl">
-              <div className="flex items-start gap-3">
-                <Settings className="w-5 h-5 text-yellow-600 mt-0.5" />
-                <div>
-                  <p className="text-sm font-medium text-yellow-800">Setup Required</p>
-                  <p className="text-sm text-yellow-700 mt-1">
-                    Configure integrations in{" "}
-                    <a
-                      href="https://app.nango.dev/integrations"
-                      target="_blank"
-                      rel="noopener"
-                      className="underline hover:text-yellow-900"
-                    >
-                      Nango Dashboard
-                    </a>
-                  </p>
-                </div>
-              </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={checkStatus}
+                disabled={loading}
+                className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+                title="Refresh"
+              >
+                <RefreshCw className={`w-5 h-5 ${loading ? "animate-spin" : ""}`} />
+              </button>
+              <button
+                onClick={onClose}
+                className="p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          )}
+          </div>
 
+          {/* Search Bar */}
+          <div className="px-6 py-3 border-b border-gray-100">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <input
+                type="text"
+                placeholder={`Search ${currentCategory?.label === "All" ? "all integrations" : `in ${currentCategory?.label}`}...`}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+
+          {/* Error Banner */}
           {error && (
-            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-              <p className="text-sm text-red-700">{error}</p>
+            <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-100 rounded-xl flex items-center gap-3">
+              <Info className="w-4 h-4 text-red-500 flex-shrink-0" />
+              <p className="text-sm text-red-700 flex-1">{error}</p>
+              <button onClick={() => setError(null)} className="text-red-400 hover:text-red-600">
+                <X className="w-4 h-4" />
+              </button>
             </div>
           )}
 
-          {/* Loading State */}
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="w-8 h-8 text-gray-400 animate-spin" />
-            </div>
-          ) : (
-            /* Integrations List */
-            <div className="space-y-3 max-h-[400px] overflow-y-auto pr-1">
-              {integrations.map((integration) => (
-                <div
-                  key={integration.id}
-                  className={`flex items-center justify-between p-4 rounded-xl border transition-all ${
-                    integration.connected
-                      ? "border-green-200 bg-green-50/50"
-                      : "border-gray-200 hover:border-gray-300"
-                  }`}
-                >
-                  <div className="flex items-center gap-4">
-                    <div className={`${integration.color} p-2.5 rounded-lg text-white`}>
+          {/* Integration Grid */}
+          <div className="flex-1 overflow-y-auto p-6">
+            {loading ? (
+              <div className="flex flex-col items-center justify-center py-16">
+                <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+                <p className="mt-3 text-sm text-gray-500">Loading integrations...</p>
+              </div>
+            ) : filteredIntegrations.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-16 text-gray-400">
+                <Search className="w-10 h-10 mb-3" />
+                <p className="font-medium text-gray-600">No integrations found</p>
+                <p className="text-sm">Try a different search term</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {filteredIntegrations.map((integration) => (
+                  <div
+                    key={integration.id}
+                    className={`flex items-center gap-4 p-4 rounded-xl border transition-all hover:shadow-md ${
+                      integration.connected
+                        ? "bg-green-50/50 border-green-200"
+                        : "bg-white border-gray-200 hover:border-gray-300"
+                    }`}
+                  >
+                    {/* Icon */}
+                    <div className={`${integration.color} p-3 rounded-xl text-white flex-shrink-0`}>
                       {integration.icon}
                     </div>
-                    <div>
+
+                    {/* Info */}
+                    <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-medium text-gray-900">
-                          {integration.displayName}
-                        </span>
+                        <h4 className="font-medium text-gray-900">{integration.displayName}</h4>
                         {integration.connected && (
                           <span className="flex items-center gap-1 text-xs text-green-600 bg-green-100 px-2 py-0.5 rounded-full">
                             <Check className="w-3 h-3" />
                             Connected
                           </span>
                         )}
-                        {!integration.connected && integration.setupDifficulty === "easy" && (
-                          <span className="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">
-                            Easy Setup
-                          </span>
-                        )}
                       </div>
-                      <p className="text-sm text-gray-500">{integration.description}</p>
-                      {integration.email && (
-                        <p className="text-xs text-gray-400 mt-0.5">{integration.email}</p>
-                      )}
-                      {!integration.connected && integration.setupNote && (
-                        <p className="text-xs text-gray-400 mt-0.5">{integration.setupNote}</p>
+                      <p className="text-sm text-gray-500 truncate">{integration.description}</p>
+                    </div>
+
+                    {/* Action */}
+                    <div className="flex-shrink-0">
+                      {integration.connected && integration.authType === "oauth" ? (
+                        <button
+                          onClick={() => handleDisconnect(integration)}
+                          className="px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        >
+                          Disconnect
+                        </button>
+                      ) : integration.authType === "oauth" && integration.configured ? (
+                        <button
+                          onClick={() => handleConnect(integration)}
+                          disabled={connecting === integration.id}
+                          className="flex items-center gap-1.5 px-4 py-2 bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-600 disabled:opacity-50 transition-colors"
+                        >
+                          {connecting === integration.id ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Zap className="w-4 h-4" />
+                          )}
+                          Connect
+                        </button>
+                      ) : integration.authType === "oauth" ? (
+                        <a
+                          href="https://app.nango.dev/integrations"
+                          target="_blank"
+                          rel="noopener"
+                          className="flex items-center gap-1 px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+                        >
+                          Setup
+                          <ChevronRight className="w-4 h-4" />
+                        </a>
+                      ) : integration.configured ? (
+                        <span className="flex items-center gap-1 px-3 py-1.5 text-sm text-green-600">
+                          <Shield className="w-4 h-4" />
+                          Ready
+                        </span>
+                      ) : (
+                        <span className="px-3 py-1.5 text-sm text-gray-400">
+                          .env
+                        </span>
                       )}
                     </div>
                   </div>
-
-                  <div>
-                    {integration.connected ? (
-                      <button
-                        onClick={() => handleDisconnect(integration.id)}
-                        className="px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                      >
-                        Disconnect
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => handleConnect(integration.id)}
-                        disabled={connecting === integration.id || nangoStatus === "not_configured"}
-                        className="flex items-center gap-2 px-4 py-2 bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                      >
-                        {connecting === integration.id ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                            Connecting...
-                          </>
-                        ) : (
-                          "Connect"
-                        )}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Help Text */}
-          <div className="mt-6 pt-4 border-t border-gray-100">
-            <div className="flex items-start gap-3 text-sm text-gray-500">
-              <Mail className="w-4 h-4 mt-0.5 flex-shrink-0" />
-              <p>
-                Connect your accounts to ask questions about your emails, calendar, and files directly in the chat.
-              </p>
-            </div>
+                ))}
+              </div>
+            )}
           </div>
-            </>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex justify-between items-center">
-          <button
-            onClick={checkStatus}
-            disabled={loading}
-            className="flex items-center gap-2 text-sm text-gray-600 hover:text-gray-900"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-          <a
-            href="https://app.nango.dev"
-            target="_blank"
-            rel="noopener"
-            className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700"
-          >
-            Nango Dashboard
-            <ExternalLink className="w-3 h-3" />
-          </a>
         </div>
       </div>
     </div>

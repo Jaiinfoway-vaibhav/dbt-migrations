@@ -15,50 +15,21 @@ export async function GET(request: NextRequest) {
   if (!NANGO_SECRET_KEY) {
     return NextResponse.json({
       ...results,
+      api_reachable: false,
       error: "NANGO_SECRET_KEY not set in environment",
       instructions: [
         "1. Go to https://app.nango.dev",
         "2. Sign up or log in",
         "3. Go to Environment Settings",
         "4. Copy your Secret Key",
-        "5. Add to .env: NANGO_SECRET_KEY=your-secret-key",
+        "5. Add to .env.local: NANGO_SECRET_KEY=your-secret-key",
         "6. Restart the server",
       ],
     });
   }
 
   try {
-    // Test 1: Try to create a session token (this validates the API key)
-    const sessionResponse = await fetch("https://api.nango.dev/connect/sessions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${NANGO_SECRET_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        end_user: { id: "test-user" },
-      }),
-    });
-
-    const sessionText = await sessionResponse.text();
-
-    if (sessionResponse.ok) {
-      try {
-        const sessionData = JSON.parse(sessionText);
-        results.api_reachable = true;
-        results.session_token_works = true;
-        results.test_token = sessionData.token ? `${sessionData.token.substring(0, 20)}...` : null;
-      } catch {
-        results.api_reachable = true;
-        results.session_response = sessionText.substring(0, 100);
-      }
-    } else {
-      results.api_reachable = false;
-      results.api_status = sessionResponse.status;
-      results.api_error = sessionText.substring(0, 200);
-    }
-
-    // Test 2: Check for any existing connections
+    // Test API by listing connections (doesn't create new resources)
     const connectionsResponse = await fetch("https://api.nango.dev/connections", {
       headers: {
         Authorization: `Bearer ${NANGO_SECRET_KEY}`,
@@ -66,6 +37,8 @@ export async function GET(request: NextRequest) {
     });
 
     if (connectionsResponse.ok) {
+      results.api_reachable = true;
+
       const connectionsText = await connectionsResponse.text();
       try {
         const connections = JSON.parse(connectionsText);
@@ -80,8 +53,16 @@ export async function GET(request: NextRequest) {
       } catch {
         results.connections_response = connectionsText.substring(0, 100);
       }
+    } else if (connectionsResponse.status === 401) {
+      // Invalid API key
+      results.api_reachable = false;
+      results.error = "Invalid NANGO_SECRET_KEY";
     } else {
-      results.connections_status = connectionsResponse.status;
+      // API is reachable but returned an error
+      results.api_reachable = true;
+      results.api_status = connectionsResponse.status;
+      const errorText = await connectionsResponse.text();
+      results.api_error = errorText.substring(0, 200);
     }
 
     // Provide next steps
@@ -94,12 +75,12 @@ export async function GET(request: NextRequest) {
         "3. Then go to http://localhost:3000/settings/integrations",
         "4. Click 'Connect' to link your Google account",
       ];
-    } else if (results.total_connections > 0) {
+    } else if (results.api_reachable && results.total_connections > 0) {
       results.next_steps = [
         "You have connected accounts!",
         "Go to /studio and try asking about your emails.",
       ];
-    } else {
+    } else if (!results.api_reachable) {
       results.next_steps = [
         "Check the error above.",
         "Make sure your NANGO_SECRET_KEY is correct.",
@@ -107,6 +88,7 @@ export async function GET(request: NextRequest) {
     }
 
   } catch (error) {
+    results.api_reachable = false;
     results.error = String(error);
   }
 

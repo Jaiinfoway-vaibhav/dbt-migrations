@@ -91,9 +91,35 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Intellibooks Studio - RAG Service",
-    description="Document Knowledge Base with RAG Pipeline powered by Ray, RabbitMQ, and ChromaDB",
+    description="""
+## Document Knowledge Base with RAG Pipeline
+
+This service provides document ingestion, semantic search, and AI-powered question answering
+using Retrieval-Augmented Generation (RAG).
+
+### Features:
+- **Document Upload**: Ingest PDF, DOCX, TXT, MD, HTML, JSON, CSV files
+- **Semantic Search**: Vector similarity search using pgvector or ChromaDB
+- **RAG Query**: Combine retrieval with LLM for accurate answers
+- **Knowledge Graph**: Entity extraction and relationship discovery with Neo4j
+- **Audio/Video Generation**: Create multimedia summaries from documents
+
+### Architecture:
+- **Vector Store**: PostgreSQL pgvector (default) or ChromaDB
+- **Distributed Processing**: Ray for parallel document ingestion
+- **Task Queue**: RabbitMQ for async processing
+- **Knowledge Graph**: Neo4j with LLM-based entity extraction
+- **Caching**: Redis for query result caching
+""",
     version="2.0.0",
     lifespan=lifespan,
+    openapi_tags=[
+        {"name": "Health", "description": "Health check and status endpoints"},
+        {"name": "Documents", "description": "Document upload and management"},
+        {"name": "Query", "description": "Search and RAG query endpoints"},
+        {"name": "Knowledge Graph", "description": "Entity and relationship operations"},
+        {"name": "Media", "description": "Audio and video generation"},
+    ],
 )
 
 app.add_middleware(
@@ -1387,6 +1413,109 @@ async def list_tts_voices(language: Optional[str] = None):
         return {"voices": voices, "count": len(voices)}
     except Exception as e:
         logger.exception(f"Failed to list voices: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============ Database Query Endpoints ============
+
+class DatabaseQueryRequest(BaseModel):
+    """Request for executing a database query."""
+    query: str
+    limit: int = 100
+
+
+class Neo4jQueryRequest(BaseModel):
+    """Request for executing a Neo4j Cypher query."""
+    query: str
+    limit: int = 100
+
+
+@app.post("/api/database/query")
+async def execute_database_query(request: DatabaseQueryRequest):
+    """Execute a read-only SQL query against PostgreSQL.
+
+    Only SELECT queries are allowed for security.
+    """
+    # Security check
+    query_lower = request.query.strip().lower()
+    if not query_lower.startswith("select"):
+        raise HTTPException(status_code=400, detail="Only SELECT queries are allowed")
+
+    dangerous_keywords = ["drop", "delete", "update", "insert", "truncate", "alter", "create", "grant"]
+    if any(keyword in query_lower for keyword in dangerous_keywords):
+        raise HTTPException(status_code=400, detail="Modification queries are not allowed")
+
+    if not db_pool:
+        raise HTTPException(status_code=503, detail="Database connection not available")
+
+    try:
+        async with db_pool.acquire() as conn:
+            # Add LIMIT if not present
+            if "limit" not in query_lower:
+                query = f"{request.query.rstrip(';')} LIMIT {request.limit}"
+            else:
+                query = request.query
+
+            rows = await conn.fetch(query)
+
+            # Convert to list of dicts
+            result_rows = [dict(row) for row in rows]
+
+            # Get column names from first row
+            columns = list(result_rows[0].keys()) if result_rows else []
+
+            return {
+                "success": True,
+                "rows": result_rows,
+                "columns": columns,
+                "count": len(result_rows),
+            }
+    except Exception as e:
+        logger.exception(f"Database query failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/neo4j/query")
+async def execute_neo4j_query(request: Neo4jQueryRequest):
+    """Execute a read-only Cypher query against Neo4j.
+
+    Only MATCH/RETURN queries are allowed for security.
+    """
+    # Security check
+    query_lower = request.query.strip().lower()
+    dangerous_keywords = ["create", "delete", "merge", "set", "remove", "detach"]
+    if any(keyword in query_lower for keyword in dangerous_keywords):
+        raise HTTPException(status_code=400, detail="Only read queries (MATCH/RETURN) are allowed")
+
+    if pipeline is None:
+        raise HTTPException(status_code=503, detail="RAG service not initialized")
+
+    try:
+        # Initialize knowledge graph if needed (lazy init)
+        await pipeline._init_knowledge_graph()
+
+        # Get Neo4j store from pipeline
+        if pipeline.neo4j_store is None or not pipeline.neo4j_store.is_available:
+            raise HTTPException(status_code=503, detail="Neo4j is not available. Check Neo4j connection.")
+
+        # Add LIMIT if not present
+        if "limit" not in query_lower:
+            query = f"{request.query.rstrip(';')} LIMIT {request.limit}"
+        else:
+            query = request.query
+
+        # Execute the query
+        records = await pipeline.neo4j_store.execute_query(query)
+
+        return {
+            "success": True,
+            "records": records,
+            "count": len(records),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Neo4j query failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

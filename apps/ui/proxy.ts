@@ -13,6 +13,11 @@ const isPublicRoute = createRouteMatcher([
   "/api/nango/gmail(.*)",
   "/api/nango/github(.*)",
   "/api/nango/zoho(.*)",
+  "/api/nango/slack(.*)",
+  "/api/nango/drive(.*)",
+  "/api/nango/zoom(.*)",
+  "/api/nango/teams(.*)",
+  "/api/nango/connections(.*)",
 ]);
 
 export default clerkMiddleware(async (auth, request) => {

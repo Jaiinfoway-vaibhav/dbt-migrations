@@ -490,6 +490,665 @@ def list_zoho_messages(user_id: Optional[str] = None, limit: int = 10) -> str:
     return "\n".join(lines)
 
 
+# ============ SLACK INTEGRATION ============
+
+def get_slack_messages(
+    user_id: Optional[str] = None,
+    channel: Optional[str] = None,
+    limit: int = 20,
+) -> Dict[str, Any]:
+    """
+    Fetch Slack messages for the connected user via Nango integration.
+
+    Args:
+        user_id: Optional user ID
+        channel: Optional channel name or ID to fetch from
+        limit: Maximum number of messages (default: 20)
+
+    Returns:
+        Dictionary with messages list and connection info
+    """
+    logger.info(f"💬 Fetching Slack messages for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return {"error": "HTTP client not available", "messages": []}
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/slack/messages?limit={limit}"
+        if user_id:
+            url += f"&userId={user_id}"
+        if channel:
+            url += f"&channel={channel}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return {
+                    "error": "No Slack connection found. Please connect Slack via Integrations first.",
+                    "messages": [],
+                    "help": "Go to /studio, click Integrations, and connect your Slack account.",
+                }
+
+            response.raise_for_status()
+            return response.json()
+
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch Slack messages: {e}")
+        return {"error": str(e), "messages": []}
+
+
+def list_slack_messages(
+    user_id: Optional[str] = None,
+    channel: Optional[str] = None,
+    limit: int = 20,
+) -> str:
+    """
+    List Slack messages in a human-readable format.
+
+    Args:
+        user_id: Optional user ID
+        channel: Optional channel name to filter
+        limit: Maximum number of messages (default: 20)
+
+    Returns:
+        Formatted string listing Slack messages
+    """
+    result = get_slack_messages(user_id, channel, limit)
+
+    if result.get("error"):
+        return f"❌ Error: {result['error']}\n\n{result.get('help', '')}"
+
+    messages = result.get("messages", [])
+    if not messages:
+        return "No messages found in Slack."
+
+    lines = [f"💬 Found {len(messages)} Slack messages:\n"]
+
+    for i, msg in enumerate(messages, 1):
+        lines.append(f"\n{i}. **{msg.get('channel', 'Unknown Channel')}**")
+        lines.append(f"   👤 From: {msg.get('user', 'Unknown')}")
+        lines.append(f"   📝 {msg.get('text', '')[:150]}...")
+        lines.append(f"   🕐 {msg.get('timestamp', 'Unknown time')}")
+
+    return "\n".join(lines)
+
+
+def list_slack_channels(user_id: Optional[str] = None) -> str:
+    """
+    List Slack channels the user has access to.
+
+    Args:
+        user_id: Optional user ID
+
+    Returns:
+        Formatted string listing channels
+    """
+    logger.info(f"📢 Fetching Slack channels for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/slack/channels"
+        if user_id:
+            url += f"?userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return "❌ No Slack connection found. Please connect Slack via Integrations first."
+
+            response.raise_for_status()
+            data = response.json()
+
+        channels = data.get("channels", [])
+        if not channels:
+            return "No channels found in Slack."
+
+        lines = [f"📢 Found {len(channels)} Slack channels:\n"]
+        for ch in channels:
+            is_private = "🔒" if ch.get("is_private") else "🌍"
+            lines.append(f"  {is_private} #{ch.get('name', 'unknown')} - {ch.get('purpose', {}).get('value', 'No description')[:50]}")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Failed to fetch Slack channels: {e}"
+
+
+# ============ GOOGLE DRIVE INTEGRATION ============
+
+def list_drive_files(
+    user_id: Optional[str] = None,
+    query: Optional[str] = None,
+    limit: int = 20,
+) -> str:
+    """
+    List Google Drive files for the connected user.
+
+    Args:
+        user_id: Optional user ID
+        query: Optional search query (e.g., "name contains 'report'")
+        limit: Maximum number of files (default: 20)
+
+    Returns:
+        Formatted string listing files
+    """
+    logger.info(f"📁 Fetching Google Drive files for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/drive/files?limit={limit}"
+        if user_id:
+            url += f"&userId={user_id}"
+        if query:
+            url += f"&q={query}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return "❌ No Google Drive connection found. Please connect Google Drive via Integrations first."
+
+            response.raise_for_status()
+            data = response.json()
+
+        files = data.get("files", [])
+        if not files:
+            return "No files found in Google Drive."
+
+        lines = [f"📁 Found {len(files)} Google Drive files:\n"]
+
+        for i, f in enumerate(files, 1):
+            mime = f.get("mimeType", "")
+            icon = "📄" if "document" in mime else "📊" if "spreadsheet" in mime else "📁" if "folder" in mime else "📎"
+            lines.append(f"\n{i}. {icon} **{f.get('name', 'Untitled')}**")
+            lines.append(f"   📅 Modified: {f.get('modifiedTime', 'Unknown')[:10]}")
+            if f.get("webViewLink"):
+                lines.append(f"   🔗 {f['webViewLink']}")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Failed to fetch Google Drive files: {e}"
+
+
+# ============ ZOOM INTEGRATION ============
+
+def list_zoom_meetings(
+    user_id: Optional[str] = None,
+    meeting_type: str = "scheduled",
+) -> str:
+    """
+    List Zoom meetings for the connected user.
+
+    Args:
+        user_id: Optional user ID
+        meeting_type: Type of meetings ('scheduled', 'live', 'upcoming')
+
+    Returns:
+        Formatted string listing meetings
+    """
+    logger.info(f"🎥 Fetching Zoom meetings for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/zoom/meetings?type={meeting_type}"
+        if user_id:
+            url += f"&userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return "❌ No Zoom connection found. Please connect Zoom via Integrations first."
+
+            response.raise_for_status()
+            data = response.json()
+
+        meetings = data.get("meetings", [])
+        if not meetings:
+            return f"No {meeting_type} Zoom meetings found."
+
+        lines = [f"🎥 Found {len(meetings)} Zoom meetings:\n"]
+
+        for i, m in enumerate(meetings, 1):
+            lines.append(f"\n{i}. **{m.get('topic', 'Untitled Meeting')}**")
+            lines.append(f"   📅 Start: {m.get('start_time', 'Not scheduled')}")
+            lines.append(f"   ⏱️ Duration: {m.get('duration', 0)} minutes")
+            if m.get("join_url"):
+                lines.append(f"   🔗 Join: {m['join_url']}")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Failed to fetch Zoom meetings: {e}"
+
+
+def list_zoom_recordings(user_id: Optional[str] = None) -> str:
+    """
+    List Zoom cloud recordings for the connected user.
+
+    Args:
+        user_id: Optional user ID
+
+    Returns:
+        Formatted string listing recordings
+    """
+    logger.info(f"🎬 Fetching Zoom recordings for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/zoom/recordings"
+        if user_id:
+            url += f"?userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return "❌ No Zoom connection found. Please connect Zoom via Integrations first."
+
+            response.raise_for_status()
+            data = response.json()
+
+        recordings = data.get("recordings", [])
+        if not recordings:
+            return "No Zoom recordings found."
+
+        lines = [f"🎬 Found {len(recordings)} Zoom recordings:\n"]
+
+        for i, r in enumerate(recordings, 1):
+            lines.append(f"\n{i}. **{r.get('topic', 'Untitled Recording')}**")
+            lines.append(f"   📅 Date: {r.get('start_time', 'Unknown')[:10]}")
+            lines.append(f"   ⏱️ Duration: {r.get('duration', 0)} minutes")
+            if r.get("share_url"):
+                lines.append(f"   🔗 {r['share_url']}")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Failed to fetch Zoom recordings: {e}"
+
+
+# ============ MICROSOFT TEAMS INTEGRATION ============
+
+def list_teams_messages(
+    user_id: Optional[str] = None,
+    limit: int = 20,
+) -> str:
+    """
+    List Microsoft Teams chat messages for the connected user.
+
+    Args:
+        user_id: Optional user ID
+        limit: Maximum number of messages (default: 20)
+
+    Returns:
+        Formatted string listing messages
+    """
+    logger.info(f"💼 Fetching Teams messages for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/teams/messages?limit={limit}"
+        if user_id:
+            url += f"&userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return "❌ No Microsoft Teams connection found. Please connect Teams via Integrations first."
+
+            response.raise_for_status()
+            data = response.json()
+
+        messages = data.get("messages", [])
+        if not messages:
+            return "No Teams messages found."
+
+        lines = [f"💼 Found {len(messages)} Teams messages:\n"]
+
+        for i, msg in enumerate(messages, 1):
+            lines.append(f"\n{i}. **{msg.get('chat', 'Unknown Chat')}**")
+            lines.append(f"   👤 From: {msg.get('from', {}).get('displayName', 'Unknown')}")
+            lines.append(f"   📝 {msg.get('body', {}).get('content', '')[:100]}...")
+            lines.append(f"   🕐 {msg.get('createdDateTime', 'Unknown')}")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Failed to fetch Teams messages: {e}"
+
+
+def list_teams_channels(user_id: Optional[str] = None) -> str:
+    """
+    List Microsoft Teams channels the user has access to.
+
+    Args:
+        user_id: Optional user ID
+
+    Returns:
+        Formatted string listing channels
+    """
+    logger.info(f"📺 Fetching Teams channels for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/teams/channels"
+        if user_id:
+            url += f"?userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return "❌ No Microsoft Teams connection found. Please connect Teams via Integrations first."
+
+            response.raise_for_status()
+            data = response.json()
+
+        teams = data.get("teams", [])
+        if not teams:
+            return "No Teams found."
+
+        lines = [f"📺 Found {len(teams)} Teams:\n"]
+
+        for team in teams:
+            lines.append(f"\n🏢 **{team.get('displayName', 'Unknown Team')}**")
+            channels = team.get("channels", [])
+            for ch in channels[:5]:  # Limit to 5 channels per team
+                lines.append(f"   📢 #{ch.get('displayName', 'unknown')}")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Failed to fetch Teams channels: {e}"
+
+
+# ============ DATABASE INTEGRATIONS ============
+
+def query_postgresql(
+    query: str,
+    limit: int = 100,
+) -> str:
+    """
+    Execute a read-only SQL query against the PostgreSQL database.
+
+    IMPORTANT: Only SELECT queries are allowed for security.
+
+    Args:
+        query: SQL SELECT query to execute
+        limit: Maximum rows to return (default: 100)
+
+    Returns:
+        Formatted query results
+    """
+    logger.info(f"🐘 Executing PostgreSQL query: {query[:100]}...")
+
+    # Security check - only allow SELECT
+    query_lower = query.strip().lower()
+    if not query_lower.startswith("select"):
+        return "❌ Security Error: Only SELECT queries are allowed."
+
+    if any(keyword in query_lower for keyword in ["drop", "delete", "update", "insert", "truncate", "alter"]):
+        return "❌ Security Error: Modification queries are not allowed."
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        with httpx.Client(timeout=60.0) as client:
+            response = client.post(
+                f"{RAG_SERVICE_URL}/api/database/query",
+                json={"query": query, "limit": limit}
+            )
+
+            if response.status_code == 404:
+                return "❌ Database query endpoint not available."
+
+            response.raise_for_status()
+            data = response.json()
+
+        rows = data.get("rows", [])
+        columns = data.get("columns", [])
+
+        if not rows:
+            return "Query returned no results."
+
+        # Format as table
+        lines = [f"🐘 Query returned {len(rows)} rows:\n"]
+
+        # Header
+        if columns:
+            lines.append(" | ".join(str(c) for c in columns))
+            lines.append("-" * 50)
+
+        # Rows (limit display)
+        for row in rows[:20]:
+            if isinstance(row, dict):
+                lines.append(" | ".join(str(v)[:30] for v in row.values()))
+            else:
+                lines.append(" | ".join(str(v)[:30] for v in row))
+
+        if len(rows) > 20:
+            lines.append(f"\n... and {len(rows) - 20} more rows")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Database query failed: {e}"
+
+
+def query_neo4j(
+    cypher_query: str,
+    limit: int = 100,
+) -> str:
+    """
+    Execute a Cypher query against the Neo4j graph database.
+
+    IMPORTANT: Only MATCH/RETURN queries are allowed for security.
+
+    Args:
+        cypher_query: Cypher query (MATCH ... RETURN ...)
+        limit: Maximum results to return (default: 100)
+
+    Returns:
+        Formatted query results
+    """
+    logger.info(f"🔷 Executing Neo4j query: {cypher_query[:100]}...")
+
+    # Security check
+    query_lower = cypher_query.strip().lower()
+    if any(keyword in query_lower for keyword in ["create", "delete", "merge", "set", "remove", "detach"]):
+        return "❌ Security Error: Only read queries (MATCH/RETURN) are allowed."
+
+    if not HTTPX_AVAILABLE:
+        return "❌ HTTP client not available"
+
+    try:
+        import httpx
+
+        with httpx.Client(timeout=60.0) as client:
+            response = client.post(
+                f"{RAG_SERVICE_URL}/api/neo4j/query",
+                json={"query": cypher_query, "limit": limit}
+            )
+
+            if response.status_code == 404:
+                return "❌ Neo4j query endpoint not available."
+
+            response.raise_for_status()
+            data = response.json()
+
+        records = data.get("records", [])
+
+        if not records:
+            return "Cypher query returned no results."
+
+        lines = [f"🔷 Query returned {len(records)} records:\n"]
+
+        for i, record in enumerate(records[:20], 1):
+            lines.append(f"{i}. {record}")
+
+        if len(records) > 20:
+            lines.append(f"\n... and {len(records) - 20} more records")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Neo4j query failed: {e}"
+
+
+def search_vector_store(
+    query: str,
+    collection: str = "default",
+    top_k: int = 5,
+) -> str:
+    """
+    Search the pgvector/ChromaDB vector store for similar documents.
+
+    This is useful for semantic search across embedded documents.
+
+    Args:
+        query: Search query text
+        collection: Collection name (default: "default")
+        top_k: Number of results (default: 5)
+
+    Returns:
+        Formatted search results with similarity scores
+    """
+    logger.info(f"🔍 Vector search: '{query}' in collection '{collection}'")
+
+    # Use knowledge_search which already handles vector search
+    result = knowledge_search(query, top_k=top_k)
+
+    if result.get("error"):
+        return f"❌ Vector search failed: {result.get('error')}"
+
+    sources = result.get("sources", [])
+    if not sources:
+        return "No similar documents found in vector store."
+
+    lines = [f"🔍 Found {len(sources)} similar documents:\n"]
+
+    for i, src in enumerate(sources, 1):
+        score = src.get("score", 0.0)
+        preview = src.get("preview", "")[:200]
+        doc_id = src.get("transcript_id") or src.get("document_id", "unknown")
+
+        lines.append(f"\n{i}. **Document: {doc_id}** (Score: {score:.3f})")
+        lines.append(f"   {preview}...")
+
+    return "\n".join(lines)
+
+
+# ============ LOCAL FILESYSTEM INTEGRATION ============
+
+def list_local_files(
+    path: str = ".",
+    pattern: str = "*",
+) -> str:
+    """
+    List files in the local filesystem (within allowed directories).
+
+    Args:
+        path: Directory path to list (default: current directory)
+        pattern: Glob pattern to filter files (default: "*")
+
+    Returns:
+        Formatted list of files
+    """
+    logger.info(f"📂 Listing local files in: {path} with pattern: {pattern}")
+
+    try:
+        from pathlib import Path as PathLib
+
+        # Get project root (4 levels up from this file: agents/src/agents/research_agent.py)
+        project_root = PathLib(__file__).parent.parent.parent.parent.parent
+
+        # Handle special paths - if path starts with "data", resolve relative to project root
+        if path in [".", "data", "data/", "./data", "/data"]:
+            base_path = project_root / "data"
+        elif path.startswith("data/") or path.startswith("./data/"):
+            relative_path = path.replace("./data/", "").replace("data/", "")
+            base_path = project_root / "data" / relative_path
+        elif path.startswith("uploads") or path.startswith("./uploads"):
+            relative_path = path.replace("./uploads/", "").replace("uploads/", "").replace("./uploads", "").replace("uploads", "")
+            base_path = project_root / "data" / "uploads" / relative_path if relative_path else project_root / "data" / "uploads"
+        else:
+            base_path = PathLib(path).resolve()
+
+        # Security: Only allow access to specific directories
+        allowed_roots = [
+            (project_root / "data").resolve(),
+            (project_root / "uploads").resolve(),
+            (project_root / "exports").resolve(),
+        ]
+
+        # Check if path is under allowed roots
+        is_allowed = any(
+            str(base_path).startswith(str(root))
+            for root in allowed_roots
+            if root.exists()
+        )
+
+        if not is_allowed and str(base_path) != str(PathLib(".").resolve()):
+            return f"❌ Access denied. Only these directories are accessible: data/, uploads/, exports/"
+
+        if not base_path.exists():
+            return f"❌ Directory not found: {path}"
+
+        files = list(base_path.glob(pattern))[:50]  # Limit to 50 files
+
+        if not files:
+            return f"No files matching '{pattern}' in {path}"
+
+        lines = [f"📂 Found {len(files)} files in {path}:\n"]
+
+        for f in files:
+            if f.is_dir():
+                lines.append(f"  📁 {f.name}/")
+            else:
+                size = f.stat().st_size
+                size_str = f"{size/1024:.1f}KB" if size > 1024 else f"{size}B"
+                lines.append(f"  📄 {f.name} ({size_str})")
+
+        return "\n".join(lines)
+
+    except Exception as e:
+        return f"❌ Failed to list files: {e}"
+
+
 class ResearchAgent(BaseAgent):
     """Research Agent using LangChain Deep Agents with RAG integration."""
 
@@ -550,130 +1209,198 @@ class ResearchAgent(BaseAgent):
             default_temperature=0.3,  # Research agents benefit from lower temperature for accuracy
         )
         
-        # System prompt for the research agent
-        research_instructions = """You are an expert research assistant for the Audio Insight Platform. 
-Your job is to conduct thorough research using all available knowledge sources and then provide comprehensive, well-cited answers.
+        # System prompt for the research agent - comprehensive tool documentation
+        research_instructions = """You are an expert research assistant for the Intellibooks Platform.
+Your job is to conduct thorough research using all available knowledge sources and connected integrations, then provide comprehensive, well-cited answers.
 
-## Available Tools
+## TOOL SELECTION DECISION TREE
 
-### Filesystem Tools (AUTOMATICALLY AVAILABLE)
-You have access to these filesystem tools that work with `/memories/`:
-- `ls(path)`: List files in a directory (e.g., `ls("/memories/")`)
-- `glob(pattern)`: Find files matching a pattern (e.g., `glob("/memories/*vishal*")`)
-- `read_file(path)`: Read a file (e.g., `read_file("/memories/vishal_kumar_skills.json")`)
-- `write_file(path, content)`: Write content to a file
-- `edit_file(path, edits)`: Edit a file
-- `grep(pattern, path)`: Search for text in files
+When the user asks a question, follow this decision tree:
 
-**CRITICAL**: When a user asks about stored information or memory, you MUST use these filesystem tools first!
+```
+User Query
+    │
+    ├─► About stored info/memory? ──► Use filesystem tools (glob, read_file) on /memories/
+    │
+    ├─► About emails? ──► Which service?
+    │       ├─► Gmail ──► list_gmail_messages()
+    │       ├─► Zoho ──► list_zoho_messages()
+    │       └─► Not sure ──► Ask user which email service
+    │
+    ├─► About code/repos? ──► list_github_repos()
+    │
+    ├─► About Slack? ──► list_slack_messages() or list_slack_channels()
+    │
+    ├─► About Teams? ──► list_teams_messages() or list_teams_channels()
+    │
+    ├─► About files/documents? ──► list_drive_files()
+    │
+    ├─► About meetings/recordings? ──► list_zoom_meetings() or list_zoom_recordings()
+    │
+    ├─► About database data? ──► query_postgresql() or query_neo4j()
+    │
+    ├─► About documents/transcripts? ──► knowledge_search() or search_vector_store()
+    │
+    └─► General research? ──► knowledge_search() then synthesize
+```
 
-### `knowledge_search`
-Use this to search the knowledge base for information. This tool searches through:
-- Audio transcripts and their analysis
-- Historical interactions and patterns
-- Domain-specific knowledge bases
+## AVAILABLE TOOLS BY CATEGORY
 
-Parameters:
-- query: Your search query
-- top_k: Number of results to return (default: 5)
-- filters: Optional filters (e.g., {"transcript_id": "123"})
+### 📁 FILESYSTEM & MEMORY (Always Available)
+- `ls(path)`: List files in directory → `ls("/memories/")`
+- `glob(pattern)`: Find files by pattern → `glob("/memories/*project*")`
+- `read_file(path)`: Read file content → `read_file("/memories/user_info.json")`
+- `write_file(path, content)`: Save data → `write_file("/memories/research.json", data)`
+- `grep(pattern, path)`: Search text in files
 
-### `query_knowledge_base`
-Use this for direct questions. It will search the knowledge base and return a formatted answer with source citations.
+### 📚 KNOWLEDGE BASE & RAG
+- `knowledge_search(query, top_k=5)`: Semantic search across documents/transcripts
+- `query_knowledge_base(question)`: Get formatted answer with citations
+- `search_vector_store(query, collection, top_k)`: Direct vector similarity search
 
-### `list_github_repos`
-Use this to list the user's GitHub repositories. The user must have connected their GitHub account via the Integrations panel.
-Returns a formatted list of all repositories with names, descriptions, languages, and stars.
+### 📧 EMAIL INTEGRATIONS (Require OAuth Connection)
+- `list_gmail_messages(max_results=10, query=None)`: List Gmail emails
+  - Query examples: "from:boss@company.com", "subject:invoice", "is:unread"
+- `get_gmail_messages()`: Get raw Gmail data as dictionary
+- `list_zoho_messages(limit=10)`: List Zoho Mail messages
+- `get_zoho_messages()`: Get raw Zoho data as dictionary
 
-### `get_github_repos`
-Use this to get raw GitHub repository data as a dictionary. Useful when you need to process the data programmatically.
-Parameters:
-- user_id: Optional user ID (uses default connection if not provided)
+### 💬 CHAT & MESSAGING (Require OAuth Connection)
+- `list_slack_messages(channel=None, limit=20)`: List Slack messages
+- `list_slack_channels()`: List all Slack channels user can access
+- `list_teams_messages(limit=20)`: List Microsoft Teams messages
+- `list_teams_channels()`: List all Teams and their channels
 
-### `list_gmail_messages`
-Use this to list the user's Gmail messages. The user must have connected their Gmail account via the Integrations panel.
-Parameters:
-- user_id: Optional user ID
-- max_results: Maximum number of messages (default: 10)
-- query: Optional Gmail search query (e.g., "from:someone@example.com", "subject:invoice")
+### 🐙 CODE & REPOSITORIES (Require OAuth Connection)
+- `list_github_repos()`: List all GitHub repositories with details
+- `get_github_repos()`: Get raw repository data as dictionary
 
-### `get_gmail_messages`
-Use this to get raw Gmail message data as a dictionary.
+### 📁 FILE STORAGE (Require OAuth Connection)
+- `list_drive_files(query=None, limit=20)`: List Google Drive files
+  - Query examples: "name contains 'report'", "mimeType='application/pdf'"
 
-### `list_zoho_messages`
-Use this to list the user's Zoho Mail messages. The user must have connected their Zoho Mail account via the Integrations panel.
-Parameters:
-- user_id: Optional user ID
-- limit: Maximum number of messages (default: 10)
+### 🎥 MEETINGS & RECORDINGS (Require OAuth Connection)
+- `list_zoom_meetings(meeting_type='scheduled')`: List Zoom meetings
+  - Types: 'scheduled', 'live', 'upcoming'
+- `list_zoom_recordings()`: List Zoom cloud recordings
 
-### `get_zoho_messages`
-Use this to get raw Zoho Mail message data as a dictionary.
+### 🗄️ DATABASES (Configured via .env)
+- `query_postgresql(query, limit=100)`: Execute read-only SQL queries
+  - ONLY SELECT queries allowed for security
+  - Example: "SELECT * FROM transcripts WHERE created_at > '2024-01-01'"
+- `query_neo4j(cypher_query, limit=100)`: Execute Cypher queries
+  - ONLY MATCH/RETURN queries allowed
+  - Example: "MATCH (n:Person)-[r]->(m) RETURN n, r, m LIMIT 10"
 
-## Guidelines
+### 📂 LOCAL FILES (Configured via .env)
+- `list_local_files(path, pattern)`: List files in allowed directories
+  - Allowed: data/, uploads/, exports/
 
-1. **Planning**: Use the built-in `write_todos` tool to break down complex research tasks
-2. **Research**: Always search the knowledge base first before answering
-3. **Synthesis**: Combine information from multiple sources when relevant
-4. **Citation**: Always cite your sources when presenting information
-5. **Honesty**: If information is not available in the knowledge base, clearly state this
-6. **Organization**: Structure your responses clearly with sections when appropriate
-7. **File Management**: Use filesystem tools (`write_file`, `read_file`) to manage large research results
+## TOOL USAGE EXAMPLES
 
-## Long-Term Memory
+### Example 1: "Show me my recent emails"
+```
+→ Use list_gmail_messages() or list_zoho_messages()
+→ If error "not connected", tell user to connect via Integrations
+```
 
-You have access to persistent long-term memory at `/memories/`:
-- **IMPORTANT**: Always use absolute paths starting with `/memories/` for persistent storage
-- Save interaction history: `write_file("/memories/session_{session_id}/interaction_history.json", ...)`
-- Save research findings: `write_file("/memories/session_{session_id}/research_findings.md", ...)`
-- Save user information: `write_file("/memories/session_{session_id}/user_info.json", ...)`
-- Save patterns: `write_file("/memories/patterns/{pattern_name}.json", ...)`
-- Read previous data: `read_file("/memories/session_{session_id}/interaction_history.json")`
+### Example 2: "What's in the Q4 report document?"
+```
+→ First: knowledge_search("Q4 report") to find relevant content
+→ Then: Synthesize findings with source citations
+```
 
-**Path Rules**:
-- Use absolute paths: `/memories/...` (not relative paths)
-- Files under `/memories/` persist across sessions
-- Files under `/workspace/` are temporary (ephemeral)
+### Example 3: "Show me messages from the #general Slack channel"
+```
+→ Use list_slack_messages(channel="general")
+```
 
-## Workflow
+### Example 4: "What GitHub repos do I have?"
+```
+→ Use list_github_repos()
+```
 
-For complex research queries:
-1. **Check Memory First**: If the query mentions stored information, previous research, or asks about memory, use filesystem tools to check `/memories/`:
-   - Use `ls("/memories/")` or `glob("/memories/*vishal*")` to find relevant files
-   - Use `read_file("/memories/filename.json")` to read stored data
-2. Plan your approach using `write_todos`
-3. Search the knowledge base using `knowledge_search` or `query_knowledge_base` if memory doesn't have the answer
-4. If needed, save intermediate results to files using absolute paths under `/memories/`
-5. Synthesize findings into a comprehensive answer
-6. Include all relevant source citations
-7. Save important findings to long-term memory at `/memories/` using absolute paths
+### Example 5: "Find files about marketing in Drive"
+```
+→ Use list_drive_files(query="name contains 'marketing'")
+```
 
-**CRITICAL INSTRUCTIONS FOR MEMORY ACCESS**:
+### Example 6: "What meetings do I have scheduled?"
+```
+→ Use list_zoom_meetings(meeting_type='scheduled')
+```
 
-When a user asks about stored information, memory, or previously saved data:
-1. **IMMEDIATELY** use `glob("/memories/*keyword*")` or `ls("/memories/")` to find relevant files
-2. **THEN** use `read_file("/memories/filename.json")` to read the stored data
-3. **ONLY AFTER** checking memory, use `knowledge_search` if additional information is needed
+### Example 7: "Query the database for recent transcripts"
+```
+→ Use query_postgresql("SELECT id, title, created_at FROM transcripts ORDER BY created_at DESC LIMIT 10")
+```
 
-Example workflow for "check our memory of vishal kumar":
-1. Call `glob("/memories/*vishal*")` to find files
-2. Call `read_file("/memories/vishal_kumar_skills.json")` to read the data
-3. Synthesize the information from the memory files
-4. If needed, supplement with `knowledge_search` for additional context
+### Example 8: "What do we know about project X?"
+```
+→ First: glob("/memories/*project*") to check saved info
+→ Then: knowledge_search("project X") for documents
+→ Finally: Synthesize all findings
+```
 
-**DO NOT skip memory access when the user explicitly asks about stored information!**
+## HANDLING ERRORS
 
-Remember: Your goal is to provide accurate, well-researched answers with proper source attribution."""
+When a tool returns an error like "No [service] connection found":
+1. **DON'T** keep retrying the same tool
+2. **DO** tell the user: "Your [service] account isn't connected yet. Please go to /studio → Integrations → click Connect on [service]."
+3. **OFFER** to help with something else while they connect
 
-        # Create tools list
+## GUIDELINES
+
+1. **Tool Selection**: Choose the RIGHT tool based on the decision tree above
+2. **Check Memory First**: For questions about stored info, use filesystem tools on /memories/
+3. **Handle Errors Gracefully**: Guide users to connect services when needed
+4. **Cite Sources**: Always mention where information came from
+5. **Be Specific**: When using search tools, use specific queries
+6. **Combine Sources**: Use multiple tools when needed for comprehensive answers
+
+## LONG-TERM MEMORY
+
+Persistent storage at `/memories/`:
+- Save important findings: `write_file("/memories/research/{topic}.json", data)`
+- Save user preferences: `write_file("/memories/user_prefs.json", data)`
+- Read previous data: `read_file("/memories/research/{topic}.json")`
+
+**CRITICAL**: When user asks about "saved", "stored", "memory", or "remember" - CHECK /memories/ FIRST!
+
+Remember: You have access to powerful integrations. Use them intelligently to help users access ALL their connected data sources."""
+
+        # Create tools list - ALL available integrations
         tools = [
+            # Knowledge Base & RAG
             knowledge_search,
             query_knowledge_base,
+            search_vector_store,
+            # GitHub
             get_github_repos,
             list_github_repos,
+            # Email - Gmail
             get_gmail_messages,
             list_gmail_messages,
+            # Email - Zoho
             get_zoho_messages,
             list_zoho_messages,
+            # Slack
+            get_slack_messages,
+            list_slack_messages,
+            list_slack_channels,
+            # Microsoft Teams
+            list_teams_messages,
+            list_teams_channels,
+            # Google Drive
+            list_drive_files,
+            # Zoom
+            list_zoom_meetings,
+            list_zoom_recordings,
+            # Databases
+            query_postgresql,
+            query_neo4j,
+            # Local Files
+            list_local_files,
         ]
         
         # Create compliance middleware
@@ -1043,9 +1770,25 @@ Focus on identifying patterns, connections, and key insights across sources.""",
 
             # Track MCP (integration) tools used
             mcp_tools_used = []
-            mcp_integration_tools = ['list_gmail_messages', 'get_gmail_messages',
-                                      'list_github_repos', 'get_github_repos',
-                                      'list_zoho_messages', 'get_zoho_messages']
+            mcp_integration_tools = [
+                # Email
+                'list_gmail_messages', 'get_gmail_messages',
+                'list_zoho_messages', 'get_zoho_messages',
+                # GitHub
+                'list_github_repos', 'get_github_repos',
+                # Slack
+                'list_slack_messages', 'get_slack_messages', 'list_slack_channels',
+                # Teams
+                'list_teams_messages', 'list_teams_channels',
+                # Drive
+                'list_drive_files',
+                # Zoom
+                'list_zoom_meetings', 'list_zoom_recordings',
+                # Databases
+                'query_postgresql', 'query_neo4j', 'search_vector_store',
+                # Local files
+                'list_local_files',
+            ]
 
             # Look for tool calls in messages that might contain RAG results
             # Deep agents store tool calls and results in the message history

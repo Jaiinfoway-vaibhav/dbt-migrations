@@ -582,6 +582,40 @@ class Neo4jStore:
             logger.error(f"Failed to search entities: {e}")
             return []
 
+    async def execute_query(self, query: str) -> List[Dict[str, Any]]:
+        """Execute an arbitrary Cypher query and return results.
+
+        Args:
+            query: Cypher query to execute
+
+        Returns:
+            List of records as dictionaries
+        """
+        if not self._available:
+            raise RuntimeError("Neo4j is not available")
+
+        try:
+            async with self.session() as session:
+                result = await session.run(query)
+                records = []
+                async for record in result:
+                    # Convert record to dict, handling Neo4j types
+                    record_dict = {}
+                    for key in record.keys():
+                        value = record[key]
+                        # Convert Neo4j Node/Relationship to dict
+                        if hasattr(value, 'items'):
+                            record_dict[key] = dict(value.items())
+                        elif hasattr(value, '__iter__') and not isinstance(value, (str, dict)):
+                            record_dict[key] = list(value)
+                        else:
+                            record_dict[key] = value
+                    records.append(record_dict)
+                return records
+        except Exception as e:
+            logger.error(f"Failed to execute query: {e}")
+            raise
+
     async def get_stats(self) -> Dict[str, int]:
         """Get graph statistics."""
         if not self._available:
