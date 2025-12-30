@@ -5,8 +5,6 @@ from pathlib import Path
 import logging
 import sys
 import json
-import time
-
 # Import Deep Agents
 try:
     from deepagents import create_deep_agent
@@ -77,9 +75,9 @@ except ImportError:
         AgentResult = None
         AgentContext = None
 
-from ..llm_factory import create_llm_settings
-from ..middleware import ComplianceMiddleware, GuardrailsMiddleware
-from ..middleware.guardrails_middleware import GuardrailsBlockedException
+from ..llm_factory import create_llm_settings  # noqa: E402
+from ..middleware import ComplianceMiddleware, GuardrailsMiddleware  # noqa: E402
+from ..middleware.guardrails_middleware import GuardrailsBlockedException  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -680,7 +678,7 @@ SQL queries and analyze results. Always validate queries before execution.""",
                 self.deep_agent = create_deep_agent(**minimal_kwargs)
             self.logger.info("Deep Agent analytics agent initialized successfully")
             self.logger.info(f"  - Database: {'Configured' if self.db_provider else 'Not configured'}")
-            self.logger.info(f"  - Middleware: GuardrailsMiddleware + ComplianceMiddleware enabled")
+            self.logger.info("  - Middleware: GuardrailsMiddleware + ComplianceMiddleware enabled")
             self.logger.info(f"  - Memory: {'Enabled' if backend else 'Disabled'}")
             self.logger.info(f"  - Sub-agents: {len(subagents)} configured")
         except Exception as e:
@@ -874,7 +872,7 @@ SQL queries and analyze results. Always validate queries before execution.""",
                     if isinstance(content, str):
                         try:
                             content = json.loads(content)
-                        except:
+                        except Exception:
                             pass
                     
                     if isinstance(content, dict):

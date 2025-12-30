@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent / "pack
 from identity import Skill, TrustLevel, ActionType
 from base import BaseAgent, AgentResult, AgentContext
 
-from ..llm_factory import create_llm_settings
-from ..middleware import GuardrailsMiddleware
+from ..llm_factory import create_llm_settings  # noqa: E402
+from ..middleware import GuardrailsMiddleware  # noqa: E402, F401
 
 logger = logging.getLogger(__name__)
 

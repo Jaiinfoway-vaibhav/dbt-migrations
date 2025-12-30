@@ -1,6 +1,6 @@
 """Research Agent - Intelligent research agent using LangChain Deep Agents with RAG."""
 
-from typing import Optional, Any, Dict, List
+from typing import Optional, Any, Dict
 from pathlib import Path
 import asyncio
 import logging
@@ -25,7 +25,7 @@ except ImportError:
 
 # HTTP client for RAG service API calls
 try:
-    import httpx
+    import httpx  # noqa: F401
     HTTPX_AVAILABLE = True
 except ImportError:
     logging.warning("httpx not available - RAG API calls will fail")
@@ -52,9 +52,8 @@ except ImportError:
         AgentResult = None
         AgentContext = None
 
-from ..llm_factory import create_llm_settings
-from ..middleware import ComplianceMiddleware, GuardrailsMiddleware
-from ..memory import MemoryManager
+from ..llm_factory import create_llm_settings  # noqa: E402
+from ..middleware import ComplianceMiddleware, GuardrailsMiddleware  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +121,7 @@ def knowledge_search(
         retrieval_stats = rag_response.get("retrieval_stats", {})
 
         # Log retrieval results
-        logger.info(f"✅ Knowledge search completed via RAG service API")
+        logger.info("✅ Knowledge search completed via RAG service API")
         logger.info(f"   📊 Confidence: {confidence:.2f}")
         logger.info(f"   📚 Sources found: {len(sources)}")
         logger.info(f"   📈 Retrieval stats: {retrieval_stats}")
@@ -1123,7 +1122,7 @@ def list_local_files(
         )
 
         if not is_allowed and str(base_path) != str(PathLib(".").resolve()):
-            return f"❌ Access denied. Only these directories are accessible: data/, uploads/, exports/"
+            return "❌ Access denied. Only these directories are accessible: data/, uploads/, exports/"
 
         if not base_path.exists():
             return f"❌ Directory not found: {path}"
@@ -1458,7 +1457,7 @@ Remember: You have access to powerful integrations. Use them intelligently to he
                 # We'll disable it for now since backend is managed by deepagents runtime
                 self.memory_manager = None  # Agent will use filesystem tools to save to /memories/
                 self.logger.info(f"Long-term memory enabled for session: {self.session_id}")
-                self.logger.info(f"  - Using CompositeBackend: StateBackend (default) + FilesystemBackend (/memories/)")
+                self.logger.info("  - Using CompositeBackend: StateBackend (default) + FilesystemBackend (/memories/)")
                 self.logger.info(f"  - FilesystemBackend root: {memories_absolute_path}")
                 self.logger.info("  - Agent can use filesystem tools (write_file, read_file) to save/load from /memories/")
                 self.logger.info("  - Files written to /memories/ will be saved to disk at the above path")
@@ -1555,13 +1554,13 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 # Create deep agent
                 self.deep_agent = create_deep_agent(**create_kwargs)
                 self.logger.info("Deep Agent research agent initialized successfully")
-                self.logger.info(f"  - Middleware: GuardrailsMiddleware + ComplianceMiddleware enabled")
+                self.logger.info("  - Middleware: GuardrailsMiddleware + ComplianceMiddleware enabled")
                 self.logger.info(f"  - Memory: {'Enabled' if backend else 'Disabled'}")
                 self.logger.info(f"  - Sub-agents: {len(subagents)} configured")
                 self.logger.info(f"  - Custom tools: {[t.__name__ if hasattr(t, '__name__') else str(t) for t in tools]}")
-                self.logger.info(f"  - Automatic filesystem tools: ls, read_file, write_file, edit_file, glob, grep, execute")
+                self.logger.info("  - Automatic filesystem tools: ls, read_file, write_file, edit_file, glob, grep, execute")
                 if backend:
-                    self.logger.info(f"  - Backend configured: Filesystem tools can access /memories/ for persistent storage")
+                    self.logger.info("  - Backend configured: Filesystem tools can access /memories/ for persistent storage")
         except Exception as e:
             self.logger.error(f"Failed to create deep agent: {e}")
             raise
@@ -1830,7 +1829,7 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                         try:
                             import json
                             content = json.loads(content)
-                        except:
+                        except Exception:
                             pass
                     
                     if isinstance(content, dict):
@@ -1868,7 +1867,7 @@ Focus on identifying patterns, connections, and key insights across sources.""",
             
             # If no sources found in tool results, try to extract from knowledge_search calls
             # We'll also log what we found
-            self.logger.info(f"📊 Agent result analysis:")
+            self.logger.info("📊 Agent result analysis:")
             self.logger.info(f"   Messages count: {len(messages)}")
             self.logger.info(f"   Sources found in tool results (before dedup): {original_count}")
             self.logger.info(f"   Sources after deduplication: {len(sources)}")

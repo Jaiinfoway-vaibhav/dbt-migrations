@@ -1,6 +1,5 @@
 """PostgreSQL database provider implementation."""
 
-import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -134,8 +133,6 @@ class PostgreSQLProvider(DatabaseProvider):
 
     async def _get_connection(self):
         """Get a database connection, creating a new one if pool is not available or in different loop."""
-        import asyncio
-        
         # Always create a new connection for tool calls to avoid event loop issues
         # The pool is mainly for initialization/testing, but tools run in different loops
         # For better performance in production, we could cache connections per event loop

@@ -1,195 +1,95 @@
 # Intellibooks Studio
 
-A powerful AI-powered enterprise platform with multi-service integrations.
+AI-powered knowledge management platform with RAG, MCP integrations, and knowledge graphs.
+
+## Features
+
+- **RAG Pipeline** - Multi-format document processing with semantic chunking, vector search via pgvector, and reranking
+- **20+ MCP Integrations** - GitHub, Slack, Jira, Notion, Teams, Google Drive, Neo4j, Hugging Face, Kaggle, and more
+- **Knowledge Graphs** - Entity extraction with relationship mapping and Neo4j-powered graph storage
+- **Real-time Chat** - WebSocket-based streaming with conversation management
+- **Production Ready** - Docker deployment with PostgreSQL, Redis, Neo4j, RabbitMQ, Ray, and Airflow
+
+## Documentation
+
+Full documentation is available at: **[http://localhost:3030](http://localhost:3030)** (after starting Docusaurus)
+
+```bash
+cd docs/docusaurus
+npm install
+npm start
+```
+
+---
 
 ## Quick Start (Docker)
 
 ### Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running
-- Git (to clone the repository)
+- Git
 
-### Step 1: Clone and Navigate
+### Step 1: Clone and Setup
 
 ```bash
 git clone <repository-url>
 cd IntelliBooksStudio
-```
 
-### Step 2: Set Up Environment
-
-Copy the example environment file:
-
-```bash
-# Windows
-copy .env.example .env
-
-# Mac/Linux
-cp .env.example .env
+# Copy environment file
+cp .env.example .env   # Mac/Linux
+copy .env.example .env # Windows
 ```
 
 Edit `.env` and add your API keys:
 
 ```env
-# Required - Choose at least one LLM provider
 OPENROUTER_API_KEY=your-openrouter-key
-
-# Optional - For OAuth integrations (see Nango section below)
-NANGO_SECRET_KEY=your-nango-secret-key
+NANGO_SECRET_KEY=your-nango-secret-key  # Optional: for OAuth integrations
 ```
 
-### Step 3: Run Everything
+### Step 2: Start All Services
 
 ```bash
-# Navigate to docker folder
 cd infrastructure/docker
-
-# Start all services
 docker-compose --profile app up -d --build
 ```
 
-That's it! Wait a few minutes for everything to build and start.
+Wait 2-3 minutes for services to initialize.
 
-### Step 4: Access the Application
+### Step 3: Access the Application
 
-Open your browser and go to:
-
-- **Main App**: http://localhost:3000
-- **API Docs**: http://localhost:8002/docs
-
----
-
-## Setting Up OAuth Integrations (Optional)
-
-This project uses **Nango** to handle OAuth connections (Google, Zoom, Slack, etc.). With Nango, your users can simply click "Connect" and log in - no API keys needed for them!
-
-### Why Nango?
-
-- Free tier available (up to 3 integrations)
-- Users just click "Connect" and authorize - like Pipedream
-- Handles token refresh automatically
-- Supports 500+ services
-
-### How Nango Authentication Works
-
-Nango uses a **session token** approach (public keys are deprecated):
-
-1. **Backend** creates a connect session token using your secret key
-2. **Frontend** uses that session token to initialize the Nango SDK
-3. Users authenticate through Nango's Connect UI
-
-### Setup Steps
-
-1. **Sign up at [nango.dev](https://nango.dev)** (free)
-
-2. **Get your Secret Key** from:
-   - Nango Dashboard → [Environment Settings](https://app.nango.dev/dev/environment-settings)
-
-3. **Add to your `.env` file**:
-   ```env
-   # Backend only - never expose this to the frontend
-   NANGO_SECRET_KEY=your-secret-key
-   ```
-
-4. **Configure integrations in Nango**:
-   - Go to Nango dashboard > Integrations
-   - Enable: Google, Zoom, Slack, etc.
-   - For each, add your OAuth credentials (from Google Cloud Console, Zoom Marketplace, etc.)
-
-5. **Restart the app**:
-   ```bash
-   docker-compose --profile app down
-   docker-compose --profile app up -d --build
-   ```
-
-### How Session Tokens Work
-
-The backend creates session tokens for authenticated users:
-
-```javascript
-// Backend creates a session token for the user
-const response = await fetch('https://api.nango.dev/connect/sessions', {
-  method: 'POST',
-  headers: {
-    'Authorization': `Bearer ${NANGO_SECRET_KEY}`,
-    'Content-Type': 'application/json'
-  },
-  body: JSON.stringify({
-    end_user: { id: userId }
-  })
-});
-const { token } = await response.json();
-// Send this token to the frontend
-```
-
-```javascript
-// Frontend uses the session token
-import Nango from '@nangohq/frontend';
-
-const nango = new Nango({ connectSessionToken: token });
-await nango.auth('google'); // Opens OAuth flow
-```
-
-Now users can connect their accounts from the Settings > Integrations page!
+| Service | URL | Description |
+|---------|-----|-------------|
+| **Main App** | http://localhost:3000 | Next.js frontend |
+| **Documentation** | http://localhost:3030 | Docusaurus docs |
+| **RAG API** | http://localhost:8002/docs | OpenAPI documentation |
+| **Neo4j Browser** | http://localhost:7474 | Graph database UI |
+| **RabbitMQ** | http://localhost:15672 | Message queue UI |
+| **Ray Dashboard** | http://localhost:8265 | Distributed computing |
 
 ---
 
 ## Service Ports
 
-| Service | Port | URL |
-|---------|------|-----|
-| UI (Frontend) | 3000 | http://localhost:3000 |
-| RAG Service | 8002 | http://localhost:8002 |
-| WebSocket | 8004 | http://localhost:8004 |
-| MCP Gateway | 8005 | http://localhost:8005 |
-| PostgreSQL | 5433 | localhost:5433 |
-| Redis | 6379 | localhost:6379 |
-| ChromaDB | 8000 | http://localhost:8000 |
-| Neo4j | 7474/7687 | http://localhost:7474 |
-| RabbitMQ | 15672 | http://localhost:15672 |
-| Ray Dashboard | 8265 | http://localhost:8265 |
+| Service | Port | Description |
+|---------|------|-------------|
+| UI (Next.js) | 3000 | Main frontend application |
+| Documentation | 3030 | Docusaurus documentation site |
+| RAG Service | 8002 | Document processing & search |
+| WebSocket | 8004 | Real-time chat & streaming |
+| MCP Gateway | 8005 | MCP server orchestration |
+| Context Aggregator | 8006 | Multi-source context building |
+| Agent Factory | 8007 | Dynamic agent creation |
+| PostgreSQL | 5433 | Primary database |
+| Redis | 6379 | Caching & sessions |
+| ChromaDB | 8000 | Vector database |
+| Neo4j | 7474/7687 | Graph database |
+| RabbitMQ | 5672/15672 | Message queue |
+| Ray | 8265 | Distributed computing |
 
 ---
 
-## Common Commands
-
-### Start Services
-```bash
-cd infrastructure/docker
-docker-compose --profile app up -d --build
-```
-
-### Stop Services
-```bash
-docker-compose --profile app down
-```
-
-### View Logs
-```bash
-# All services
-docker-compose --profile app logs -f
-
-# Specific service
-docker-compose logs -f ui
-docker-compose logs -f rag-service
-```
-
-### Rebuild After Changes
-```bash
-docker-compose --profile app up -d --build
-```
-
-### Reset Everything (Clean Start)
-```bash
-docker-compose --profile app down -v
-docker-compose --profile app up -d --build
-```
-
----
-
-## Local Development (With Hot Reload)
-
-For development with real-time code changes, use `pnpm dev:all` to run everything at once.
+## Local Development
 
 ### Prerequisites
 
@@ -197,13 +97,13 @@ For development with real-time code changes, use `pnpm dev:all` to run everythin
 - pnpm (`npm install -g pnpm`)
 - Python 3.10+
 
-### Quick Start (Recommended)
+### Quick Start
 
 ```bash
 # 1. Install dependencies
 pnpm install
 
-# 2. Start infrastructure (databases)
+# 2. Start infrastructure (databases only)
 cd infrastructure/docker
 docker-compose up -d
 cd ../..
@@ -212,98 +112,167 @@ cd ../..
 pnpm dev:all
 ```
 
-This runs UI, WebSocket, Agents, and RAG services concurrently with color-coded logs.
-
 ### Individual Services
 
-Run specific services if needed:
-
 ```bash
-# Frontend only
-pnpm dev:ui
-
-# WebSocket service only
-pnpm dev:ws
-
-# RAG service only
-pnpm dev:rag
-
-# Agents service only
-pnpm dev:agents
+pnpm dev:ui      # Frontend only (port 3000)
+pnpm dev:ws      # WebSocket service (port 8004)
+pnpm dev:rag     # RAG service (port 8002)
+pnpm dev:agents  # Agents service
 ```
 
-### Manual Python Services (Alternative)
-
-If you prefer running Python services manually:
+### Documentation Development
 
 ```bash
-# RAG Service
-cd services/rag
-pip install -r requirements.txt
-uvicorn src.api.main:app --reload --port 8002
+cd docs/docusaurus
+npm install
+npm start        # Runs on port 3030
+```
 
-# WebSocket Service
-cd services/websocket
-pip install -r requirements.txt
-uvicorn src.main:app --reload --port 8004
+---
+
+## Project Structure
+
+```
+intellibooks-studio/
+├── apps/
+│   └── ui/                    # Next.js frontend
+├── services/
+│   ├── rag/                   # RAG service (Python)
+│   ├── websocket/             # WebSocket service (Python)
+│   └── agents/                # Agent orchestration
+├── mcp-servers/               # MCP server implementations
+│   ├── github-mcp/
+│   ├── slack-mcp/
+│   ├── notion-mcp/
+│   └── ... (20+ servers)
+├── packages/
+│   ├── ab-testing/            # A/B testing utilities
+│   └── shared/                # Shared Python utilities
+├── infrastructure/
+│   ├── docker/                # Docker Compose configs
+│   └── airflow/               # Airflow DAGs
+└── docs/
+    └── docusaurus/            # Documentation site
+```
+
+---
+
+## Common Commands
+
+### Docker
+
+```bash
+# Start all services
+docker-compose --profile app up -d --build
+
+# Stop services
+docker-compose --profile app down
+
+# View logs
+docker-compose --profile app logs -f
+docker-compose logs -f rag-service  # Specific service
+
+# Reset everything (clean start)
+docker-compose --profile app down -v
+docker-compose --profile app up -d --build
+```
+
+### Testing
+
+```bash
+# Frontend
+pnpm lint              # ESLint
+pnpm test              # Jest
+pnpm playwright test   # E2E tests
+
+# Python services
+cd services/rag
+ruff check .           # Linting
+pytest                 # Unit tests
+```
+
+### Health Checks
+
+```bash
+curl http://localhost:8002/health  # RAG Service
+curl http://localhost:8004/health  # WebSocket
+curl http://localhost:8005/health  # MCP Gateway
+```
+
+---
+
+## OAuth Integrations (Nango)
+
+This project uses [Nango](https://nango.dev) for OAuth connections (Google, Zoom, Slack, etc.).
+
+### Setup
+
+1. Sign up at [nango.dev](https://nango.dev) (free tier available)
+2. Get your Secret Key from Dashboard > Environment Settings
+3. Add to `.env`:
+   ```env
+   NANGO_SECRET_KEY=your-secret-key
+   ```
+4. Configure integrations in Nango dashboard
+5. Restart services
+
+Users can then connect accounts from Settings > Integrations.
+
+---
+
+## Observability
+
+### Sentry Error Tracking
+
+Configure in `.env`:
+```env
+SENTRY_DSN=your-sentry-dsn
+NEXT_PUBLIC_SENTRY_DSN=your-sentry-dsn
+```
+
+### Logging
+
+All services use structured JSON logging:
+```bash
+docker-compose --profile app logs -f
 ```
 
 ---
 
 ## Troubleshooting
 
-### Docker build fails with "path not found"
-Make sure you're in the `infrastructure/docker` folder:
+### Docker build fails
 ```bash
 cd infrastructure/docker
 docker-compose --profile app up -d --build
 ```
 
 ### Port already in use
-Stop any existing services or change ports in `docker-compose.yml`.
+Stop existing services or modify ports in `docker-compose.yml`.
 
 ### Services not connecting
-Wait 1-2 minutes for all services to start. Check logs:
+Wait 1-2 minutes, then check logs:
 ```bash
 docker-compose --profile app logs -f
 ```
 
 ### OAuth not working
-1. Check that `NANGO_SECRET_KEY` is set in `.env`
-2. Verify integrations are configured in Nango dashboard
+1. Verify `NANGO_SECRET_KEY` in `.env`
+2. Check Nango dashboard for integration status
 3. Restart: `docker-compose --profile app restart`
 
 ---
 
-## Architecture Overview
+## Contributing
 
-```
-+-------------------------------------------------------------+
-|                        Frontend (UI)                         |
-|                    Next.js @ port 3000                       |
-+----------------------------+--------------------------------+
-                             |
-           +-----------------+-----------------+
-           v                 v                 v
-    +-----------+     +-----------+     +-----------+
-    |    RAG    |     | WebSocket |     |    MCP    |
-    |  Service  |     |  Service  |     |  Gateway  |
-    |   :8002   |     |   :8004   |     |   :8005   |
-    +-----+-----+     +-----+-----+     +-----+-----+
-          |                 |                 |
-          +-----------------+-----------------+
-                            v
-        +------------------------------------+
-        |         Infrastructure             |
-        |  PostgreSQL, Redis, ChromaDB,      |
-        |  Neo4j, RabbitMQ                   |
-        +------------------------------------+
-```
+1. Fork the repository
+2. Create a feature branch
+3. Run tests: `pnpm test && pnpm lint`
+4. Submit a pull request
 
 ---
 
-## Need Help?
+## License
 
-- Check the logs: `docker-compose --profile app logs -f`
-- Restart services: `docker-compose --profile app restart`
-- Clean rebuild: `docker-compose --profile app down -v && docker-compose --profile app up -d --build`
+MIT License - see [LICENSE](LICENSE) for details.

@@ -2,7 +2,6 @@
 Tests for EmbeddingService class.
 """
 
-import pytest
 import numpy as np
 from rag_pipeline import EmbeddingService, FallbackEmbedder
 

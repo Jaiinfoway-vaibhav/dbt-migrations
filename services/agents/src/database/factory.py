@@ -1,7 +1,6 @@
 """Factory for creating database providers."""
 
 import logging
-from typing import Optional
 
 from .base import DatabaseProvider, DatabaseConfig, DatabaseType
 from .postgresql_provider import PostgreSQLProvider

@@ -11,10 +11,10 @@ _agent_framework_path = str(Path(__file__).parent.parent.parent.parent.parent / 
 if _agent_framework_path not in sys.path:
     sys.path.insert(0, _agent_framework_path)
 
-from identity.card import Skill, TrustLevel, ActionType
-from base.agent import BaseAgent, AgentResult, AgentContext
+from identity.card import Skill, TrustLevel, ActionType  # noqa: E402
+from base.agent import BaseAgent, AgentResult, AgentContext  # noqa: E402
 
-from ..llm_factory import create_llm_settings
+from ..llm_factory import create_llm_settings  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

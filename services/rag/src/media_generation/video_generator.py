@@ -1,6 +1,5 @@
 """Video Generator using AI image models + ffmpeg for document video summaries."""
 
-import asyncio
 import logging
 import os
 import time
@@ -10,7 +9,7 @@ import base64
 import subprocess
 import shutil
 from pathlib import Path
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any
 from dataclasses import dataclass, field
 from enum import Enum
 import io
@@ -339,7 +338,6 @@ Generate the storyboard now:"""
     ) -> List[bytes]:
         """Generate images for scenes using OpenRouter image models."""
         try:
-            import httpx
             from ..config import get_settings
 
             settings = get_settings()
@@ -490,7 +488,7 @@ Generate the storyboard now:"""
                 # Try to use a nice font
                 font_size = min(width, height) // 20
                 font = ImageFont.truetype("arial.ttf", font_size)
-            except:
+            except Exception:
                 font = ImageFont.load_default()
 
             # Wrap text if too long
