@@ -63,9 +63,33 @@ export function WebSocketProvider({
   }, [userId]);
 
   const wsUrl = sessionId ? getWebSocketUrl(sessionId) : null;
+  
+  // Log WebSocket URL changes for debugging
+  useEffect(() => {
+    if (wsUrl) {
+      console.log(`[WebSocketContext] WebSocket URL: ${wsUrl}, sessionId: ${sessionId}, userId: ${userId}`);
+    } else {
+      console.log(`[WebSocketContext] No WebSocket URL (sessionId: ${sessionId})`);
+    }
+  }, [wsUrl, sessionId, userId]);
 
   const handleMessage = useCallback((wsMessage: WebSocketMessage) => {
+    // CRITICAL: Ignore notification messages - they should only be handled by NotificationCenter
+    // Notification messages are sent to all user connections, but should not trigger any session changes
+    if (wsMessage.type === "notification") {
+      console.log(`[WebSocketContext] Ignoring notification message - should be handled by NotificationCenter only`);
+      return;
+    }
+    
     if (!wsMessage.session_id) return;
+    
+    // IMPORTANT: Only handle messages for the CURRENT session
+    // DO NOT auto-switch sessions based on WebSocket messages
+    // Sessions should only change when user explicitly clicks a notification
+    if (wsMessage.session_id !== sessionId) {
+      console.log(`[WebSocketContext] Ignoring message from different session: ${wsMessage.session_id} (current: ${sessionId})`);
+      return;
+    }
 
     // Handle status updates (shows what the system is doing)
     if (wsMessage.type === "status") {
@@ -140,7 +164,7 @@ export function WebSocketProvider({
         return [...prev, message];
       });
     }
-  }, []);
+  }, [sessionId]);
 
   const { status, error, sendMessage: wsSendMessage } = useWebSocket({
     url: wsUrl || "",
@@ -232,6 +256,14 @@ export function WebSocketProvider({
       return [...prev, message];
     });
   }, []);
+
+  // Update sessionId when initialSessionId prop changes (e.g., when opening a shared conversation)
+  useEffect(() => {
+    if (initialSessionId && initialSessionId !== sessionId) {
+      console.log(`[WebSocketContext] Updating sessionId from prop: ${initialSessionId}`);
+      setSessionIdState(initialSessionId);
+    }
+  }, [initialSessionId]);
 
   // Initialize session ID if not provided
   useEffect(() => {

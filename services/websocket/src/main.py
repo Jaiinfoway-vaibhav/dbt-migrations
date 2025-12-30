@@ -18,7 +18,7 @@ from .handlers.chat_handler import handle_chat_message
 from .utils.permissions import get_user_role
 from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
-from .models.routes import transcription, meetings, conversations, notifications
+from .models.routes import transcription, meetings, conversations, notifications, users
 
 # Configure logging
 logging.basicConfig(
@@ -102,6 +102,14 @@ async def lifespan(app: FastAPI):
 
     # Initialize database connection
     await init_database()
+    
+    # Initialize SQLAlchemy database tables (for conversations, messages, notifications)
+    from .models.db import init_db
+    try:
+        init_db()
+        logger.info("✅ SQLAlchemy database tables initialized (conversations, messages, notifications)")
+    except Exception as e:
+        logger.error(f"Failed to initialize SQLAlchemy database tables: {e}", exc_info=True)
 
     # Initialize Redis connection
     if settings.redis_enabled:
@@ -163,6 +171,7 @@ app.include_router(transcription.router)
 app.include_router(meetings.router)
 app.include_router(conversations.router)
 app.include_router(notifications.router)
+app.include_router(users.router)
 
 
 @app.get("/api/health")
@@ -476,7 +485,11 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
         # Allow temporary frontend-generated sessions
         if session_id.startswith("session-"):
             logger.info(f"Allowing temporary session: {session_id}")
-            await manager.connect(websocket, session_id)
+            await manager.connect(websocket, session_id, user_id)
+        elif session_id.startswith("notifications-"):
+            # Allow notification WebSocket connections (for real-time notifications)
+            logger.info(f"Allowing notification WebSocket: {session_id} for user {user_id}")
+            await manager.connect(websocket, session_id, user_id)
         else:
             try:
                 conv_uuid = UUID(session_id)
@@ -486,9 +499,9 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                     await websocket.close(code=1008) # Policy Violation
                     return
                 
-                await manager.connect(websocket, session_id)
+                await manager.connect(websocket, session_id, user_id)
             except ValueError:
-                logger.error(f"Invalid session ID (not UUID or session-): {session_id}")
+                logger.error(f"Invalid session ID (not UUID, session-, or notifications-): {session_id}")
                 await websocket.close(code=1008) # Policy Violation
                 return
     finally:

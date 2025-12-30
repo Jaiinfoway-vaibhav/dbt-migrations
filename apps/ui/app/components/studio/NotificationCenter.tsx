@@ -1,4 +1,4 @@
-import { FC, useState, useEffect } from "react";
+import { FC, useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Bell, Loader2, MessageSquare, ExternalLink, Check } from "lucide-react";
 
@@ -14,36 +14,159 @@ interface Notification {
 
 interface NotificationCenterProps {
     currentUserId: string;
+    onConversationSelect?: (conversationId: string) => void;
 }
 
-const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId }) => {
+const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConversationSelect }) => {
     const router = useRouter();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [isOpen, setIsOpen] = useState(false);
     const [loading, setLoading] = useState(false);
+    
+    // Debug: Log when component receives user ID
+    useEffect(() => {
+        console.log(`[NotificationCenter] Component mounted with currentUserId: "${currentUserId}"`);
+    }, [currentUserId]);
+
+    const wsRef = useRef<WebSocket | null>(null);
+    const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
     const fetchNotifications = async () => {
-        if (!currentUserId || currentUserId === "anonymous") return;
-        console.log(`[NotificationCenter] Fetching for ${currentUserId}...`);
+        if (!currentUserId || currentUserId === "anonymous" || currentUserId === "") {
+            console.warn(`[NotificationCenter] ⚠️ Skipping fetch - invalid user ID: "${currentUserId}"`);
+            setNotifications([]);
+            return;
+        }
+        console.log(`[NotificationCenter] 🔍 Fetching notifications for user: ${currentUserId}`);
+        setLoading(true);
         try {
-            const res = await fetch("http://localhost:8004/api/notifications/", {
-                headers: { "X-User-Id": currentUserId }
+            const url = "http://localhost:8004/api/notifications/";
+            console.log(`[NotificationCenter] Making request to: ${url}`);
+            console.log(`[NotificationCenter] Headers: X-User-Id=${currentUserId}`);
+            
+            const res = await fetch(url, {
+                headers: { 
+                    "X-User-Id": currentUserId,
+                    "Content-Type": "application/json"
+                }
             });
-            console.log(`[NotificationCenter] Status: ${res.status}`);
+            console.log(`[NotificationCenter] Response status: ${res.status}`);
+            
             if (res.ok) {
                 const data = await res.json();
-                setNotifications(data);
+                console.log(`[NotificationCenter] ✅ Received ${data.length} notifications:`, data);
+                setNotifications(data || []);
+            } else {
+                const errorText = await res.text();
+                console.error(`[NotificationCenter] ❌ Failed to fetch: ${res.status} - ${errorText}`);
+                setNotifications([]);
             }
         } catch (err) {
-            console.error("Failed to fetch notifications:", err);
+            console.error("[NotificationCenter] ❌ Exception fetching notifications:", err);
+            setNotifications([]);
+        } finally {
+            setLoading(false);
         }
     };
 
+    // Setup WebSocket for real-time notifications
     useEffect(() => {
-        fetchNotifications();
-        // Poll every 30 seconds
+        if (!currentUserId || currentUserId === "anonymous") {
+            console.warn(`[NotificationCenter] ⚠️ Skipping setup - invalid user ID: "${currentUserId}"`);
+            return;
+        }
+
+        console.log(`[NotificationCenter] ✅ Setting up for user: ${currentUserId}`);
+
+        // Connect to a notification WebSocket (using a dummy session ID for user-level tracking)
+        const connectNotificationWebSocket = () => {
+            if (wsRef.current?.readyState === WebSocket.OPEN) {
+                return;
+            }
+
+            const wsUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8004";
+            // Use a special session ID for notifications - backend will track by user_id
+            const notificationSessionId = `notifications-${currentUserId}`;
+            const url = `${wsUrl}/ws/chat/${notificationSessionId}?user_id=${currentUserId}`;
+
+            try {
+                const ws = new WebSocket(url);
+                wsRef.current = ws;
+
+                ws.onopen = () => {
+                    console.log("[NotificationCenter] WebSocket connected for notifications");
+                };
+
+                ws.onmessage = (event) => {
+                    try {
+                        const message = JSON.parse(event.data);
+                        
+                        // Handle notification messages ONLY
+                        // DO NOT auto-open conversations - user must click notification
+                        if (message.type === "notification" && message.notification) {
+                            const newNotification = message.notification;
+                            console.log("[NotificationCenter] Received notification:", newNotification);
+                            setNotifications((prev) => {
+                                // Check if notification already exists
+                                const exists = prev.some((n) => n.id === newNotification.id);
+                                if (exists) return prev;
+                                
+                                // Add new notification at the beginning
+                                // This will show in the dropdown - user must click to open
+                                return [newNotification, ...prev];
+                            });
+                        }
+                        // Ignore all other message types - we only handle notifications here
+                    } catch (err) {
+                        console.error("[NotificationCenter] Error parsing WebSocket message:", err);
+                    }
+                };
+
+                ws.onerror = (error) => {
+                    // WebSocket errors don't provide much detail in the error object
+                    // The actual error is usually in onclose with a code
+                    console.warn("[NotificationCenter] WebSocket error occurred (check onclose for details)");
+                };
+
+                ws.onclose = (event) => {
+                    if (event.code === 1008) {
+                        console.error(`[NotificationCenter] WebSocket connection rejected (403 Forbidden). Code: ${event.code}, Reason: ${event.reason || 'Policy Violation'}`);
+                        // Don't reconnect if we got a 403 - there's a configuration issue
+                        return;
+                    }
+                    console.log(`[NotificationCenter] WebSocket disconnected (code: ${event.code}), reconnecting...`);
+                    // Reconnect after 3 seconds
+                    reconnectTimeoutRef.current = setTimeout(() => {
+                        connectNotificationWebSocket();
+                    }, 3000);
+                };
+            } catch (err) {
+                console.error("[NotificationCenter] Failed to create WebSocket:", err);
+            }
+        };
+
+        // Initial fetch and WebSocket connection
+        console.log(`[NotificationCenter] Starting initial fetch for user: ${currentUserId}`);
+        fetchNotifications().then(() => {
+            console.log(`[NotificationCenter] Initial fetch completed`);
+        }).catch((err) => {
+            console.error(`[NotificationCenter] Initial fetch failed:`, err);
+        });
+        connectNotificationWebSocket();
+
+        // Poll every 30 seconds as fallback
         const interval = setInterval(fetchNotifications, 30000);
-        return () => clearInterval(interval);
+
+        return () => {
+            clearInterval(interval);
+            if (reconnectTimeoutRef.current) {
+                clearTimeout(reconnectTimeoutRef.current);
+            }
+            if (wsRef.current) {
+                wsRef.current.close();
+                wsRef.current = null;
+            }
+        };
     }, [currentUserId]);
 
     const markAsRead = async (id: string) => {
@@ -68,8 +191,8 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId }) => {
             >
                 <Bell size={18} />
                 {unreadCount > 0 && (
-                    <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
-                        {unreadCount}
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center px-1 shadow-lg border-2 border-white">
+                        {unreadCount > 99 ? '99+' : unreadCount}
                     </span>
                 )}
             </button>
@@ -77,10 +200,10 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId }) => {
             {isOpen && (
                 <>
                     <div
-                        className="fixed inset-0 z-40"
+                        className="fixed inset-0 z-[450] bg-black/20"
                         onClick={() => setIsOpen(false)}
                     />
-                    <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-gray-100 z-50 overflow-hidden animate-in fade-in zoom-in duration-200">
+                    <div className="fixed right-4 top-20 w-80 bg-white rounded-2xl shadow-2xl border border-gray-200 z-[500] overflow-hidden">
                         <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
                             <h3 className="font-semibold text-gray-900 flex items-center gap-2">
                                 <Bell size={16} />
@@ -92,7 +215,12 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId }) => {
                         </div>
 
                         <div className="max-h-[400px] overflow-y-auto scrollbar-thin">
-                            {notifications.length === 0 ? (
+                            {loading ? (
+                                <div className="p-8 text-center bg-white">
+                                    <Loader2 className="w-6 h-6 text-gray-400 animate-spin mx-auto mb-2" />
+                                    <p className="text-xs text-gray-500">Loading notifications...</p>
+                                </div>
+                            ) : notifications.length === 0 ? (
                                 <div className="p-8 text-center bg-white">
                                     <div className="w-12 h-12 bg-gray-50 rounded-full flex items-center justify-center mx-auto mb-3 text-gray-300">
                                         <Bell size={24} />
@@ -106,10 +234,46 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId }) => {
                                         <div
                                             key={notif.id}
                                             className={`p-4 hover:bg-gray-50 transition-colors cursor-pointer group relative ${!notif.is_read ? 'bg-purple-50/30' : ''}`}
-                                            onClick={() => {
-                                                if (!notif.is_read) markAsRead(notif.id);
-                                                router.push(notif.link);
-                                                setIsOpen(false);
+                                            onClick={async () => {
+                                                console.log(`[NotificationCenter] Clicked notification:`, notif);
+                                                
+                                                if (!notif.is_read) {
+                                                    console.log(`[NotificationCenter] Marking notification as read: ${notif.id}`);
+                                                    await markAsRead(notif.id);
+                                                }
+                                                
+                                                // Extract conversation ID from link
+                                                // Link format: /dashboard/v2?chatId={conversation_id} or /studio?conversationId={id}
+                                                try {
+                                                    const url = new URL(notif.link, window.location.origin);
+                                                    console.log(`[NotificationCenter] Parsed URL:`, url.href);
+                                                    const conversationId = url.searchParams.get('chatId') || url.searchParams.get('conversationId');
+                                                    console.log(`[NotificationCenter] Extracted conversationId:`, conversationId);
+                                                    
+                                                    if (conversationId) {
+                                                        // Open chat in a new tab
+                                                        const targetUrl = `${window.location.origin}/studio?conversationId=${conversationId}`;
+                                                        console.log(`[NotificationCenter] 🚀 Clicked notification, opening in new tab: ${targetUrl}`);
+                                                        setIsOpen(false);
+                                                        
+                                                        // Open in new tab
+                                                        window.open(targetUrl, '_blank');
+                                                    } else {
+                                                        // Fallback to original link
+                                                        console.log(`[NotificationCenter] No conversationId found, using original link: ${notif.link}`);
+                                                        setIsOpen(false);
+                                                        // Open in new tab
+                                                        const fullLink = notif.link.startsWith('http') 
+                                                            ? notif.link 
+                                                            : `${window.location.origin}${notif.link}`;
+                                                        window.open(fullLink, '_blank');
+                                                    }
+                                                } catch (err) {
+                                                    console.error(`[NotificationCenter] Error parsing notification link:`, err);
+                                                    // Fallback: try direct navigation
+                                                    setIsOpen(false);
+                                                    router.push(notif.link);
+                                                }
                                             }}
                                         >
                                             <div className="flex gap-3">

@@ -62,6 +62,23 @@ class ConversationPermission(Base):
     conversation = relationship("Conversation", back_populates="permissions")
 
 
+class User(Base):
+    """Local user cache from Clerk for search and autocomplete."""
+    __tablename__ = "users"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    clerk_user_id = Column(String, unique=True, nullable=False, index=True)  # Clerk User ID
+    email = Column(String, nullable=False, index=True)
+    first_name = Column(String, nullable=True)
+    last_name = Column(String, nullable=True)
+    name = Column(String, nullable=True, index=True)  # Full name for search
+    image_url = Column(String, nullable=True)
+    is_active = Column(Boolean, default=True, index=True)
+    last_synced_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class Notification(Base):
     """Notifications for users (e.g. chat invites)."""
     __tablename__ = "notifications"
@@ -92,12 +109,20 @@ DATABASE_URL = getattr(settings, "database_url", "sqlite:///./chat.db")
 if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(DATABASE_URL, echo=False)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db():
     """Initialize database tables."""
-    Base.metadata.create_all(bind=engine)
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info(f"Initializing database tables with URL: {DATABASE_URL.split('@')[-1] if '@' in DATABASE_URL else 'local'}")
+    try:
+        Base.metadata.create_all(bind=engine)
+        logger.info("✅ Database tables created successfully (conversations, messages, notifications, users, conversation_permissions)")
+    except Exception as e:
+        logger.error(f"❌ Failed to create database tables: {e}", exc_info=True)
+        raise
 
 def get_db():
     """Dependency for DB session."""
