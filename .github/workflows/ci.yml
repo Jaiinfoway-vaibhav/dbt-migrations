@@ -9,6 +9,7 @@ on:
 env:
   NODE_VERSION: '20'
   PYTHON_VERSION: '3.12'
+  SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
 jobs:
   # ============================================
@@ -43,6 +44,14 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+
+      - name: Upload Sentry Sourcemaps
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: npx @sentry/cli sourcemaps upload ./build --org jaiinfoway-uy --project intellibooks-ui
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
       - name: Upload coverage
         uses: codecov/codecov-action@v4
@@ -285,4 +294,89 @@ jobs:
         with:
           name: playwright-report
           path: apps/ui/playwright-report/
+          retention-days: 30
+
+  # ============================================
+  # DAST - OWASP ZAP Dynamic Security Scan
+  # ============================================
+  dast-scan:
+    name: DAST Security Scan (OWASP ZAP)
+    runs-on: ubuntu-latest
+    needs: [docker-build]
+    if: github.event_name == 'pull_request'
+
+    services:
+      # Start the application for DAST scanning
+      app:
+        image: intellibooks-rag:test
+        ports:
+          - 8002:8002
+        options: --health-cmd="curl -f http://localhost:8002/health || exit 1" --health-interval=10s --health-timeout=5s --health-retries=5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Wait for app to be ready
+        run: |
+          timeout 60 bash -c 'until curl -s http://localhost:8002/health; do sleep 2; done'
+        continue-on-error: true
+
+      - name: OWASP ZAP Baseline Scan
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: 'http://localhost:8002'
+          rules_file_name: '.zap/rules.tsv'
+          fail_action: false
+          allow_issue_writing: false
+
+      - name: Upload ZAP Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-report
+          path: |
+            zap-report.html
+            zap-report.json
+          retention-days: 30
+
+  # ============================================
+  # API Security Scan
+  # ============================================
+  api-security:
+    name: API Security Scan
+    runs-on: ubuntu-latest
+    needs: [rag-tests]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install security tools
+        run: |
+          pip install bandit safety
+
+      - name: Run Bandit (Python SAST)
+        run: |
+          bandit -r services/ -f json -o bandit-report.json || true
+        continue-on-error: true
+
+      - name: Run Safety (Dependency Check)
+        run: |
+          safety check -r services/rag/requirements.txt --json > safety-report.json || true
+        continue-on-error: true
+
+      - name: Upload Security Reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-reports
+          path: |
+            bandit-report.json
+            safety-report.json
           retention-days: 30
