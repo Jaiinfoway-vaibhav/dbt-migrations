@@ -6,8 +6,10 @@ import * as Sentry from "@sentry/nextjs";
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
 
-  // Only enable in production or staging
-  enabled: process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_ENVIRONMENT === "staging",
+  // Enable based on environment (set NEXT_PUBLIC_SENTRY_ENABLED=true to test in dev)
+  enabled: process.env.NODE_ENV === "production" ||
+           process.env.NEXT_PUBLIC_ENVIRONMENT === "staging" ||
+           process.env.NEXT_PUBLIC_SENTRY_ENABLED === "true",
 
   // Adjust this value in production, or use tracesSampler for greater control
   tracesSampleRate: 0.1,
