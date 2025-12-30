@@ -1,33 +1,35 @@
 /**
  * Intellibooks Studio - Documentation Theme
+ * Following Docusaurus standard design patterns
  */
 
 :root {
-  --ifm-color-primary: #3b82f6;
-  --ifm-color-primary-dark: #2563eb;
-  --ifm-color-primary-darker: #1d4ed8;
-  --ifm-color-primary-darkest: #1e40af;
-  --ifm-color-primary-light: #60a5fa;
-  --ifm-color-primary-lighter: #93c5fd;
-  --ifm-color-primary-lightest: #bfdbfe;
+  --ifm-color-primary: #4f46e5;
+  --ifm-color-primary-dark: #4338ca;
+  --ifm-color-primary-darker: #3730a3;
+  --ifm-color-primary-darkest: #312e81;
+  --ifm-color-primary-light: #6366f1;
+  --ifm-color-primary-lighter: #818cf8;
+  --ifm-color-primary-lightest: #a5b4fc;
   --ifm-code-font-size: 95%;
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
 }
 
 [data-theme='dark'] {
-  --ifm-color-primary: #60a5fa;
-  --ifm-color-primary-dark: #3b82f6;
-  --ifm-color-primary-darker: #2563eb;
-  --ifm-color-primary-darkest: #1d4ed8;
-  --ifm-color-primary-light: #93c5fd;
-  --ifm-color-primary-lighter: #bfdbfe;
-  --ifm-color-primary-lightest: #dbeafe;
+  --ifm-color-primary: #818cf8;
+  --ifm-color-primary-dark: #6366f1;
+  --ifm-color-primary-darker: #4f46e5;
+  --ifm-color-primary-darkest: #4338ca;
+  --ifm-color-primary-light: #a5b4fc;
+  --ifm-color-primary-lighter: #c7d2fe;
+  --ifm-color-primary-lightest: #e0e7ff;
   --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
 }
 
-/* Custom styling */
-.hero {
-  background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%);
+/* Hero section */
+.hero--primary {
+  --ifm-hero-background-color: var(--ifm-color-primary);
+  --ifm-hero-text-color: #fff;
 }
 
 .hero__title {
@@ -39,6 +41,15 @@
   opacity: 0.9;
 }
 
+@media screen and (max-width: 996px) {
+  .hero__title {
+    font-size: 2rem;
+  }
+  .hero__subtitle {
+    font-size: 1.2rem;
+  }
+}
+
 /* Mermaid diagram styling */
 .mermaid {
   margin: 2rem 0;
@@ -46,7 +57,7 @@
 
 /* Code block improvements */
 pre code {
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
 }
 
 /* Table improvements */
@@ -75,9 +86,19 @@ table th {
 
 /* Footer */
 .footer {
-  background: #0f172a;
+  background: #1e1b4b;
 }
 
 .footer__link-item {
   line-height: 2;
+}
+
+/* Feature cards on homepage */
+.features h3 {
+  font-size: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.features p {
+  color: var(--ifm-color-content-secondary);
 }

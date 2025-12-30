@@ -82,36 +82,36 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: 'Docs',
+          title: 'Documentation',
           items: [
             {
               label: 'Getting Started',
               to: '/docs/intro',
             },
             {
-              label: 'Architecture',
-              to: '/docs/architecture',
-            },
-            {
               label: 'API Reference',
               to: '/docs/api',
-            },
-          ],
-        },
-        {
-          title: 'Features',
-          items: [
-            {
-              label: 'RAG Pipeline',
-              to: '/docs/rag',
             },
             {
               label: 'MCP Servers',
               to: '/docs/mcp',
             },
+          ],
+        },
+        {
+          title: 'Resources',
+          items: [
             {
-              label: 'Knowledge Graph',
-              to: '/docs/knowledge-graph',
+              label: 'Architecture',
+              to: '/docs/category/architecture',
+            },
+            {
+              label: 'Deployment',
+              to: '/docs/category/deployment',
+            },
+            {
+              label: 'Testing',
+              to: '/docs/category/testing--quality',
             },
           ],
         },
@@ -119,13 +119,17 @@ const config: Config = {
           title: 'More',
           items: [
             {
+              label: 'Observability',
+              to: '/docs/category/observability',
+            },
+            {
               label: 'GitHub',
               href: 'https://github.com/intellibooks/intellibooks-studio',
             },
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} Intellibooks Studio.`,
+      copyright: `Copyright © ${new Date().getFullYear()} Intellibooks Studio. Built with Docusaurus.`,
     },
     prism: {
       theme: prismThemes.github,
