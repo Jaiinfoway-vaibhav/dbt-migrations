@@ -8,12 +8,7 @@ import {
     AlertCircle,
     CheckCircle2,
     XCircle,
-    Copy,
-    ExternalLink,
-    Settings,
-    Trash2,
     Search,
-    Filter,
 } from "lucide-react";
 import { useAgents, useExecuteAgent } from "@/lib/hooks/use-agents";
 import { useUser } from "@clerk/nextjs";
@@ -145,7 +140,7 @@ const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute
                         </p>
                         {!searchQuery && (
                             <p className="text-xs text-gray-400">
-                                Create your first agent using the "Create Agent" option
+                                Create your first agent using the &quot;Create Agent&quot; option
                             </p>
                         )}
                     </div>
@@ -156,7 +151,7 @@ const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute
                             agent={agent}
                             isSelected={selectedAgentId === agent.agent_id}
                             onSelect={() => handleSelectAgent(agent.agent_id)}
-                            onExecute={(task) => handleExecute(agent.agent_id)}
+                            onExecute={(_task) => handleExecute(agent.agent_id)}
                             taskInput={taskInput}
                             setTaskInput={setTaskInput}
                             isExecuting={executeMutation.isPending && selectedAgentId === agent.agent_id}

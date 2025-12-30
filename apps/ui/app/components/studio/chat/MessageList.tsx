@@ -1,4 +1,4 @@
-import React, { FC, RefObject, useEffect, useState, JSX, ReactNode } from "react";
+import React, { FC, RefObject, useState } from "react";
 import { PlusSquare, Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -143,7 +143,6 @@ const ActionBadge: FC<{ metadata?: Record<string, unknown> }> = ({ metadata }) =
 
 // Markdown Renderer Component - isolated to avoid type issues
 const MarkdownRenderer : React.FC<{ content: string; isUserMessage: boolean }> = ({ content, isUserMessage }) => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const components: any = {
         code: ({ className, children, ...props }: any) => {
             const match = /language-(\w+)/.exec(className || '');

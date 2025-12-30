@@ -2,7 +2,7 @@
  * Sidebar component tests
  */
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { Sidebar } from '../../app/components/Sidebar';
 
@@ -28,8 +28,9 @@ describe('Sidebar', () => {
     render(<Sidebar />);
 
     // Dashboard should be highlighted since we mocked usePathname to return '/dashboard'
-    const dashboardLink = screen.getByText(/dashboard/i).closest('a');
-    expect(dashboardLink).toHaveClass('bg-');
+    const dashboardButton = screen.getByText(/dashboard/i).closest('button');
+    expect(dashboardButton).toBeInTheDocument();
+    expect(dashboardButton).toHaveClass('bg-white/80');
   });
 
   it('renders logo or brand', () => {

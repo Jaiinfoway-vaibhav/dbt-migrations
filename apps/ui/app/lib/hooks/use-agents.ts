@@ -233,13 +233,12 @@ export function useExecuteAgent() {
             agentId,
             task,
             context,
-            userId,
         }: {
             agentId: string;
             task: string;
             context?: Record<string, any>;
             userId?: string;
-        }) => executeAgent(agentId, task, context, userId),
+        }) => executeAgent(agentId, task, context),
         onSuccess: (data) => {
             // Invalidate agent details to refresh execution count
             queryClient.invalidateQueries({ queryKey: agentKeys.detail(data.agent_id) });

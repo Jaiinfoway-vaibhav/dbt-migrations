@@ -247,7 +247,7 @@ export function ResultsPanel({ result }: ResultsPanelProps) {
 
 function ResultSection({
   title,
-  section,
+  section: _section,
   isExpanded,
   onToggle,
   onCopy,

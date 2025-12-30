@@ -432,7 +432,6 @@ function ActivityItem({
   };
 
   const config = statusConfig[status];
-  const Icon = config.icon;
 
   return (
     <div className="flex items-start gap-3">

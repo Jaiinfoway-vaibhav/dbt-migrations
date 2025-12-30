@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 const NANGO_SECRET_KEY = process.env.NANGO_SECRET_KEY;
 
@@ -6,7 +6,7 @@ const NANGO_SECRET_KEY = process.env.NANGO_SECRET_KEY;
  * Test endpoint to check Nango configuration and list available integrations.
  * GET /api/nango/test
  */
-export async function GET(request: NextRequest) {
+export async function GET() {
   const results: Record<string, any> = {
     nango_configured: !!NANGO_SECRET_KEY,
     secret_key_preview: NANGO_SECRET_KEY ? `${NANGO_SECRET_KEY.substring(0, 8)}...` : null,

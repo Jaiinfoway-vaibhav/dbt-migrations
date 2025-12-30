@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Play, Download, Share2, Maximize2, Layers } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Maximize2, Layers } from 'lucide-react';
 
 interface SlideDeckViewProps {
     onExpand?: () => void;

@@ -175,8 +175,8 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             if (scrollHeight > 0) {
                 const minHeight = 48; // Minimum height for one row
                 const maxHeight = 200; // Maximum height
-                const newHeight = Math.max(minHeight, Math.min(scrollHeight, maxHeight));
-                // textarea.style.height = `${newHeight}px`;
+                const _newHeight = Math.max(minHeight, Math.min(scrollHeight, maxHeight));
+                // textarea.style.height = `${_newHeight}px`;
             } else {
                 // Fallback to minimum height if scrollHeight is invalid
                 textarea.style.height = "48px";

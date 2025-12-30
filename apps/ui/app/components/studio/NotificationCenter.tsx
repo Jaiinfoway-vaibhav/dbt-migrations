@@ -1,6 +1,6 @@
 import { FC, useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Bell, Loader2, MessageSquare, ExternalLink, Check } from "lucide-react";
+import { Bell, Loader2, MessageSquare, ExternalLink } from "lucide-react";
 
 interface Notification {
     id: string;
@@ -17,7 +17,7 @@ interface NotificationCenterProps {
     onConversationSelect?: (conversationId: string) => void;
 }
 
-const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConversationSelect }) => {
+const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConversationSelect: _onConversationSelect }) => {
     const router = useRouter();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [isOpen, setIsOpen] = useState(false);
@@ -122,7 +122,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConv
                     }
                 };
 
-                ws.onerror = (error) => {
+                ws.onerror = (_error) => {
                     // WebSocket errors don't provide much detail in the error object
                     // The actual error is usually in onclose with a code
                     console.warn("[NotificationCenter] WebSocket error occurred (check onclose for details)");
@@ -226,7 +226,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConv
                                         <Bell size={24} />
                                     </div>
                                     <p className="text-sm text-gray-500 font-medium">No notifications yet</p>
-                                    <p className="text-xs text-gray-400 mt-1">We'll alert you here for new activity</p>
+                                    <p className="text-xs text-gray-400 mt-1">We&apos;ll alert you here for new activity</p>
                                 </div>
                             ) : (
                                 <div className="divide-y divide-gray-50">

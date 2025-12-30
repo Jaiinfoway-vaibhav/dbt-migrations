@@ -18,7 +18,6 @@ import {
   AlertCircle,
   ChevronLeft,
   X,
-  RefreshCw,
 } from "lucide-react";
 
 interface ProcessingResult {
@@ -34,7 +33,7 @@ interface ProcessingResult {
 }
 
 export default function AudioProcessingPage() {
-  const { isSignedIn, isLoaded, user } = useUser();
+  const { isSignedIn, isLoaded } = useUser();
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -57,13 +56,7 @@ export default function AudioProcessingPage() {
 
   const audioRef = useRef<HTMLAudioElement>(null);
 
-  if (!isLoaded || !isSignedIn) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="animate-pulse">Loading...</div>
-      </div>
-    );
-  }
+ 
 
   const handleFileSelect = useCallback((selectedFile: File) => {
     setFile(selectedFile);
@@ -82,7 +75,13 @@ export default function AudioProcessingPage() {
     },
     [handleFileSelect]
   );
-
+  if (!isLoaded || !isSignedIn) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="animate-pulse">Loading...</div>
+      </div>
+    );
+  }
   const handleProcess = async () => {
     if (!file) return;
 

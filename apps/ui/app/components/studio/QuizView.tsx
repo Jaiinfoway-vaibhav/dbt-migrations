@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ThumbsUp, ThumbsDown, Maximize2, ChevronRight } from 'lucide-react';
+import { ThumbsUp, ThumbsDown, Maximize2 } from 'lucide-react';
 
 interface QuizViewProps {
     onClose?: () => void;
@@ -7,7 +7,7 @@ interface QuizViewProps {
     isModal?: boolean;
 }
 
-const QuizView: React.FC<QuizViewProps> = ({ onClose, onExpand, isModal }) => {
+const QuizView: React.FC<QuizViewProps> = ({ onClose: _onClose, onExpand, isModal }) => {
     const [selectedOption, setSelectedOption] = useState<string | null>(null);
 
     const questions = [

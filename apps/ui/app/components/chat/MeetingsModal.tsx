@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState } from "react";
 import { DateTime } from "luxon";
 import { useLiveRecording } from "@/lib/useLiveRecording";
 import {
@@ -10,15 +10,12 @@ import {
   Clock,
   Users,
   FileText,
-  Sparkles,
   Calendar,
   Play,
-  Pause,
   MoreVertical,
   Download,
   Share2,
   Trash2,
-  Loader2,
 } from "lucide-react";
 
 interface Meeting {
@@ -47,7 +44,7 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
     chunkCount,
     chunksProcessed,
     chunksPending,
-    liveTranscript: recordingTranscript,
+    liveTranscript: _recordingTranscript,
     error,
     sessionId,
     startRecording,

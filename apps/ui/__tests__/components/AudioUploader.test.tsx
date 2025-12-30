@@ -40,11 +40,22 @@ describe('AudioUploader', () => {
     const dropzone = screen.getByText(/drag.*drop/i).closest('div');
 
     if (dropzone) {
+      // Create a proper DataTransfer mock
+      const dataTransfer = {
+        files: [file],
+        items: [
+          {
+            kind: 'file',
+            type: file.type,
+            getAsFile: () => file,
+          },
+        ],
+        types: ['Files'],
+      };
+
       // Simulate file drop
       fireEvent.drop(dropzone, {
-        dataTransfer: {
-          files: [file],
-        },
+        dataTransfer,
       });
 
       await waitFor(() => {
@@ -52,7 +63,7 @@ describe('AudioUploader', () => {
           id: 'test-file-id',
           filename: 'test.mp3',
         });
-      });
+      }, { timeout: 3000 });
     }
   });
 
@@ -63,13 +74,25 @@ describe('AudioUploader', () => {
     const dropzone = screen.getByText(/drag.*drop/i).closest('div');
 
     if (dropzone) {
+      // Create a proper DataTransfer mock
+      const dataTransfer = {
+        files: [file],
+        items: [
+          {
+            kind: 'file',
+            type: file.type,
+            getAsFile: () => file,
+          },
+        ],
+        types: ['Files'],
+      };
+
       fireEvent.drop(dropzone, {
-        dataTransfer: {
-          files: [file],
-        },
+        dataTransfer,
       });
 
       // Should not call onUploadComplete for invalid file types
+      // react-dropzone will reject the file, so the callback won't be called
       await waitFor(() => {
         expect(mockOnUploadComplete).not.toHaveBeenCalled();
       }, { timeout: 1000 });

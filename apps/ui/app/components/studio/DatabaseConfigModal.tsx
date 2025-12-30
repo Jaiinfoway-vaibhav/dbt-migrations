@@ -80,10 +80,11 @@ const DatabaseConfigModal: FC<DatabaseConfigModalProps> = ({
     const configKey = `${isOpen}-${existingConfig?.configured}-${sessionId}`;
     useEffect(() => {
         if (isOpen) {
-            setConfig(getInitialConfig());
-            saveMutation.reset();
+            queueMicrotask(() => {
+                setConfig(getInitialConfig());
+                saveMutation.reset();
+            });
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [configKey]);
 
     const handleTestConnection = async () => {

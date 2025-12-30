@@ -1,7 +1,7 @@
 "use client";
 
 import { FC, useState, useCallback, useEffect } from "react";
-import { Bot, Loader2, CheckCircle2, Send, Sparkles } from "lucide-react";
+import { Bot, Loader2, CheckCircle2, Sparkles } from "lucide-react";
 import { useCreateWorkflow, useWorkflowPlan, useProcessComments, useApprovePlan, useProvideCredentials, useCreateAgent } from "@/lib/hooks/use-agents";
 import { CommentableSection } from "./CommentableSection";
 import { CommentableToolItem } from "./CommentableToolItem";
@@ -36,7 +36,9 @@ export const ConversationalAgentCreation: FC<ConversationalAgentCreationProps> =
     const [isMac, setIsMac] = useState(false);
 
     useEffect(() => {
-        setIsMac(typeof window !== 'undefined' && navigator.platform.includes('Mac'));
+        queueMicrotask(() => {  
+            setIsMac(typeof window !== 'undefined' && navigator.platform.includes('Mac'));
+        });
     }, []);
 
     const createWorkflowMutation = useCreateWorkflow();
@@ -329,7 +331,7 @@ export const ConversationalAgentCreation: FC<ConversationalAgentCreationProps> =
                             <div className="flex-1">
                                 <div className="text-sm font-medium text-gray-900 mb-1">AI Assistant</div>
                                 <div className="text-sm text-gray-700">
-                                    I've created a plan for your agent. Review it below and add comments on any section you'd like to change.
+                                    I&apos;ve created a plan for your agent. Review it below and add comments on any section you&apos;d like to change.
                                 </div>
                             </div>
                         </div>

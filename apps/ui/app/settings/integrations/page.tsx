@@ -10,7 +10,6 @@ import {
   FaExternalLinkAlt,
 } from "react-icons/fa";
 import { SiZoho, SiClickup, SiZoom, SiSlack, SiNotion, SiGithub } from "react-icons/si";
-import { MdEmail } from "react-icons/md";
 
 interface Integration {
   id: string;
@@ -392,7 +391,7 @@ export default function IntegrationsPage() {
               <div className="w-10 h-10 bg-blue-500/20 rounded-full flex items-center justify-center mx-auto mb-2">
                 <span className="text-blue-400 font-bold">1</span>
               </div>
-              <p className="text-gray-300">Click "Connect" on any service</p>
+              <p className="text-gray-300">Click &quot;Connect&quot; on any service</p>
             </div>
             <div className="text-center p-4">
               <div className="w-10 h-10 bg-blue-500/20 rounded-full flex items-center justify-center mx-auto mb-2">

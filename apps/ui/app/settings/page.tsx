@@ -7,8 +7,6 @@ import {
   User,
   Key,
   Bell,
-  Palette,
-  Database,
   Bot,
   Globe,
   Shield,
@@ -42,7 +40,7 @@ export default function SettingsPage() {
     emailNotifications: true,
     processingAlerts: true,
   });
-  const [isLoadingSettings, setIsLoadingSettings] = useState(true);
+  const [_isLoadingSettings, setIsLoadingSettings] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
