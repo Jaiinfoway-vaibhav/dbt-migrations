@@ -81,9 +81,15 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                 ))
             : false;
 
-    // Use WebSocket messages if available, otherwise fall back to external messages
-    const messages: Message[] = shouldUseWebSocket && wsContext
-        ? wsMessages
+    // Use external messages if provided (for shared conversations), otherwise use WebSocket messages
+    // External messages take precedence when provided (they're already merged with WebSocket messages)
+    let messages: Message[];
+    if (externalMessages.length > 0) {
+        console.log(`[ChatPanel] ✅ Using ${externalMessages.length} external messages (merged from conversation + WebSocket)`);
+        messages = externalMessages;
+    } else if (shouldUseWebSocket && wsContext) {
+        console.log(`[ChatPanel] Using ${wsMessages.length} WebSocket messages`);
+        messages = wsMessages
             .filter((msg) => msg.role === "user" || msg.role === "assistant")
             .map((msg) => ({
                 id: msg.id,
@@ -99,8 +105,11 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                     }>)
                     : [],
                 metadata: msg.metadata || {},
-            }))
-        : externalMessages;
+            }));
+    } else {
+        console.log(`[ChatPanel] Using empty external messages`);
+        messages = externalMessages;
+    }
 
     const isQuerying = shouldUseWebSocket && wsContext ? wsIsQuerying : externalIsQuerying;
 
@@ -245,7 +254,11 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                 hasSources={hasSources}
                 isUploading={isUploading || false}
                 isQuerying={isQuerying}
-                isConnected={shouldUseWebSocket ? wsIsConnected : true}
+                isConnected={
+                    shouldUseWebSocket 
+                        ? (wsIsConnected || wsContext?.status === "connecting" || false) // Allow input even while connecting
+                        : true // Always allow for non-WebSocket mode
+                }
                 stats={stats}
                 isRecording={isRecording}
                 duration={duration}
