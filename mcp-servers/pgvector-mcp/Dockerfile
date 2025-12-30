@@ -16,7 +16,7 @@ RUN npm run build
 
 # Set default environment variables
 ENV POSTGRES_HOST=postgres
-ENV POSTGRES_PORT=5434
+ENV POSTGRES_PORT=5432
 ENV POSTGRES_DB=intellibooks
 ENV POSTGRES_USER=admin
 ENV POSTGRES_PASSWORD=devpassword123
