@@ -1,4 +1,4 @@
-import { FC, useState } from "react";
+import { FC, useState, useEffect, useRef } from "react";
 import * as Icons from "lucide-react";
 import {
     ChevronDown,
@@ -16,8 +16,12 @@ import {
     BookOpen,
     Upload,
     AlertTriangle,
-    ServerCrash
+    ServerCrash,
+    Bot,
+    Sparkles
 } from "lucide-react";
+import { ConversationalAgentCreation } from "./agent-creation/ConversationalAgentCreation";
+import AgentListPanel from "./AgentListPanel";
 
 interface UploadProgress {
     filename: string;
@@ -39,6 +43,8 @@ interface Source {
     status?: string;
 }
 
+type SidebarMode = "sources" | "create-agent" | "agents";
+
 interface SidebarProps {
     isCollapsed: boolean;
     onToggle: () => void;
@@ -50,6 +56,10 @@ interface SidebarProps {
     onClearAll?: () => void;
     onClearKnowledgeBase?: () => Promise<void>;
     stats?: RAGStats | null;
+    mode?: SidebarMode;
+    onModeChange?: (mode: SidebarMode) => void;
+    userId?: string;
+    onAgentCreated?: (agentId: string) => void;
 }
 
 const Sidebar: FC<SidebarProps> = ({
@@ -62,10 +72,30 @@ const Sidebar: FC<SidebarProps> = ({
     onDeleteSource,
     onClearAll,
     onClearKnowledgeBase,
-    stats
+    stats,
+    mode = "sources",
+    onModeChange,
+    userId,
+    onAgentCreated
 }) => {
     const [showClearKBConfirm, setShowClearKBConfirm] = useState(false);
     const [isClearingKB, setIsClearingKB] = useState(false);
+    const [showModeDropdown, setShowModeDropdown] = useState(false);
+    const dropdownRef = useRef<HTMLDivElement>(null);
+
+    // Close dropdown when clicking outside
+    useEffect(() => {
+        const handleClickOutside = (event: MouseEvent) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+                setShowModeDropdown(false);
+            }
+        };
+
+        if (showModeDropdown) {
+            document.addEventListener("mousedown", handleClickOutside);
+            return () => document.removeEventListener("mousedown", handleClickOutside);
+        }
+    }, [showModeDropdown]);
 
     const handleClearKnowledgeBase = async () => {
         if (!onClearKnowledgeBase) return;
@@ -85,9 +115,16 @@ const Sidebar: FC<SidebarProps> = ({
                 <button onClick={onToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
                     <PanelLeft size={20} />
                 </button>
-                <button onClick={onAddSource} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
-                    <Plus size={20} />
-                </button>
+                {mode === "sources" && (
+                    <button onClick={onAddSource} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
+                        <Plus size={20} />
+                    </button>
+                )}
+                {(mode === "create-agent" || mode === "agents") && (
+                    <div className="p-2">
+                        <Bot size={20} className={mode === "create-agent" ? "text-indigo-500" : "text-blue-500"} />
+                    </div>
+                )}
                 {stats && stats.total_chunks > 0 && (
                     <div className="flex flex-col items-center gap-1">
                         <Database size={16} className="text-purple-500" />
@@ -102,22 +139,135 @@ const Sidebar: FC<SidebarProps> = ({
         <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
             {/* Header */}
             <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
-                <div className="flex items-center gap-2">
-                    <span className="font-semibold text-gray-700 truncate mr-2">Sources</span>
-                    {stats && (
-                        <span className="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full flex items-center gap-1">
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                    {/* Mode Selector Dropdown */}
+                    <div className="relative flex-1" ref={dropdownRef}>
+                        <button
+                            onClick={() => setShowModeDropdown(!showModeDropdown)}
+                            className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-gray-50 transition-colors group w-full"
+                        >
+                            {mode === "sources" ? (
+                                <>
+                                    <BookOpen size={16} className="text-purple-600 shrink-0" />
+                                    <span className="font-semibold text-gray-700 truncate text-sm">Sources</span>
+                                </>
+                            ) : mode === "create-agent" ? (
+                                <>
+                                    <Bot size={16} className="text-indigo-600 shrink-0" />
+                                    <span className="font-semibold text-gray-700 truncate text-sm">Create Agent</span>
+                                </>
+                            ) : (
+                                <>
+                                    <Bot size={16} className="text-blue-600 shrink-0" />
+                                    <span className="font-semibold text-gray-700 truncate text-sm">Agents</span>
+                                </>
+                            )}
+                            <ChevronDown 
+                                size={14} 
+                                className={`text-gray-400 ml-auto shrink-0 transition-transform ${showModeDropdown ? 'rotate-180' : ''}`} 
+                            />
+                        </button>
+
+                        {/* Dropdown Menu */}
+                        {showModeDropdown && (
+                            <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-50 overflow-hidden">
+                                <button
+                                    onClick={() => {
+                                        onModeChange?.("sources");
+                                        setShowModeDropdown(false);
+                                    }}
+                                    className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors ${
+                                        mode === "sources" ? "bg-purple-50" : ""
+                                    }`}
+                                >
+                                    <div className={`p-1.5 rounded-lg ${mode === "sources" ? "bg-purple-100" : "bg-gray-100"}`}>
+                                        <BookOpen size={16} className={mode === "sources" ? "text-purple-600" : "text-gray-600"} />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <div className="font-medium text-sm text-gray-900">Sources</div>
+                                        <div className="text-xs text-gray-500">Upload and manage documents</div>
+                                    </div>
+                                    {mode === "sources" && (
+                                        <CheckCircle size={16} className="text-purple-600 shrink-0" />
+                                    )}
+                                </button>
+                                <button
+                                    onClick={() => {
+                                        onModeChange?.("create-agent");
+                                        setShowModeDropdown(false);
+                                    }}
+                                    className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 ${
+                                        mode === "create-agent" ? "bg-indigo-50" : ""
+                                    }`}
+                                >
+                                    <div className={`p-1.5 rounded-lg ${mode === "create-agent" ? "bg-indigo-100" : "bg-gray-100"}`}>
+                                        <Bot size={16} className={mode === "create-agent" ? "text-indigo-600" : "text-gray-600"} />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <div className="font-medium text-sm text-gray-900">Create Agent</div>
+                                        <div className="text-xs text-gray-500">Build custom AI agents</div>
+                                    </div>
+                                    {mode === "create-agent" && (
+                                        <CheckCircle size={16} className="text-indigo-600 shrink-0" />
+                                    )}
+                                </button>
+                                <button
+                                    onClick={() => {
+                                        onModeChange?.("agents");
+                                        setShowModeDropdown(false);
+                                    }}
+                                    className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 ${
+                                        mode === "agents" ? "bg-blue-50" : ""
+                                    }`}
+                                >
+                                    <div className={`p-1.5 rounded-lg ${mode === "agents" ? "bg-blue-100" : "bg-gray-100"}`}>
+                                        <Bot size={16} className={mode === "agents" ? "text-blue-600" : "text-gray-600"} />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <div className="font-medium text-sm text-gray-900">My Agents</div>
+                                        <div className="text-xs text-gray-500">View and execute your agents</div>
+                                    </div>
+                                    {mode === "agents" && (
+                                        <CheckCircle size={16} className="text-blue-600 shrink-0" />
+                                    )}
+                                </button>
+                            </div>
+                        )}
+                    </div>
+
+                    {mode === "sources" && stats && (
+                        <span className="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
                             <Database size={12} />
                             {stats.total_chunks}
                         </span>
                     )}
                 </div>
-                <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0 ml-2">
                     <PanelLeftClose size={18} />
                 </button>
             </div>
 
             <div className="flex-1 flex flex-col min-h-0">
-                {sources.length === 0 && !isUploading && uploadProgress.length === 0 ? (
+                {/* Render content based on mode */}
+                {mode === "create-agent" ? (
+                    <ConversationalAgentCreation
+                        onAgentCreated={(agentId) => {
+                            onAgentCreated?.(agentId);
+                            // Optionally switch to agents mode after creation
+                            onModeChange?.("agents");
+                        }}
+                        userId={userId}
+                    />
+                ) : mode === "agents" ? (
+                    <AgentListPanel
+                        onAgentSelect={(agentId) => {
+                            console.log("Agent selected:", agentId);
+                        }}
+                        onAgentExecute={(agentId, result) => {
+                            console.log("Agent executed:", agentId, result);
+                        }}
+                    />
+                ) : sources.length === 0 && !isUploading && uploadProgress.length === 0 ? (
                     // Empty state with welcome message
                     <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
                         <div className="w-14 h-14 bg-gradient-to-br from-purple-500 to-purple-600 rounded-2xl flex items-center justify-center shadow-lg shadow-purple-500/20">
@@ -296,8 +446,8 @@ const Sidebar: FC<SidebarProps> = ({
                 )}
             </div>
 
-            {/* Footer with Clear buttons */}
-            {(sources.length > 0 || (stats && stats.total_chunks > 0)) && (
+            {/* Footer with Clear buttons - only show in sources mode */}
+            {mode === "sources" && (sources.length > 0 || (stats && stats.total_chunks > 0)) && (
                 <div className="p-4 border-t border-gray-100 space-y-2">
                     {sources.length > 0 && (
                         <button

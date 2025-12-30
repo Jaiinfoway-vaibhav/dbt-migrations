@@ -3,7 +3,8 @@
     "agents": 8001,
     "rag": 8002,
     "rbac": 8003,
-    "websocket": 8004
+    "websocket": 8004,
+    "agent-factory": 8007
   },
   "apps": {
     "ui": 3001,

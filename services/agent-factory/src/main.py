@@ -9,19 +9,60 @@ import asyncio
 import json
 import logging
 import os
+import sys
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
+# Add intellibooks_db module to path (same pattern as websocket service)
+# __file__ = services/agent-factory/src/main.py
+# parent.parent.parent = services/
+services_path = Path(__file__).parent.parent.parent
+intellibooks_db_path = services_path / "intellibooks_db"
+if intellibooks_db_path.exists() and str(services_path) not in sys.path:
+    sys.path.insert(0, str(services_path))
+
 import httpx
-from fastapi import FastAPI, HTTPException
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Depends, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+# Load .env file from project root
+env_path = Path(__file__).parent.parent.parent.parent / ".env"
+if env_path.exists():
+    load_dotenv(env_path)
+else:
+    # Try loading from current directory
+    load_dotenv()
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+if intellibooks_db_path.exists():
+    logger.info(f"Added {services_path} to sys.path for intellibooks_db")
+
+# Import new workflow components
+from .workflow import AgentCreationWorkflow
+from .models import (
+    CreateWorkflowRequest,
+    WorkflowResponse,
+    PlanModificationRequest,
+    CredentialsRequest,
+    CredentialsResponse,
+    CreateAgentResponse,
+    AgentInfo,
+    ExecuteAgentRequest,
+    AgentExecutionResult,
+    Comment,
+    ProcessCommentsRequest,
+)
+from .storage import list_user_agents, update_agent_last_used
+from .agent_loader import load_agent_from_db, get_agent_summary
+from .database import init_schema, get_db_pool, close_db_pool
 
 app = FastAPI(
     title="Agent Factory",
@@ -161,14 +202,13 @@ async def call_mcp_tool(tool: str, arguments: Dict[str, Any]) -> Optional[Any]:
 
 async def get_available_tools() -> List[Dict[str, Any]]:
     """Get list of all available MCP tools."""
-    client = await get_client()
-
+    # Use ToolManager for consistent behavior
+    from .tool_manager import ToolManager
+    tool_manager = ToolManager()
     try:
-        response = await client.get(f"{MCP_GATEWAY_URL}/api/mcp/tools")
-        response.raise_for_status()
-        return response.json().get("tools", [])
+        return await tool_manager.get_available_tools()
     except Exception as e:
-        logger.error(f"Failed to get tools: {e}")
+        logger.warning(f"Failed to get tools: {e}")
         return []
 
 
@@ -265,31 +305,33 @@ async def create_agent(request: CreateAgentRequest):
     return agent
 
 
-@app.get("/api/agents", response_model=List[AgentIdentity])
-async def list_agents():
-    """List all created agents."""
-    return list(agents.values())
-
-
-@app.get("/api/agents/{agent_id}", response_model=AgentIdentity)
-async def get_agent(agent_id: str):
-    """Get a specific agent by ID."""
-    if agent_id not in agents:
-        raise HTTPException(status_code=404, detail="Agent not found")
-    return agents[agent_id]
-
-
-@app.delete("/api/agents/{agent_id}")
-async def delete_agent(agent_id: str):
-    """Delete an agent."""
-    if agent_id not in agents:
-        raise HTTPException(status_code=404, detail="Agent not found")
-
-    del agents[agent_id]
-    if agent_id in agent_configs:
-        del agent_configs[agent_id]
-
-    return {"success": True, "message": f"Agent {agent_id} deleted"}
+# OLD ROUTES - REMOVED (replaced by database-backed routes below)
+# These old routes used in-memory storage and are no longer needed.
+# The new routes are defined later in the file and use the database.
+#
+# @app.get("/api/agents", response_model=List[AgentIdentity])
+# async def list_agents():
+#     """List all created agents."""
+#     return list(agents.values())
+#
+# @app.get("/api/agents/{agent_id}", response_model=AgentIdentity)
+# async def get_agent(agent_id: str):
+#     """Get a specific agent by ID."""
+#     if agent_id not in agents:
+#         raise HTTPException(status_code=404, detail="Agent not found")
+#     return agents[agent_id]
+#
+# @app.delete("/api/agents/{agent_id}")
+# async def delete_agent(agent_id: str):
+#     """Delete an agent."""
+#     if agent_id not in agents:
+#         raise HTTPException(status_code=404, detail="Agent not found")
+#
+#     del agents[agent_id]
+#     if agent_id in agent_configs:
+#         del agent_configs[agent_id]
+#
+#     return {"success": True, "message": f"Agent {agent_id} deleted"}
 
 
 @app.post("/api/agents/execute", response_model=AgentExecutionResult)
@@ -500,7 +542,10 @@ Only include tools from the available list. Be specific and practical.
 @app.get("/api/tools")
 async def list_available_tools():
     """List all available MCP tools that agents can use."""
-    return {"tools": await get_available_tools()}
+    from .tool_manager import ToolManager
+    tool_manager = ToolManager()
+    tools = await tool_manager.get_available_tools()
+    return {"tools": tools}
 
 
 # Templates for common agent types
@@ -572,10 +617,435 @@ async def create_from_template(template_name: str, created_by: str = "user"):
     return await create_agent(request)
 
 
+# Initialize workflow
+workflow = AgentCreationWorkflow()
+
+
+# ============================================
+# Helper Functions
+# ============================================
+
+def get_current_user(
+    user_id: Optional[str] = Query(None, alias="user_id"),
+    x_user_id: Optional[str] = Header(None, alias="X-User-ID")
+) -> str:
+    """Get current user ID from request query parameter, header, or use default."""
+    # Try query parameter first (for GET requests)
+    if user_id:
+        logger.debug(f"Extracted user_id from query: {user_id}")
+        return user_id
+    # Try header (for POST requests)
+    if x_user_id:
+        logger.debug(f"Extracted user_id from header: {x_user_id}")
+        return x_user_id
+    # Fallback for backward compatibility
+    logger.warning("No user_id provided in query or header, using default 'user-123'")
+    return "user-123"
+
+
+# ============================================
+# Workflow API Endpoints
+# ============================================
+
+@app.post("/api/workflows/create", response_model=WorkflowResponse)
+async def create_workflow(
+    request: CreateWorkflowRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Step 1: User requests agent creation.
+    System analyzes request and generates plan.
+    """
+    try:
+        result = await workflow.step1_analyze_request(
+            user_prompt=request.prompt,
+            user_id=user_id,
+        )
+        return WorkflowResponse(**result)
+    except Exception as e:
+        logger.error(f"Failed to create workflow: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/workflows/{workflow_id}/plan")
+async def get_proposed_plan(workflow_id: str):
+    """
+    Step 2: Retrieve the proposed plan for user review.
+    """
+    try:
+        result = await workflow.step2_get_plan(workflow_id)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to get plan: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/workflows/{workflow_id}/modify")
+async def modify_plan(
+    workflow_id: str,
+    modifications: PlanModificationRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Step 3: User requests modifications to the plan (structured).
+    """
+    try:
+        result = await workflow.step3_modify_plan(workflow_id, modifications)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to modify plan: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/workflows/{workflow_id}/process-comments")
+async def process_comments(
+    workflow_id: str,
+    request: ProcessCommentsRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Process comments on plan elements and regenerate plan using LLM.
+    
+    Accepts natural language comments on specific plan elements and uses LLM
+    to interpret and apply changes to the plan.
+    
+    Returns:
+    - Updated plan
+    - Original plan (for diff)
+    - Diff showing what changed
+    """
+    try:
+        result = await workflow.process_comments(workflow_id, request.comments)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to process comments: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/workflows/{workflow_id}/approve")
+async def approve_plan(
+    workflow_id: str,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Step 4: User approves the plan.
+    Returns credential requirements.
+    """
+    try:
+        result = await workflow.step4_approve_plan(workflow_id)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to approve plan: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/workflows/{workflow_id}/credentials", response_model=CredentialsResponse)
+async def provide_credentials(
+    workflow_id: str,
+    credentials: CredentialsRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Step 5: User provides required credentials.
+    """
+    try:
+        result = await workflow.step5_provide_credentials(
+            workflow_id=workflow_id,
+            user_id=user_id,
+            credentials=credentials,
+        )
+        return CredentialsResponse(**result)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to provide credentials: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/workflows/{workflow_id}/create-agent", response_model=CreateAgentResponse)
+async def create_agent_from_workflow(
+    workflow_id: str,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Step 6: Create the agent after approval and credentials.
+    OR reuse existing similar agent with user's credentials.
+    """
+    try:
+        result = await workflow.step6_create_agent(
+            workflow_id=workflow_id,
+            user_id=user_id,
+        )
+
+        # If agent was reused, get agent info
+        if result.get("reused_existing"):
+            agent_summary = await get_agent_summary(result["agent_id"])
+            agent_info = AgentInfo(
+                agent_id=agent_summary["agent_id"],
+                name=agent_summary["name"],
+                description=agent_summary["description"],
+                status=agent_summary["status"],
+                created_at=agent_summary["created_at"],
+                created_by=agent_summary["created_by"],
+                is_owner=False,
+                is_reused=True,
+                tools_count=agent_summary["tools_count"],
+                sub_agents_count=agent_summary["sub_agents_count"],
+                execution_count=agent_summary["execution_count"],
+            )
+        else:
+            # Agent was created, get summary
+            agent_summary = await get_agent_summary(result["agent_id"])
+            agent_info = AgentInfo(
+                agent_id=agent_summary["agent_id"],
+                name=agent_summary["name"],
+                description=agent_summary["description"],
+                status=agent_summary["status"],
+                created_at=agent_summary["created_at"],
+                created_by=agent_summary["created_by"],
+                is_owner=True,
+                is_reused=False,
+                tools_count=agent_summary["tools_count"],
+                sub_agents_count=agent_summary["sub_agents_count"],
+                execution_count=agent_summary["execution_count"],
+            )
+
+        return CreateAgentResponse(
+            agent_id=result.get("agent_id", "pending"),
+            workflow_id=workflow_id,
+            state=result.get("state", "creation_in_progress"),
+            status=result.get("status", "pending"),
+            reused_existing=result.get("reused_existing", False),
+            original_agent_id=result.get("original_agent_id"),
+            agent=agent_info,
+            message=result.get("message", "Agent creation initiated"),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to create agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/workflows/{workflow_id}/status")
+async def get_workflow_status(workflow_id: str):
+    """Get current status of workflow."""
+    try:
+        result = await workflow.get_workflow_status(workflow_id)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to get workflow status: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/workflows")
+async def list_user_workflows(
+    user_id: str = Depends(get_current_user),
+    status: Optional[str] = None,
+):
+    """List all workflows for the user."""
+    # TODO: Implement workflow listing
+    return {"workflows": []}
+
+
+@app.delete("/api/workflows/{workflow_id}")
+async def cancel_workflow(
+    workflow_id: str,
+    user_id: str = Depends(get_current_user),
+):
+    """Cancel a workflow (before agent creation)."""
+    # TODO: Implement workflow cancellation
+    return {"success": True, "message": "Workflow cancelled"}
+
+
+# ============================================
+# Agent Management Endpoints
+# ============================================
+
+@app.get("/api/agents")
+async def list_user_agents_endpoint(
+    user_id: str = Depends(get_current_user),
+):
+    """
+    List all agents available to the user.
+    Includes agents created by user and agents reused by user.
+    """
+    try:
+        logger.info(f"🚀 [list_user_agents_endpoint] Starting - user_id: {user_id}")
+        agents = await list_user_agents(user_id)
+        logger.info(f"📦 [list_user_agents_endpoint] Received {len(agents)} agents from storage layer")
+        if agents:
+            logger.info(f"📄 [list_user_agents_endpoint] Sample agent data: {agents[0] if agents else 'None'}")
+        else:
+            logger.warning(f"⚠️ [list_user_agents_endpoint] No agents returned from storage layer for user {user_id}")
+        
+        # Convert agents to AgentInfo objects
+        agent_list = []
+        for a in agents:
+            try:
+                agent_info = AgentInfo(
+                    agent_id=str(a["agent_id"]),
+                    name=str(a["name"]),
+                    description=str(a.get("description", "") or ""),
+                    status=str(a.get("status", "active") or "active"),
+                    created_at=a["created_at"],
+                    created_by=str(a["created_by"]),
+                    is_owner=bool(a.get("is_owner", False)),
+                    is_reused=bool(a.get("is_reused", False)),
+                    tools_count=int(a.get("tools_count", 0) or 0),
+                    sub_agents_count=int(a.get("sub_agents_count", 0) or 0),
+                    execution_count=int(a.get("execution_count", 0) or 0),
+                )
+                agent_list.append(agent_info)
+            except Exception as e:
+                logger.error(f"Failed to create AgentInfo for agent {a.get('agent_id')}: {e}", exc_info=True)
+                logger.error(f"Agent data: {a}")
+        
+        result = {"agents": agent_list}
+        logger.info(f"Returning {len(result['agents'])} agents in response")
+        logger.info(f"Response structure: {[{'id': a.agent_id, 'name': a.name} for a in result['agents']]}")
+        return result
+    except Exception as e:
+        logger.error(f"Failed to list agents: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/agents/{agent_id}")
+async def get_agent_details(agent_id: str, user_id: str = Depends(get_current_user)):
+    """Get full details of an agent."""
+    try:
+        agent = await load_agent_from_db(agent_id, user_id)
+        return agent
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to get agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/agents/{agent_id}/execute", response_model=AgentExecutionResult)
+async def execute_agent(
+    agent_id: str,
+    request: ExecuteAgentRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Execute a task with a specific dynamic agent.
+    Uses user's specific credentials if available.
+    """
+    trace_id = str(uuid4())
+    start_time = datetime.utcnow()
+
+    try:
+        # Load agent with user context
+        agent_config = await load_agent_from_db(agent_id, user_id)
+
+        # Recreate Deep Agent instance
+        from .factory import DeepAgentFactory
+        factory = DeepAgentFactory()
+        creation_result = await factory.create_agent(agent_config, user_id)
+        deep_agent = creation_result["deep_agent"]
+
+        # Execute agent - Deep Agents expect dict format with messages
+        query = request.task
+        if request.context:
+            import json
+            context_str = json.dumps(request.context, indent=2)
+            query = f"{request.task}\n\nContext: {context_str}"
+
+        # Deep Agents use LangGraph format: {"messages": [{"role": "user", "content": query}]}
+        agent_result = await deep_agent.ainvoke({
+            "messages": [{"role": "user", "content": query}]
+        })
+
+        # Extract response from agent result
+        # Deep Agents return dict with "messages" list
+        if isinstance(agent_result, dict):
+            messages = agent_result.get("messages", [])
+            if messages:
+                last_message = messages[-1]
+                if isinstance(last_message, dict):
+                    result = last_message.get("content", "")
+                else:
+                    result = getattr(last_message, "content", "")
+            else:
+                result = str(agent_result)
+        else:
+            result = str(agent_result)
+
+        execution_time = (datetime.utcnow() - start_time).total_seconds() * 1000
+
+        # Update last used
+        await update_agent_last_used(agent_id)
+
+        return AgentExecutionResult(
+            agent_id=agent_id,
+            task=request.task,
+            success=True,
+            result=result,
+            tools_used=[],  # TODO: Extract from Deep Agent response
+            execution_time_ms=execution_time,
+            trace_id=trace_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Agent execution failed: {e}")
+        execution_time = (datetime.utcnow() - start_time).total_seconds() * 1000
+        return AgentExecutionResult(
+            agent_id=agent_id,
+            task=request.task,
+            success=False,
+            error=str(e),
+            tools_used=[],
+            execution_time_ms=execution_time,
+            trace_id=trace_id,
+        )
+
+
+@app.post("/api/agents/{agent_id}/pause")
+async def pause_agent(agent_id: str):
+    """Pause agent (stop accepting new tasks)."""
+    from .storage import update_agent_status
+    try:
+        await update_agent_status(agent_id, "paused")
+        return {"success": True, "message": f"Agent {agent_id} paused"}
+    except Exception as e:
+        logger.error(f"Failed to pause agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/agents/{agent_id}")
+async def delete_agent(agent_id: str):
+    """Delete agent and cleanup resources."""
+    from .storage import update_agent_status
+    try:
+        await update_agent_status(agent_id, "deleted")
+        return {"success": True, "message": f"Agent {agent_id} deleted"}
+    except Exception as e:
+        logger.error(f"Failed to delete agent: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================
 # Startup/shutdown
+# ============================================
+
 @app.on_event("startup")
 async def startup():
     logger.info("Agent Factory starting up...")
+    # Initialize database schema
+    await init_schema()
 
 
 @app.on_event("shutdown")
@@ -583,6 +1053,8 @@ async def shutdown():
     global http_client
     if http_client:
         await http_client.aclose()
+    await workflow.close()
+    await close_db_pool()
     logger.info("Agent Factory shut down")
 
 

@@ -45,7 +45,7 @@ export function MessageInput({
           onClick={toggleRecording}
           disabled={disabled}
           className={cn(
-            "p-2.5 rounded-lg transition-all flex-shrink-0",
+            "p-2.5 rounded-lg transition-all shrink-0",
             isRecording
               ? "bg-red-100 text-red-600 hover:bg-red-200"
               : "bg-gray-100 text-gray-600 hover:bg-gray-200",
@@ -99,8 +99,8 @@ export function MessageInput({
           onClick={handleSend}
           disabled={!input.trim() || isLoading || disabled}
           className={cn(
-            "p-2.5 rounded-lg transition-all flex-shrink-0",
-            "bg-gradient-to-br from-blue-600 to-blue-700 text-white",
+            "p-2.5 rounded-lg transition-all shrink-0",
+            "bg-linear-to-br from-blue-600 to-blue-700 text-white",
             "hover:from-blue-700 hover:to-blue-800",
             "disabled:opacity-50 disabled:cursor-not-allowed",
             "shadow-sm hover:shadow-md"

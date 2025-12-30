@@ -1,0 +1,77 @@
+/**
+ * RAG API client for knowledge base operations.
+ * Uses axios for all HTTP requests.
+ */
+
+import axios, { AxiosInstance } from "axios";
+
+const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+
+// Create axios instance for RAG API
+export const ragApiClient: AxiosInstance = axios.create({
+  baseURL: RAG_API_URL,
+  timeout: 30000,
+  headers: {
+    "Content-Type": "application/json",
+  },
+});
+
+// Types
+export interface RAGStats {
+  total_chunks: number;
+  status: string;
+}
+
+export interface DocumentSummary {
+  success: boolean;
+  summary?: string;
+  error?: string;
+}
+
+export interface ClearResponse {
+  success: boolean;
+  message?: string;
+  error?: string;
+}
+
+/**
+ * Get RAG statistics
+ */
+export async function getRAGStats(): Promise<RAGStats> {
+  const response = await ragApiClient.get("/api/rag/stats");
+  return response.data;
+}
+
+/**
+ * Get document summary
+ */
+export async function getDocumentSummary(documentId: string): Promise<DocumentSummary> {
+  const response = await ragApiClient.post("/api/rag/document-summary", {
+    document_id: documentId,
+  });
+  return response.data;
+}
+
+/**
+ * Delete a document
+ */
+export async function deleteRAGDocument(documentId: string): Promise<void> {
+  await ragApiClient.delete(`/api/rag/document/${documentId}`);
+}
+
+/**
+ * Clear all documents (session only)
+ */
+export async function clearRAGDocuments(): Promise<ClearResponse> {
+  const response = await ragApiClient.delete("/api/rag/clear");
+  return response.data;
+}
+
+/**
+ * Clear entire knowledge base
+ */
+export async function clearKnowledgeBase(): Promise<ClearResponse> {
+  const response = await ragApiClient.delete("/api/rag/clear");
+  return response.data;
+}
+

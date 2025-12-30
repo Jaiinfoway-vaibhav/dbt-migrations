@@ -3,6 +3,8 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { motion, AnimatePresence } from "framer-motion";
 import * as Icons from "lucide-react";
 import Sidebar from "@/components/studio/Sidebar";
 import ChatPanel from "@/components/studio/ChatPanel";
@@ -25,14 +27,16 @@ import {
     createSession,
     updateSessionTitle,
     uploadDocument,
-    deleteDocument as deleteDocumentAPI,
     generateSessionId,
-    Session as APISession,
     fetchDocuments,
 } from "@/lib/api/sessions";
-
-// RAG API Configuration
-const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+import {
+    getRAGStats,
+    getDocumentSummary,
+    deleteRAGDocument,
+    clearRAGDocuments,
+    clearKnowledgeBase,
+} from "@/lib/api/rag";
 
 // Types for RAG integration
 interface Document {
@@ -43,18 +47,6 @@ interface Document {
     status: "processing" | "ready" | "error";
 }
 
-interface Message {
-    id: string;
-    role: "user" | "assistant";
-    content: string;
-    timestamp: Date;
-    sources?: Array<{
-        id: string;
-        content_preview: string;
-        score: number;
-        metadata: Record<string, unknown>;
-    }>;
-}
 
 interface UploadProgress {
     filename: string;
@@ -64,10 +56,6 @@ interface UploadProgress {
     chunks?: number;
 }
 
-interface RAGStats {
-    total_chunks: number;
-    status: string;
-}
 
 // Inner component that uses WebSocket context
 function KnowledgePageContent({
@@ -80,12 +68,14 @@ function KnowledgePageContent({
     const wsContext = useWebSocketContext();
     const { isSignedIn, isLoaded, user } = useUser();
     const router = useRouter();
+    const queryClient = useQueryClient();
 
     // Panel state
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
     const [isStudioCollapsed, setIsStudioCollapsed] = useState(false);
     const [sidebarWidth, setSidebarWidth] = useState(320);
     const [studioWidth, setStudioWidth] = useState(384);
+    const [sidebarMode, setSidebarMode] = useState<"sources" | "create-agent" | "agents">("sources");
 
     // Modal view states
     const [showArchitecture, setShowArchitecture] = useState(false);
@@ -104,7 +94,6 @@ function KnowledgePageContent({
     const [pendingGeneration, setPendingGeneration] = useState<string | undefined>(undefined);
 
     // Session State (NotebookLM-style persistence)
-    const [sessions, setSessions] = useState<APISession[]>([]);
     const [persistenceEnabled, setPersistenceEnabled] = useState(false);
 
     // Use session ID from props (managed by outer component)
@@ -113,8 +102,15 @@ function KnowledgePageContent({
     // RAG State
     const [documents, setDocuments] = useState<Document[]>([]);
     const [uploadProgress, setUploadProgress] = useState<UploadProgress[]>([]);
-    const [stats, setStats] = useState<RAGStats | null>(null);
     const [notebookTitle, setNotebookTitle] = useState("Knowledge Base");
+
+    // Use TanStack Query for RAG stats
+    const { data: stats } = useQuery({
+        queryKey: ["ragStats"],
+        queryFn: getRAGStats,
+        refetchInterval: 30000, // Refetch every 30 seconds
+        staleTime: 10000, // Consider data stale after 10 seconds
+    });
 
     const containerRef = useRef<HTMLDivElement>(null);
 
@@ -133,7 +129,6 @@ function KnowledgePageContent({
             try {
                 // Fetch session details and persistence status
                 const response = await listSessions();
-                setSessions(response.sessions);
                 setPersistenceEnabled(response.persistence_enabled);
 
                 // Find current session to get title
@@ -164,10 +159,6 @@ function KnowledgePageContent({
         }
     }, [isLoaded, isSignedIn, currentSessionId]);
 
-    // Fetch RAG stats on mount
-    useEffect(() => {
-        fetchStats();
-    }, []);
 
     // Update notebook title based on first document
     useEffect(() => {
@@ -182,15 +173,6 @@ function KnowledgePageContent({
         }
     }, [documents, notebookTitle, currentSessionId, persistenceEnabled]);
 
-    const fetchStats = async () => {
-        try {
-            const response = await fetch(`${RAG_API_URL}/api/rag/stats`);
-            const data = await response.json();
-            setStats(data);
-        } catch (error) {
-            console.error("Failed to fetch stats:", error);
-        }
-    };
 
     // File upload handler - now includes session ID for persistence
     const handleFileUpload = async (files: File[]) => {
@@ -246,12 +228,7 @@ function KnowledgePageContent({
 
                     // Generate and display document summary in chat via WebSocket context
                     try {
-                        const summaryResponse = await fetch(`${RAG_API_URL}/api/rag/document-summary`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ document_id: result.document_id }),
-                        });
-                        const summaryResult = await summaryResponse.json();
+                        const summaryResult = await getDocumentSummary(result.document_id);
 
                         if (summaryResult.success && summaryResult.summary) {
                             const summaryMessage = {
@@ -298,7 +275,9 @@ function KnowledgePageContent({
         });
 
         await Promise.all(uploadPromises);
-        fetchStats();
+        
+        // Invalidate stats query to refetch
+        queryClient.invalidateQueries({ queryKey: ["ragStats"] });
 
         setTimeout(() => {
             setUploadProgress((prev) => prev.filter((p) => p.status !== "done"));
@@ -362,12 +341,7 @@ function KnowledgePageContent({
 
                 // Generate and display content summary in chat via WebSocket context
                 try {
-                    const summaryResponse = await fetch(`${RAG_API_URL}/api/rag/document-summary`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ document_id: result.document_id }),
-                    });
-                    const summaryResult = await summaryResponse.json();
+                    const summaryResult = await getDocumentSummary(result.document_id);
 
                     if (summaryResult.success && summaryResult.summary) {
                         const summaryMessage = {
@@ -401,7 +375,9 @@ function KnowledgePageContent({
             );
         }
 
-        fetchStats();
+        // Invalidate stats query to refetch
+        queryClient.invalidateQueries({ queryKey: ["ragStats"] });
+        
         setTimeout(() => {
             setUploadProgress((prev) => prev.filter((p) => p.status !== "done"));
         }, 3000);
@@ -423,9 +399,10 @@ function KnowledgePageContent({
     // Delete document
     const handleDeleteDocument = async (documentId: string) => {
         try {
-            await fetch(`${RAG_API_URL}/api/rag/document/${documentId}`, { method: "DELETE" });
+            await deleteRAGDocument(documentId);
             setDocuments((prev) => prev.filter((d) => d.id !== documentId));
-            fetchStats();
+            // Invalidate stats query to refetch
+            queryClient.invalidateQueries({ queryKey: ["ragStats"] });
         } catch (error) {
             console.error("Failed to delete document:", error);
         }
@@ -438,10 +415,11 @@ function KnowledgePageContent({
         }
 
         try {
-            await fetch(`${RAG_API_URL}/api/rag/clear`, { method: "DELETE" });
+            await clearRAGDocuments();
             setDocuments([]);
             setNotebookTitle("Knowledge Base");
-            fetchStats();
+            // Invalidate stats query to refetch
+            queryClient.invalidateQueries({ queryKey: ["ragStats"] });
         } catch (error) {
             console.error("Failed to clear knowledge base:", error);
         }
@@ -450,32 +428,120 @@ function KnowledgePageContent({
     // Clear entire knowledge base (all ChromaDB data)
     const handleClearKnowledgeBase = async () => {
         try {
-            const response = await fetch(`${RAG_API_URL}/api/rag/clear`, { method: "DELETE" });
-            if (!response.ok) {
-                throw new Error("Failed to clear knowledge base");
-            }
+            await clearKnowledgeBase();
             // Clear local state as well
             setDocuments([]);
             setNotebookTitle("Knowledge Base");
-            // Refresh sessions list
-            const sessionsResponse = await listSessions();
-            setSessions(sessionsResponse.sessions);
-            fetchStats();
+            // Invalidate stats query to refetch
+            queryClient.invalidateQueries({ queryKey: ["ragStats"] });
         } catch (error) {
             console.error("Failed to clear knowledge base:", error);
             throw error; // Re-throw so the UI can show error state
         }
     };
 
+    // Track previous mode and store valid sources width
+    const prevModeRef = useRef(sidebarMode);
+    const savedSourcesWidthRef = useRef<number | null>(null);
+    const currentSidebarWidthRef = useRef(sidebarWidth);
+    const isResizingRef = useRef(false); // Flag to prevent useEffect from interfering during resize
+    
+    // Keep ref in sync with state
+    useEffect(() => {
+        currentSidebarWidthRef.current = sidebarWidth;
+    }, [sidebarWidth]);
+    
+    // Adjust sidebar width based on mode (only when switching modes, not during resize)
+    useEffect(() => {
+        // Don't adjust width if user is actively resizing
+        if (isResizingRef.current) return;
+        
+        const modeChanged = prevModeRef.current !== sidebarMode;
+        const prevMode = prevModeRef.current;
+        prevModeRef.current = sidebarMode;
+        
+        if (sidebarMode === "create-agent" || sidebarMode === "agents") {
+            // Before switching to create-agent/agents, save the current sources width if it's valid
+            const currentWidth = currentSidebarWidthRef.current;
+            if (prevMode === "sources" && currentWidth >= 200 && currentWidth <= 450) {
+                savedSourcesWidthRef.current = currentWidth;
+            }
+            
+            // Calculate expanded width: container width - studio width - gaps - padding
+            const calculateExpandedWidth = () => {
+                if (containerRef.current) {
+                    const containerWidth = containerRef.current.clientWidth;
+                    const gaps = 16; // gap-2 = 8px * 2 (between panels)
+                    const padding = 32; // p-4 = 16px * 2 (left and right padding)
+                    const studioW = isStudioCollapsed ? 48 : studioWidth;
+                    return Math.max(600, containerWidth - studioW - gaps - padding);
+                }
+                return 1200; // Fallback width
+            };
+            const expandedWidth = calculateExpandedWidth();
+            setSidebarWidth(expandedWidth);
+        } else if (modeChanged && sidebarMode === "sources") {
+            // When switching back to sources mode, restore the saved width or use default
+            if (savedSourcesWidthRef.current !== null && 
+                savedSourcesWidthRef.current >= 200 && 
+                savedSourcesWidthRef.current <= 450) {
+                setSidebarWidth(savedSourcesWidthRef.current);
+            } else {
+                // No saved width or invalid, use default
+                setSidebarWidth(320);
+            }
+        }
+    }, [sidebarMode, isStudioCollapsed, studioWidth]);
+
     // Panel resize handlers
     const startResizingSidebar = useCallback((mouseDownEvent: React.MouseEvent) => {
         const startX = mouseDownEvent.pageX;
-        const startWidth = sidebarWidth;
+        
+        // Find the sidebar element dynamically by traversing from the resize handle
+        // The resize handle is inside a wrapper div, so we need to go: handle -> parent -> previous sibling
+        const resizeHandle = mouseDownEvent.currentTarget as HTMLElement;
+        const wrapperDiv = resizeHandle.parentElement;
+        const sidebarElement = wrapperDiv?.previousElementSibling as HTMLElement | null;
+        
+        // Get the actual current width from the DOM element, not from state
+        // This ensures we have the correct width even after mode switches
+        let startWidth: number;
+        if (sidebarElement) {
+            const rect = sidebarElement.getBoundingClientRect();
+            startWidth = rect.width;
+        } else {
+            // Fallback: try to find by traversing from container or use state
+            if (containerRef.current) {
+                const leftSection = containerRef.current.querySelector('.flex-1.flex.overflow-hidden.min-w-0') as HTMLElement;
+                const found = leftSection?.querySelector('.shrink-0.flex.items-stretch') as HTMLElement;
+                if (found) {
+                    startWidth = found.getBoundingClientRect().width;
+                } else {
+                    startWidth = sidebarWidth;
+                }
+            } else {
+                startWidth = sidebarWidth;
+            }
+        }
 
         const onMouseMove = (mouseMoveEvent: MouseEvent) => {
             const newWidth = startWidth + mouseMoveEvent.pageX - startX;
-            if (newWidth >= 200 && newWidth <= 450) {
-                setSidebarWidth(newWidth);
+            if (sidebarMode === "create-agent" || sidebarMode === "agents") {
+                // In create-agent/agents mode, allow wider range since it takes both sidebar + chat space
+                const minWidth = 600;
+                const maxWidth = containerRef.current 
+                    ? containerRef.current.clientWidth - studioWidth - 64 // 64px for gaps and padding
+                    : 1600;
+                if (newWidth >= minWidth && newWidth <= maxWidth) {
+                    setSidebarWidth(newWidth);
+                }
+            } else {
+                // In sources mode, normal sidebar constraints
+                const minWidth = 200;
+                const maxWidth = 450;
+                if (newWidth >= minWidth && newWidth <= maxWidth) {
+                    setSidebarWidth(newWidth);
+                }
             }
         };
 
@@ -490,17 +556,73 @@ function KnowledgePageContent({
         document.addEventListener("mouseup", onMouseUp);
         document.body.style.cursor = "col-resize";
         document.body.style.userSelect = "none";
-    }, [sidebarWidth]);
+    }, [sidebarWidth, sidebarMode, studioWidth]);
 
     const startResizingStudio = useCallback((mouseDownEvent: React.MouseEvent) => {
         const startX = mouseDownEvent.pageX;
+        const startStudioWidth = studioWidth;
+        const startSidebarWidth = sidebarWidth;
 
         const onMouseMove = (mouseMoveEvent: MouseEvent) => {
             if (!containerRef.current) return;
             const containerRect = containerRef.current.getBoundingClientRect();
-            const newWidth = containerRect.right - mouseMoveEvent.clientX;
-            if (newWidth >= 250 && newWidth <= 500) {
-                setStudioWidth(newWidth);
+            const deltaX = mouseMoveEvent.clientX - startX;
+            
+            if (sidebarMode === "create-agent" || sidebarMode === "agents") {
+                // In create-agent/agents mode, resize both panels: left section expands/contracts, studio adjusts
+                const newStudioWidth = startStudioWidth - deltaX;
+                const newSidebarWidth = startSidebarWidth + deltaX;
+                
+                // Calculate available space (container width - gaps - padding)
+                const gaps = 16; // gap-2 = 8px * 2
+                const padding = 32; // p-4 = 16px * 2
+                const availableWidth = containerRect.width - gaps - padding;
+                
+                // Studio constraints
+                const minStudioWidth = 250;
+                const maxStudioWidth = 600;
+                
+                // Sidebar constraints
+                const minSidebarWidth = 600;
+                const maxSidebarWidth = availableWidth - minStudioWidth;
+                
+                // Ensure total width doesn't exceed available space
+                const totalWidth = newSidebarWidth + newStudioWidth;
+                
+                // Check if both panels are within constraints and total doesn't exceed available space
+                if (
+                    newStudioWidth >= minStudioWidth && 
+                    newStudioWidth <= maxStudioWidth &&
+                    newSidebarWidth >= minSidebarWidth &&
+                    newSidebarWidth <= maxSidebarWidth &&
+                    totalWidth <= availableWidth
+                ) {
+                    setStudioWidth(newStudioWidth);
+                    setSidebarWidth(newSidebarWidth);
+                } else {
+                    // If constraints would be violated, clamp to valid values
+                    // Priority: keep studio within bounds, then adjust sidebar
+                    let finalStudioWidth = Math.max(minStudioWidth, Math.min(maxStudioWidth, newStudioWidth));
+                    let finalSidebarWidth = availableWidth - finalStudioWidth;
+                    
+                    // Ensure sidebar is also within its constraints
+                    if (finalSidebarWidth < minSidebarWidth) {
+                        finalSidebarWidth = minSidebarWidth;
+                        finalStudioWidth = availableWidth - finalSidebarWidth;
+                    } else if (finalSidebarWidth > maxSidebarWidth) {
+                        finalSidebarWidth = maxSidebarWidth;
+                        finalStudioWidth = availableWidth - finalSidebarWidth;
+                    }
+                    
+                    setStudioWidth(finalStudioWidth);
+                    setSidebarWidth(finalSidebarWidth);
+                }
+            } else {
+                // In sources mode, only resize studio panel
+                const newWidth = containerRect.right - mouseMoveEvent.clientX;
+                if (newWidth >= 250 && newWidth <= 500) {
+                    setStudioWidth(newWidth);
+                }
             }
         };
 
@@ -515,7 +637,7 @@ function KnowledgePageContent({
         document.addEventListener("mouseup", onMouseUp);
         document.body.style.cursor = "col-resize";
         document.body.style.userSelect = "none";
-    }, []);
+    }, [sidebarMode, studioWidth, sidebarWidth]);
 
     // Studio item click handler
     const handleItemClickFromStudio = (label: string) => {
@@ -566,47 +688,135 @@ function KnowledgePageContent({
                 onCreateNotebook={handleCreateNotebook}
             />
 
-            <main className="flex-1 flex overflow-hidden p-4 gap-4">
-                {/* Sidebar Section */}
-                <div
-                    style={{ width: isSidebarCollapsed ? "48px" : `${sidebarWidth}px` }}
-                    className="flex-shrink-0 flex items-stretch transition-all duration-75"
-                >
-                    <div className="flex-1 flex overflow-hidden">
-                        <Sidebar
-                            isCollapsed={isSidebarCollapsed}
-                            onToggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                            sources={sourcesForSidebar}
-                            isUploading={isUploading}
-                            onAddSource={() => setShowUploadModal(true)}
-                            uploadProgress={uploadProgress}
-                            onDeleteSource={handleDeleteDocument}
-                            onClearAll={handleClearAll}
-                            onClearKnowledgeBase={handleClearKnowledgeBase}
-                            stats={stats}
-                        />
-                    </div>
-                    {!isSidebarCollapsed && <ResizeHandle onMouseDown={startResizingSidebar} className="ml-1" />}
+            <main className="flex-1 flex overflow-hidden p-4 gap-2 relative">
+                {/* Left Section - Sidebar + Chat (when visible) */}
+                <div className="flex-1 flex overflow-hidden min-w-0">
+                    {/* Sidebar Section */}
+                    {sidebarMode === "create-agent" || sidebarMode === "agents" ? (
+                        // In create-agent/agents mode, sidebar takes 100% of parent width (flex: 1)
+                        <motion.div
+                            initial={{ flex: 0, width: sidebarWidth }}
+                            animate={{
+                                flex: isSidebarCollapsed ? 0 : 1,
+                                width: isSidebarCollapsed ? 48 : "100%",
+                            }}
+                            transition={{
+                                duration: 0.3,
+                                ease: [0.4, 0, 0.2, 1],
+                            }}
+                            className="flex items-stretch"
+                            style={{ 
+                                // flex: isSidebarCollapsed ? "0 0 48px" : "1 1 0%",
+                                minWidth: isSidebarCollapsed ? "48px" : "0",
+                            }}
+                        >
+                            <div className="flex-1 flex overflow-hidden">
+                                <Sidebar
+                                    isCollapsed={isSidebarCollapsed}
+                                    onToggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                                    sources={sourcesForSidebar}
+                                    isUploading={isUploading}
+                                    onAddSource={() => setShowUploadModal(true)}
+                                    uploadProgress={uploadProgress}
+                                    onDeleteSource={handleDeleteDocument}
+                                    onClearAll={handleClearAll}
+                                    onClearKnowledgeBase={handleClearKnowledgeBase}
+                                    stats={stats}
+                                    mode={sidebarMode}
+                                    onModeChange={setSidebarMode}
+                                    userId={user?.id || "user-123"}
+                                    onAgentCreated={(agentId) => {
+                                        console.log("Agent created:", agentId);
+                                        // Switch to agents mode after creation
+                                        setSidebarMode("agents");
+                                    }}
+                                />
+                            </div>
+                        </motion.div>
+                    ) : (
+                        // In sources mode, use fixed width
+                        <motion.div
+                            animate={{
+                                width: isSidebarCollapsed ? 48 : sidebarWidth,
+                            }}
+                            transition={{
+                                duration: 0.3,
+                                ease: [0.4, 0, 0.2, 1], // Custom easing for smooth animation
+                            }}
+                            className="shrink-0 flex items-stretch"
+                        >
+                            <div className="flex-1 flex overflow-hidden">
+                                <Sidebar
+                                    isCollapsed={isSidebarCollapsed}
+                                    onToggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                                    sources={sourcesForSidebar}
+                                    isUploading={isUploading}
+                                    onAddSource={() => setShowUploadModal(true)}
+                                    uploadProgress={uploadProgress}
+                                    onDeleteSource={handleDeleteDocument}
+                                    onClearAll={handleClearAll}
+                                    onClearKnowledgeBase={handleClearKnowledgeBase}
+                                    stats={stats}
+                                    mode={sidebarMode}
+                                    onModeChange={setSidebarMode}
+                                    userId={user?.id || "user-123"}
+                                    onAgentCreated={(agentId) => {
+                                        console.log("Agent created:", agentId);
+                                        // Optionally switch back to sources mode or show agent details
+                                        // setSidebarMode("sources");
+                                    }}
+                                />
+                            </div>
+                        </motion.div>
+                    )}
+
+                    {/* Resize handle between sidebar and chat (only in sources mode) - centered in gap */}
+                    {!isSidebarCollapsed && sidebarMode === "sources" && (
+                        <div className="flex items-center justify-center shrink-0 w-4">
+                            <ResizeHandle onMouseDown={startResizingSidebar} />
+                        </div>
+                    )}
+
+                    {/* Chat Section - Completely hidden when in create-agent or agents mode */}
+                    <AnimatePresence>
+                        {sidebarMode === "sources" && (
+                            <motion.div
+                                initial={{ width: 0, opacity: 0 }}
+                                animate={{ width: "auto", opacity: 1, flex: 1 }}
+                                exit={{ width: 0, opacity: 0, flex: 0 }}
+                                transition={{
+                                    duration: 0.3,
+                                    ease: [0.4, 0, 0.2, 1],
+                                }}
+                                className="flex flex-col min-w-0"
+                            >
+                                <div className="flex-1 bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col">
+                                    <ChatPanel
+                                        hasSources={hasSources}
+                                        onUploadClick={() => setShowUploadModal(true)}
+                                        isUploading={isUploading}
+                                        stats={stats}
+                                    />
+                                </div>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
                 </div>
 
-                {/* Chat Section */}
-                <div className="flex-1 flex flex-col min-w-0">
-                    <div className="flex-1 bg-white border border-gray-200 rounded-2xl shadow-sm overflow-hidden flex flex-col">
-                        <ChatPanel
-                            hasSources={hasSources}
-                            onUploadClick={() => setShowUploadModal(true)}
-                            isUploading={isUploading}
-                            stats={stats}
-                        />
+                {/* Resize handle between left section and studio (centered in gap) */}
+                {!isStudioCollapsed && (
+                    <div className="flex items-center justify-center shrink-0 w-0">
+                        <ResizeHandle onMouseDown={startResizingStudio} />
                     </div>
-                </div>
+                )}
 
-                {/* Studio Section */}
+                {/* Studio Section - Fixed on the right, doesn't move during animation */}
                 <div
-                    style={{ width: isStudioCollapsed ? "48px" : `${studioWidth}px` }}
-                    className="flex-shrink-0 flex items-stretch transition-all duration-75"
+                    style={{ 
+                        width: isStudioCollapsed ? "48px" : `${studioWidth}px`,
+                    }}
+                    className="shrink-0 flex items-stretch transition-all duration-75"
                 >
-                    {!isStudioCollapsed && <ResizeHandle onMouseDown={startResizingStudio} className="mr-1" />}
                     <div className="flex-1 flex overflow-hidden">
                         <StudioPanel
                             isCollapsed={isStudioCollapsed}

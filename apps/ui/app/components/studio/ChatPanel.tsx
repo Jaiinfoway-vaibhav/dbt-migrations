@@ -157,8 +157,21 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     // Auto-resize textarea
     useEffect(() => {
         if (inputRef.current) {
-            inputRef.current.style.height = "auto";
-            inputRef.current.style.height = `${Math.min(inputRef.current.scrollHeight, 200)}px`;
+            // Reset height to auto to get accurate scrollHeight
+            const textarea = inputRef.current;
+            textarea.style.height = "auto";
+            
+            // Only set height if scrollHeight is valid and greater than 0
+            const scrollHeight = textarea.scrollHeight;
+            if (scrollHeight > 0) {
+                const minHeight = 48; // Minimum height for one row
+                const maxHeight = 200; // Maximum height
+                const newHeight = Math.max(minHeight, Math.min(scrollHeight, maxHeight));
+                // textarea.style.height = `${newHeight}px`;
+            } else {
+                // Fallback to minimum height if scrollHeight is invalid
+                textarea.style.height = "48px";
+            }
         }
     }, [input]);
 
