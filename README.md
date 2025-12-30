@@ -225,10 +225,35 @@ Users can then connect accounts from Settings > Integrations.
 
 ### Sentry Error Tracking
 
-Configure in `.env`:
+Sentry provides error monitoring, stack traces, alerts, and session replay to help catch and debug production issues.
+
+**Configure in `.env.local` (apps/ui):**
 ```env
-SENTRY_DSN=your-sentry-dsn
 NEXT_PUBLIC_SENTRY_DSN=your-sentry-dsn
+NEXT_PUBLIC_SENTRY_ENABLED=true  # Set to test in development
+```
+
+**Testing Sentry:**
+1. Visit http://localhost:3000/sentry-example-page
+2. If you see "network requests blocked" warning, disable your ad-blocker for localhost or add exception for `*.sentry.io` domains
+3. Click "Throw Sample Error" to test
+4. Check your Sentry dashboard for captured errors
+
+### CI/CD Workflows
+
+GitHub Actions workflows are located in `.github/workflows/`:
+- `ci.yml` - Runs tests, linting, security scans on push/PR
+- `deploy.yml` - Builds Docker images and deploys on main/tags
+
+**To disable/enable workflows:**
+```bash
+# Disable
+mv .github/workflows/ci.yml .github/workflows/ci.yml.disabled
+mv .github/workflows/deploy.yml .github/workflows/deploy.yml.disabled
+
+# Re-enable
+mv .github/workflows/ci.yml.disabled .github/workflows/ci.yml
+mv .github/workflows/deploy.yml.disabled .github/workflows/deploy.yml
 ```
 
 ### Logging
