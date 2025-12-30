@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <defs>
+    <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#4f46e5;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#7c3aed;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <!-- Document base -->
+  <rect x="40" y="20" width="80" height="100" rx="4" fill="#f3f4f6" stroke="#d1d5db" stroke-width="2"/>
+  <!-- Document fold -->
+  <path d="M100 20 L120 20 L120 40 L100 40 Z" fill="#e5e7eb"/>
+  <path d="M100 20 L100 40 L120 40" fill="none" stroke="#d1d5db" stroke-width="2"/>
+  <!-- Document lines -->
+  <rect x="50" y="50" width="60" height="4" rx="2" fill="#9ca3af"/>
+  <rect x="50" y="62" width="50" height="4" rx="2" fill="#9ca3af"/>
+  <rect x="50" y="74" width="55" height="4" rx="2" fill="#9ca3af"/>
+  <rect x="50" y="86" width="40" height="4" rx="2" fill="#9ca3af"/>
+  <!-- Magnifying glass -->
+  <circle cx="130" cy="100" r="30" fill="none" stroke="url(#grad1)" stroke-width="6"/>
+  <line x1="152" y1="122" x2="170" y2="140" stroke="url(#grad1)" stroke-width="6" stroke-linecap="round"/>
+  <!-- Check marks inside magnifier -->
+  <path d="M115 95 L125 105 L145 85" fill="none" stroke="#22c55e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Data points -->
+  <circle cx="50" cy="150" r="8" fill="#4f46e5"/>
+  <circle cx="80" cy="160" r="8" fill="#7c3aed"/>
+  <circle cx="110" cy="145" r="8" fill="#4f46e5"/>
+  <circle cx="140" cy="165" r="8" fill="#7c3aed"/>
+  <!-- Connecting lines -->
+  <path d="M50 150 Q65 140 80 160 Q95 155 110 145 Q125 155 140 165" fill="none" stroke="#c4b5fd" stroke-width="2"/>
+</svg>

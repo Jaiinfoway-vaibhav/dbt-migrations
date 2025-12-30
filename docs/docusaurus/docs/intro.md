@@ -74,10 +74,37 @@ npm install
 npm run dev
 ```
 
-## Next Steps
+## Documentation
 
-- [Installation Guide](/docs/getting-started/installation)
-- [Configuration](/docs/getting-started/configuration)
-- [Architecture Overview](/docs/architecture/overview)
-- [RAG Pipeline](/docs/rag/overview)
-- [MCP Servers](/docs/mcp/overview)
+### Getting Started
+- [Installation Guide](./getting-started/installation) - Complete setup instructions
+- [Development Guide](./getting-started/development) - Python setup, imports, best practices
+- [Docker Deployment](./deployment/docker) - Production deployment with Docker
+- [Production Architecture](./deployment/production-architecture) - All Docker services and connections
+
+### Architecture
+- [Dynamic Agent Creation](./architecture/agent-creation) - Workflow for creating AI agents
+- [Agent Creation UX](./architecture/agent-creation-ux) - Conversational interface design
+
+### Features
+- [MCP Overview](./mcp/overview) - Model Context Protocol introduction
+- [MCP Servers](./mcp/servers) - All available MCP servers
+- [Observability](./observability/overview) - Logging, metrics, error tracking
+- [Testing](./testing/overview) - Unit, E2E, and evaluation tests
+
+### Changelog
+- [December 30, 2025](./changelog/2025-12-30) - Sentry, A/B testing, Airflow, Docker updates
+- [December 29, 2025](./changelog/2025-12-29) - MCP servers, observability, E2E tests
+
+## Current Stack Versions
+
+| Component | Version |
+|-----------|---------|
+| PostgreSQL | 17 (pgvector) |
+| Redis | 8 |
+| Neo4j | 5.26 |
+| RabbitMQ | 4.0 |
+| Airflow | 2.10.4 |
+| Ray | 2.44.1 |
+| Node.js | 20.x |
+| Python | 3.12 |
