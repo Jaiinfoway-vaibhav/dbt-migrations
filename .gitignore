@@ -66,6 +66,9 @@ pnpm-lock.yaml
 .next/
 out/
 
+# Docusaurus build cache
+.docusaurus/
+
 # Windows artifacts
 nul
 Thumbs.db
@@ -94,6 +97,7 @@ dmypy.json
 
 # Logs
 *.log
+infrastructure/airflow/logs/
 
 # dependencies
 /node_modules

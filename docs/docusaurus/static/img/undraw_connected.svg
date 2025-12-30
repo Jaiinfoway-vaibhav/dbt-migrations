@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <defs>
+    <linearGradient id="grad2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#4f46e5;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#7c3aed;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <!-- Central hub -->
+  <circle cx="100" cy="100" r="25" fill="url(#grad2)"/>
+  <circle cx="100" cy="100" r="12" fill="white"/>
+  <!-- Connection lines -->
+  <line x1="100" y1="75" x2="100" y2="35" stroke="#c4b5fd" stroke-width="3"/>
+  <line x1="100" y1="125" x2="100" y2="165" stroke="#c4b5fd" stroke-width="3"/>
+  <line x1="75" y1="100" x2="35" y2="100" stroke="#c4b5fd" stroke-width="3"/>
+  <line x1="125" y1="100" x2="165" y2="100" stroke="#c4b5fd" stroke-width="3"/>
+  <line x1="82" y1="82" x2="55" y2="55" stroke="#c4b5fd" stroke-width="3"/>
+  <line x1="118" y1="82" x2="145" y2="55" stroke="#c4b5fd" stroke-width="3"/>
+  <line x1="82" y1="118" x2="55" y2="145" stroke="#c4b5fd" stroke-width="3"/>
+  <line x1="118" y1="118" x2="145" y2="145" stroke="#c4b5fd" stroke-width="3"/>
+  <!-- Outer nodes -->
+  <circle cx="100" cy="25" r="15" fill="#f3f4f6" stroke="#4f46e5" stroke-width="2"/>
+  <circle cx="100" cy="175" r="15" fill="#f3f4f6" stroke="#4f46e5" stroke-width="2"/>
+  <circle cx="25" cy="100" r="15" fill="#f3f4f6" stroke="#7c3aed" stroke-width="2"/>
+  <circle cx="175" cy="100" r="15" fill="#f3f4f6" stroke="#7c3aed" stroke-width="2"/>
+  <circle cx="45" cy="45" r="15" fill="#f3f4f6" stroke="#4f46e5" stroke-width="2"/>
+  <circle cx="155" cy="45" r="15" fill="#f3f4f6" stroke="#4f46e5" stroke-width="2"/>
+  <circle cx="45" cy="155" r="15" fill="#f3f4f6" stroke="#7c3aed" stroke-width="2"/>
+  <circle cx="155" cy="155" r="15" fill="#f3f4f6" stroke="#7c3aed" stroke-width="2"/>
+  <!-- Icons in nodes -->
+  <text x="100" y="30" text-anchor="middle" fill="#4f46e5" font-size="14" font-family="sans-serif">G</text>
+  <text x="100" y="180" text-anchor="middle" fill="#4f46e5" font-size="14" font-family="sans-serif">S</text>
+  <text x="25" y="105" text-anchor="middle" fill="#7c3aed" font-size="14" font-family="sans-serif">J</text>
+  <text x="175" y="105" text-anchor="middle" fill="#7c3aed" font-size="14" font-family="sans-serif">N</text>
+  <text x="45" y="50" text-anchor="middle" fill="#4f46e5" font-size="14" font-family="sans-serif">T</text>
+  <text x="155" y="50" text-anchor="middle" fill="#4f46e5" font-size="14" font-family="sans-serif">D</text>
+  <text x="45" y="160" text-anchor="middle" fill="#7c3aed" font-size="14" font-family="sans-serif">H</text>
+  <text x="155" y="160" text-anchor="middle" fill="#7c3aed" font-size="14" font-family="sans-serif">K</text>
+</svg>

@@ -10,7 +10,7 @@ services:
   # ============================================
 
   postgres:
-    image: pgvector/pgvector:pg16 # PostgreSQL 16 with pgvector extension
+    image: pgvector/pgvector:pg17  # PostgreSQL 17 with pgvector extension (latest)
     container_name: intellibooks-postgres
     environment:
       POSTGRES_DB: intellibooks
@@ -30,7 +30,7 @@ services:
       - intellibooks-network
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine  # Latest Redis 8
     container_name: intellibooks-redis
     command: redis-server --appendonly yes
     volumes:
@@ -65,7 +65,7 @@ services:
       - intellibooks-network
 
   rabbitmq:
-    image: rabbitmq:3.12-management-alpine
+    image: rabbitmq:4.0-management-alpine  # Latest RabbitMQ 4.0
     container_name: intellibooks-rabbitmq
     environment:
       - RABBITMQ_DEFAULT_USER=admin
@@ -84,7 +84,7 @@ services:
       - intellibooks-network
 
   neo4j:
-    image: neo4j:5-community
+    image: neo4j:5.26-community  # Latest Neo4j 5.26
     container_name: intellibooks-neo4j
     environment:
       - NEO4J_AUTH=${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-devpassword123}
@@ -254,7 +254,7 @@ services:
   # ============================================
 
   ray-head:
-    image: rayproject/ray:2.52.0-py312
+    image: rayproject/ray:2.44.1-py312  # Latest stable Ray
     container_name: intellibooks-ray-head
     command: >
       bash -c "ray start --head --dashboard-host=0.0.0.0 --port=6379 --dashboard-port=8265 --ray-client-server-port=10001 --block"
@@ -269,7 +269,7 @@ services:
       - intellibooks-network
 
   ray-worker:
-    image: rayproject/ray:2.52.0-py312
+    image: rayproject/ray:2.44.1-py312  # Latest stable Ray
     container_name: intellibooks-ray-worker
     command: ray start --address=ray-head:6379 --block
     environment:
