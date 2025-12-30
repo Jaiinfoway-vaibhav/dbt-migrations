@@ -1,0 +1,283 @@
+/**
+ * API client for Agent Factory service.
+ * Handles all interactions with the agent creation workflow.
+ */
+
+import axios, { AxiosInstance } from "axios";
+
+const AGENT_FACTORY_URL = process.env.NEXT_PUBLIC_AGENT_FACTORY_URL || "http://localhost:8007";
+
+// Create axios instance for Agent Factory API
+export const agentFactoryClient: AxiosInstance = axios.create({
+  baseURL: AGENT_FACTORY_URL,
+  timeout: 60000, // 60 seconds for agent operations
+  headers: {
+    "Content-Type": "application/json",
+  },
+});
+
+// Helper to get user ID from Clerk
+function getUserId(): string | undefined {
+  if (typeof window !== "undefined") {
+    // Try to get from localStorage or sessionStorage if available
+    // Otherwise, it should be passed explicitly in API calls
+    return undefined;
+  }
+  return undefined;
+}
+
+export interface AgentPlan {
+    name: string;
+    description: string;
+    tools: Array<{
+        name: string;
+        type: string;
+        server?: string | null;
+        description: string;
+        justification: string;
+    }>;
+    sub_agents: Array<{
+        name: string;
+        description: string;
+        system_prompt: string;
+        tools: string[];
+        justification: string;
+    }>;
+    capabilities: string[];
+    trust_level: string;
+    estimated_credentials: Array<{
+        name: string;
+        type: string;
+        label: string;
+        description: string;
+        required: boolean;
+        input_type: string;
+    }>;
+}
+
+export interface WorkflowResponse {
+    workflow_id: string;
+    state: string;
+    plan?: AgentPlan;
+    existing_agent?: any;
+    message?: string;
+}
+
+export interface CredentialRequirement {
+    name: string;
+    type: string;
+    label: string;
+    description: string;
+    required: boolean;
+    input_type: string;
+}
+
+export interface CredentialsRequest {
+    smtp: Record<string, any>;
+    oauth: Record<string, any>;
+    custom: Record<string, any>;
+    api_key: Record<string, string>;
+}
+
+export interface AgentInfo {
+    agent_id: string;
+    name: string;
+    description: string;
+    status: string;
+    created_at: string;
+    created_by: string;
+    is_owner: boolean;
+    is_reused: boolean;
+    tools_count: number;
+    sub_agents_count: number;
+    execution_count: number;
+}
+
+export interface CreateAgentResponse {
+    agent_id: string;
+    workflow_id: string;
+    state: string;
+    status: string;
+    reused_existing: boolean;
+    original_agent_id?: string;
+    agent: AgentInfo;
+    message: string;
+}
+
+/**
+ * Create a new workflow and generate initial plan
+ */
+export async function createWorkflow(prompt: string, userId?: string): Promise<WorkflowResponse> {
+    const config = userId ? {
+        params: { user_id: userId },
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post("/api/workflows/create", { prompt }, config);
+    return response.data;
+}
+
+/**
+ * Get the proposed plan for a workflow
+ */
+export async function getWorkflowPlan(workflowId: string): Promise<WorkflowResponse> {
+    const response = await agentFactoryClient.get(`/api/workflows/${workflowId}/plan`);
+    return response.data;
+}
+
+/**
+ * Modify the plan (structured)
+ */
+export async function modifyPlan(
+    workflowId: string,
+    modifications: {
+        description?: string;
+        tools?: any[];
+        sub_agents?: any[];
+        capabilities?: string[];
+    },
+    userId?: string
+): Promise<WorkflowResponse> {
+    const config = userId ? {
+        params: { user_id: userId },
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post(`/api/workflows/${workflowId}/modify`, { modifications }, config);
+    return response.data;
+}
+
+/**
+ * Process comments on plan elements and regenerate plan
+ */
+export async function processComments(
+    workflowId: string,
+    comments: Array<{ targetId: string; text: string; timestamp?: string }>,
+    userId?: string
+): Promise<{
+    workflow_id: string;
+    state: string;
+    plan: AgentPlan;
+    original_plan: AgentPlan;
+    diff: {
+        added: any[];
+        removed: any[];
+        modified: Array<{ field: string; old: any; new: any }>;
+    };
+}> {
+    const config = userId ? {
+        params: { user_id: userId },
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post(
+        `/api/workflows/${workflowId}/process-comments`,
+        { comments },
+        config
+    );
+    return response.data;
+}
+
+/**
+ * Approve the plan and get credential requirements
+ */
+export async function approvePlan(workflowId: string, userId?: string): Promise<{
+    workflow_id: string;
+    state: string;
+    credential_requirements: CredentialRequirement[];
+    oauth_providers_needed: string[];
+    has_existing_oauth: Record<string, boolean>;
+}> {
+    const config = userId ? {
+        params: { user_id: userId },
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post(`/api/workflows/${workflowId}/approve`, {}, config);
+    return response.data;
+}
+
+/**
+ * Provide credentials
+ */
+export async function provideCredentials(
+    workflowId: string,
+    credentials: CredentialsRequest,
+    userId?: string
+): Promise<{
+    workflow_id: string;
+    state: string;
+    missing_requirements: string[];
+    ready_to_create: boolean;
+}> {
+    const config = userId ? {
+        params: { user_id: userId },
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post(`/api/workflows/${workflowId}/credentials`, { credentials }, config);
+    return response.data;
+}
+
+/**
+ * Create the agent from workflow
+ */
+export async function createAgentFromWorkflow(
+    workflowId: string,
+    userId?: string
+): Promise<CreateAgentResponse> {
+    const config = userId ? {
+        params: { user_id: userId },
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post(`/api/workflows/${workflowId}/create-agent`, {}, config);
+    return response.data;
+}
+
+/**
+ * Get workflow status
+ */
+export async function getWorkflowStatus(workflowId: string): Promise<any> {
+    const response = await agentFactoryClient.get(`/api/workflows/${workflowId}/status`);
+    return response.data;
+}
+
+/**
+ * List all agents for a user
+ */
+export async function listUserAgents(userId?: string): Promise<{ agents: AgentInfo[] }> {
+    const params = userId ? { user_id: userId } : {};
+    const config = userId ? {
+        params,
+        headers: { "X-User-ID": userId }
+    } : { params };
+    const response = await agentFactoryClient.get("/api/agents", config);
+    console.log("listUserAgents response:", response.data);
+    return response.data;
+}
+
+/**
+ * Execute an agent
+ */
+export async function executeAgent(
+    agentId: string,
+    task: string,
+    context?: Record<string, any>,
+    userId?: string
+): Promise<{
+    agent_id: string;
+    task: string;
+    success: boolean;
+    result?: string;
+    error?: string;
+    tools_used: string[];
+    execution_time_ms: number;
+    trace_id: string;
+}> {
+    const response = await agentFactoryClient.post(`/api/agents/${agentId}/execute`, { task, context });
+    return response.data;
+}
+
+/**
+ * Get agent details
+ */
+export async function getAgentDetails(agentId: string): Promise<AgentInfo> {
+    const response = await agentFactoryClient.get(`/api/agents/${agentId}`);
+    return response.data;
+}
+

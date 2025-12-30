@@ -124,9 +124,13 @@ export const MessageInput: FC<MessageInputProps> = ({
                             ? "Processing documents..."
                             : "Ask anything..."
                     }
-                    className="w-full bg-[#f8fafc] border border-gray-200 rounded-2xl py-3 pl-4 pr-32 text-sm outline-none transition-all focus:bg-white focus:ring-4 focus:ring-purple-500/10 focus:border-purple-300 disabled:opacity-50 disabled:cursor-not-allowed resize-none max-h-[200px]"
+                    className="w-full bg-[#f8fafc] border border-gray-200 rounded-2xl py-3 pl-4 pr-32 text-sm outline-none transition-all focus:bg-white focus:ring-4 focus:ring-purple-500/10 focus:border-purple-300 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
                     disabled={isDisabled}
                     rows={1}
+                    style={{
+                        minHeight: "48px",
+                        maxHeight: "200px",
+                    }}
                 />
                 <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-3">
                     {/* Microphone Button */}

@@ -2,7 +2,7 @@
 name = "intellibooks-studio"
 version = "1.0.0"
 description = "Intellibooks Studio - AI-Powered Document Intelligence Platform with RAG, Agents, and MCP"
-readme = "readme.md"
+readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [

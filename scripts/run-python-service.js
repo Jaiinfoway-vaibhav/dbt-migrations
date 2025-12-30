@@ -29,6 +29,7 @@ const serviceMap = {
   'websocket': 'services.websocket.src.main:app',
   'agents': 'services.agents.src.api.main:app',
   'rag': 'services.rag.src.api.main:app',
+  'agent-factory': 'services.agent-factory.src.main:app',
 };
 
 // Get service name from command line
@@ -68,13 +69,14 @@ const serviceDirMap = {
   'websocket': 'services/websocket',
   'agents': 'services/agents',
   'rag': 'services/rag',
+  'agent-factory': 'services/agent-factory',
 };
 
 const serviceDir = serviceDirMap[serviceName] || 'services';
 
 // Services that should skip hot reload (to avoid issues)
 // On Windows, glob patterns in --reload-exclude get expanded by shell, causing issues
-const skipReloadServices = ['rag', 'websocket', 'agents'];
+const skipReloadServices = ['rag', 'websocket', 'agents', 'agent-factory'];
 
 // Build uvicorn command arguments
 const args = [
