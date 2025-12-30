@@ -136,6 +136,43 @@ CREATE INDEX IF NOT EXISTS idx_agent_credentials_user_id ON agent_credentials(us
 CREATE INDEX IF NOT EXISTS idx_user_agent_mappings_user_id ON user_agent_mappings(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_agent_mappings_agent_id ON user_agent_mappings(agent_id);
 
+-- Generated Tools Registry
+CREATE TABLE IF NOT EXISTS generated_tools (
+    tool_id VARCHAR(255) PRIMARY KEY,
+    tool_name VARCHAR(255) NOT NULL,
+    tool_code TEXT NOT NULL,
+    tool_description TEXT,
+    dependencies JSONB, -- ["textblob", "pytesseract"]
+    created_by VARCHAR(255) NOT NULL, -- user_id
+    is_shared BOOLEAN DEFAULT false, -- Can other users use this?
+    is_system_tool BOOLEAN DEFAULT false, -- System-wide available tool
+    parent_tool_id VARCHAR(255) REFERENCES generated_tools(tool_id), -- For forked tools
+    version INTEGER DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    status VARCHAR(50) DEFAULT 'active', -- active, deprecated, deleted
+    UNIQUE(created_by, tool_name, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_tools_name ON generated_tools(tool_name);
+CREATE INDEX IF NOT EXISTS idx_tools_shared ON generated_tools(is_shared, status);
+CREATE INDEX IF NOT EXISTS idx_tools_created_by ON generated_tools(created_by);
+CREATE INDEX IF NOT EXISTS idx_tools_parent ON generated_tools(parent_tool_id);
+
+-- Tool Usage Tracking (which agents use which tools)
+CREATE TABLE IF NOT EXISTS agent_tool_usage (
+    agent_id VARCHAR(255) REFERENCES dynamic_agents(agent_id) ON DELETE CASCADE,
+    tool_id VARCHAR(255) REFERENCES generated_tools(tool_id) ON DELETE CASCADE,
+    tool_name VARCHAR(255) NOT NULL, -- Denormalized for quick lookup
+    is_forked BOOLEAN DEFAULT false, -- Did user fork this tool?
+    user_fork_id VARCHAR(255) REFERENCES generated_tools(tool_id), -- User's fork if exists
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (agent_id, tool_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_tool_usage_agent ON agent_tool_usage(agent_id);
+CREATE INDEX IF NOT EXISTS idx_agent_tool_usage_tool ON agent_tool_usage(tool_id);
+
 -- Function to find similar agents (for reuse detection)
 CREATE OR REPLACE FUNCTION find_similar_agents(
     p_tools JSONB,

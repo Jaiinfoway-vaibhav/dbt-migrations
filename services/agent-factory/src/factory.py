@@ -265,7 +265,14 @@ class DeepAgentFactory:
             tool_name = tool_config.get("name", "")
             tool_type = tool_config.get("type", "custom")
 
-            if tool_type == "mcp":
+            if tool_type == "generated":
+                # Load generated tool from registry
+                tool_id = tool_config.get("tool_id")
+                if tool_id:
+                    tool_func = await self._create_generated_tool_function(tool_id, tool_name, user_id)
+                    if tool_func:
+                        tools.append(tool_func)
+            elif tool_type == "mcp":
                 # MCP tools are handled via MCP Gateway
                 # For now, we'll create placeholder functions
                 # In production, these would call MCP Gateway
@@ -280,6 +287,48 @@ class DeepAgentFactory:
             # Filesystem tools are automatically added by Deep Agents
 
         return tools
+    
+    async def _create_generated_tool_function(
+        self,
+        tool_id: str,
+        tool_name: str,
+        user_id: str,
+    ):
+        """
+        Create a function from generated tool code in registry.
+        This is a placeholder - full implementation will use tool_executor.
+        """
+        try:
+            from .tool_registry import ToolRegistry
+            tool_registry = ToolRegistry()
+            
+            # Get tool from registry
+            tool_data = await tool_registry.get_tool(tool_id, user_id)
+            
+            if not tool_data:
+                logger.warning(f"Tool {tool_id} not found or not accessible for user {user_id}")
+                return None
+            
+            # TODO: Use tool_executor to create function from code
+            # For now, return a placeholder
+            logger.warning(f"Generated tool {tool_name} (id: {tool_id}) - execution not yet implemented")
+            
+            # Placeholder function
+            async def generated_tool_placeholder(**kwargs):
+                return {
+                    "error": "Generated tool execution not yet implemented",
+                    "tool_id": tool_id,
+                    "tool_name": tool_name,
+                }
+            
+            generated_tool_placeholder.__name__ = tool_name
+            generated_tool_placeholder.__doc__ = tool_data.get("tool_description", f"Generated tool: {tool_name}")
+            
+            return generated_tool_placeholder
+            
+        except Exception as e:
+            logger.error(f"Failed to load generated tool {tool_id}: {e}")
+            return None
 
     def _create_mcp_tool_function(self, tool_name: str, tool_config: Dict, user_id: str):
         """Create a function wrapper for MCP tool."""

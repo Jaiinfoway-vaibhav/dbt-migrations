@@ -9,7 +9,7 @@ interface CommentableToolItemProps {
         name: string;
         description: string;
         type?: string;
-        server?: string;
+        server?: string | null;
         justification?: string;
     };
     onComment: (targetId: string, comment: string) => void;
