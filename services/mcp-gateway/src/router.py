@@ -3,7 +3,7 @@ MCP Router - Routes MCP calls to appropriate servers.
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import httpx
 
@@ -17,7 +17,7 @@ class MCPRouter:
 
     def __init__(self, registry: MCPRegistry):
         self.registry = registry
-        self._http_client: Optional[httpx.AsyncClient] = None
+        self._http_client: httpx.AsyncClient | None = None
 
     async def _get_client(self) -> httpx.AsyncClient:
         """Get or create HTTP client."""
@@ -35,9 +35,9 @@ class MCPRouter:
         self,
         server_name: str,
         tool_name: str,
-        arguments: Dict[str, Any],
-        session_id: Optional[str] = None,
-        trace_id: Optional[str] = None,
+        arguments: dict[str, Any],
+        session_id: str | None = None,
+        trace_id: str | None = None,
     ) -> Any:
         """Call a tool on a specific MCP server."""
         server = self.registry.servers.get(server_name)
@@ -98,7 +98,7 @@ class MCPRouter:
         self,
         server_name: str,
         uri: str,
-        session_id: Optional[str] = None,
+        session_id: str | None = None,
     ) -> Any:
         """Read a resource from an MCP server."""
         server = self.registry.servers.get(server_name)
@@ -137,7 +137,7 @@ class MCPRouter:
             logger.error(f"Error reading resource {uri} from {server_name}: {e}")
             raise
 
-    async def list_tools(self, server_name: str) -> List[Dict[str, Any]]:
+    async def list_tools(self, server_name: str) -> list[dict[str, Any]]:
         """List all tools from a specific server."""
         server = self.registry.servers.get(server_name)
         if not server:
@@ -170,7 +170,7 @@ class MCPRouter:
             logger.error(f"Error listing tools from {server_name}: {e}")
             raise
 
-    async def check_server_health(self, server_name: str) -> Dict[str, Any]:
+    async def check_server_health(self, server_name: str) -> dict[str, Any]:
         """Check health of a specific server."""
         server = self.registry.servers.get(server_name)
         if not server:
@@ -213,7 +213,7 @@ class MCPRouter:
             await self.registry.update_server_status(server_name, "unavailable")
             return {"name": server_name, "status": "unavailable", "error": str(e)}
 
-    async def check_all_health(self) -> List[Dict[str, Any]]:
+    async def check_all_health(self) -> list[dict[str, Any]]:
         """Check health of all registered servers."""
         import asyncio
 

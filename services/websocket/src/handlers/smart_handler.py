@@ -466,40 +466,88 @@ async def persist_message(
     rag_used: bool = False,
     processing_time_ms: float = None,
     metadata: dict = None,
+    user_id: str = None,
 ) -> bool:
-    """Persist a message to the database if available."""
+    """Persist a message to the database if available.
+    
+    Saves to both:
+    1. chat_messages table (intellibooks_db) - for session-based storage
+    2. messages table (SQLAlchemy) - for conversation-based storage (if session_id is UUID)
+    """
+    success = False
+    
+    # 1. Save to chat_messages (intellibooks_db) - for session-based storage
     try:
         from intellibooks_db.database import get_db_pool, MessageRepository, SessionRepository
 
         pool = await get_db_pool()
-        if not pool:
-            return False
+        if pool:
+            # Ensure session exists
+            session_repo = SessionRepository(pool)
+            await session_repo.get_or_create(session_id)
 
-        # Ensure session exists
-        session_repo = SessionRepository(pool)
-        await session_repo.get_or_create(session_id)
-
-        # Save message
-        message_repo = MessageRepository(pool)
-        result = await message_repo.create(
-            message_id=message_id,
-            session_id=session_id,
-            role=role,
-            content=content,
-            sources=sources,
-            intent=intent,
-            intent_confidence=intent_confidence,
-            rag_used=rag_used,
-            processing_time_ms=processing_time_ms,
-            metadata=metadata,
-        )
-        return result is not None
+            # Save message
+            message_repo = MessageRepository(pool)
+            result = await message_repo.create(
+                message_id=message_id,
+                session_id=session_id,
+                role=role,
+                content=content,
+                sources=sources,
+                intent=intent,
+                intent_confidence=intent_confidence,
+                rag_used=rag_used,
+                processing_time_ms=processing_time_ms,
+                metadata=metadata,
+            )
+            if result:
+                success = True
     except ImportError:
-        logger.debug("Database module not available for message persistence")
-        return False
+        logger.debug("intellibooks_db module not available for message persistence")
     except Exception as e:
-        logger.error(f"Failed to persist message: {e}")
-        return False
+        logger.error(f"Failed to persist message to chat_messages: {e}")
+    
+    # 2. Also save to messages table (SQLAlchemy) if session_id is a UUID (conversation)
+    try:
+        from uuid import UUID
+        from ..models.db import SessionLocal, Conversation, Message
+        
+        # Check if session_id is a UUID (conversation ID)
+        try:
+            conv_uuid = UUID(session_id)
+            # It's a UUID, save to conversations.messages table
+            db = SessionLocal()
+            try:
+                # Get or create conversation
+                conversation = db.query(Conversation).filter(Conversation.id == conv_uuid).first()
+                if not conversation:
+                    # Use provided user_id or get from metadata or use default
+                    conv_user_id = user_id or (metadata.get("user_id") if metadata else None) or "unknown_user"
+                    conversation = Conversation(id=conv_uuid, user_id=conv_user_id, title="Shared Chat")
+                    db.add(conversation)
+                    db.commit()
+                    logger.info(f"Created conversation {conv_uuid} for user {conv_user_id}")
+                
+                # Save message to conversations.messages
+                msg = Message(
+                    conversation_id=conv_uuid,
+                    role=role,
+                    content=content,
+                    metadata_=metadata or {}
+                )
+                db.add(msg)
+                db.commit()
+                logger.debug(f"Saved message to conversations.messages table for conversation {conv_uuid}")
+                success = True
+            finally:
+                db.close()
+        except ValueError:
+            # Not a UUID, skip SQLAlchemy storage
+            pass
+    except Exception as e:
+        logger.error(f"Failed to persist message to conversations.messages: {e}")
+    
+    return success
 
 
 async def handle_smart_message(
@@ -525,6 +573,7 @@ async def handle_smart_message(
             message_id=user_message_id,
             role="user",
             content=chat_message.content,
+            user_id=chat_message.user_id,
         )
 
         # Process with smart handler
@@ -551,6 +600,7 @@ async def handle_smart_message(
                 rag_used=rag_used,
                 processing_time_ms=processing_time_ms,
                 metadata=response.metadata,
+                user_id=chat_message.user_id,
             )
 
         return response

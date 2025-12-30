@@ -21,7 +21,6 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field
 from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
 
 import numpy as np
 from pydantic import BaseModel
@@ -386,7 +385,7 @@ class ChromaDBPersistentClient:
         """Get or create collection (for compatibility with HTTP client interface)."""
         if name != self.collection_name:
             # Create a new collection if different name requested
-            collection = self.client.get_or_create_collection(
+            self.client.get_or_create_collection(
                 name=name,
                 metadata=metadata or {"hnsw:space": "cosine"},
             )
@@ -620,7 +619,7 @@ class ChromaDBStore:
         except Exception as e:
             # If collection doesn't exist (404), that's fine - it's already "cleared"
             if "404" in str(e) or "Not Found" in str(e):
-                logger.info(f"Collection doesn't exist, nothing to clear")
+                logger.info("Collection doesn't exist, nothing to clear")
                 self._collection_id = None
                 return True
             logger.error(f"Failed to clear collection: {e}")
@@ -805,7 +804,6 @@ class DocumentProcessor:
         try:
             from pdf2image import convert_from_bytes
             import pytesseract
-            from PIL import Image
 
             # Configure Tesseract path for Windows
             import platform
@@ -1318,8 +1316,6 @@ class IntelliBooksPipeline:
         documents: List[Tuple[bytes, str, Optional[str], Optional[Dict]]],
     ) -> List[ProcessingResult]:
         """Ingest multiple documents in parallel using Ray or ThreadPoolExecutor."""
-        start_time = time.time()
-
         if self.ray_available and self.ray_task:
             return await self._ingest_with_ray(documents)
         else:

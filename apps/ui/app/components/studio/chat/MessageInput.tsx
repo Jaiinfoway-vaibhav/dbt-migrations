@@ -52,7 +52,11 @@ export const MessageInput: FC<MessageInputProps> = ({
     };
 
     // Smart chat can work even without sources (for general chat)
-    const isDisabled = isUploading || !isConnected || readOnly;
+    // Allow input even if not connected - WebSocket will connect in background
+    const isDisabled = isUploading || readOnly; // Removed !isConnected check - allow typing even if WebSocket not connected yet
+    
+    // Debug logging
+    console.log(`[MessageInput] isDisabled=${isDisabled}, isUploading=${isUploading}, readOnly=${readOnly}, isConnected=${isConnected}`);
 
     return (
         <div className="p-4 bg-white shrink-0 border-t border-gray-100">

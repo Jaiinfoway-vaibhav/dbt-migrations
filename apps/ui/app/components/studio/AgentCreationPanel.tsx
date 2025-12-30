@@ -181,11 +181,9 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
         setCurrentStep("describe");
         setWorkflowId(null);
         setPrompt("");
-        setPlan(null);
         setCredentialRequirements([]);
         setCredentials({ smtp: {}, oauth: {}, custom: {}, api_key: {} });
         setCreatedAgent(null);
-        setError(null);
         setModifications({});
     };
 

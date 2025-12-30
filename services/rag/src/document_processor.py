@@ -4,7 +4,6 @@ Supports multiple document types: PDF, DOCX, TXT, MD, HTML, etc.
 Uses multiprocessing for parallel chunking and embedding generation.
 """
 
-import os
 import io
 import hashlib
 import logging
@@ -12,7 +11,7 @@ import asyncio
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass
-from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 import time
 

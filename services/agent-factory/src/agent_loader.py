@@ -63,16 +63,23 @@ async def load_agent_from_db(
 
     # Load tools
     tools = await get_agent_tools(agent_id)
-    tools_list = [
-        {
+    tools_list = []
+    for t in tools:
+        tool_dict = {
             "name": t["tool_name"],
-            "type": t["tool_type"],
-            "server": t["tool_server"],
-            "description": t["tool_description"],
-            "requires_credentials": t["requires_credentials"],
+            "type": t.get("tool_type", "custom"),
+            "description": t.get("tool_description", ""),
         }
-        for t in tools
-    ]
+        # Add optional fields
+        if "tool_server" in t:
+            tool_dict["server"] = t["tool_server"]
+        if "requires_credentials" in t:
+            tool_dict["requires_credentials"] = t["requires_credentials"]
+        if "tool_id" in t:
+            tool_dict["tool_id"] = t["tool_id"]
+        if "is_forked" in t:
+            tool_dict["is_forked"] = t["is_forked"]
+        tools_list.append(tool_dict)
 
     # Load sub-agents
     subagent_manager = SubAgentManager()
@@ -93,6 +100,10 @@ async def load_agent_from_db(
     metadata = agent.get("metadata", {})
     if isinstance(metadata, str):
         metadata = json.loads(metadata)
+
+    # Get counts for summary
+    tools_count = len(tools_list)
+    sub_agents_count = len(subagents) if isinstance(subagents, list) else 0
 
     return {
         "agent_id": agent["agent_id"],
@@ -121,6 +132,8 @@ async def load_agent_from_db(
         "created_by": agent["created_by"],
         "last_used_at": agent.get("last_used_at"),
         "execution_count": agent.get("execution_count", 0),
+        "tools_count": tools_count,
+        "sub_agents_count": sub_agents_count,
         "metadata": metadata,
     }
 

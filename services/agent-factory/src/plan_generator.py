@@ -5,7 +5,7 @@ import logging
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import httpx
 from dotenv import load_dotenv
@@ -43,6 +43,7 @@ class AgentPlanGenerator:
     async def generate_plan(
         self,
         user_prompt: str,
+        user_id: Optional[str] = None,
     ) -> AgentPlan:
         """
         Generates a comprehensive agent plan from user prompt.
@@ -58,12 +59,30 @@ class AgentPlanGenerator:
         Returns:
             AgentPlan with all details
         """
-        # Get available tools
+        # Get available tools (MCP, filesystem, custom)
         available_tools = await self.tool_manager.get_available_tools()
+        
+        # Get generated tools from registry if user_id provided
+        generated_tools_list = []
+        if user_id:
+            try:
+                from .tool_registry import ToolRegistry
+                tool_registry = ToolRegistry()
+                generated_tools = await tool_registry.get_available_tools(user_id, include_shared=True)
+                generated_tools_list = [
+                    f"- {t.get('tool_name')}: {t.get('tool_description', 'No description')} (type: generated, id: {t.get('tool_id')})"
+                    for t in generated_tools
+                ]
+            except Exception as e:
+                logger.warning(f"Failed to load generated tools: {e}")
+        
         tools_list = "\n".join([
             f"- {t.get('name')}: {t.get('description', 'No description')} (type: {t.get('type', 'unknown')})"
             for t in available_tools
         ])
+        
+        if generated_tools_list:
+            tools_list += "\n\nGenerated Tools (can be reused):\n" + "\n".join(generated_tools_list)
 
         # Build system prompt for LLM
         system_prompt = f"""You are an expert AI agent configuration specialist. Based on the user's request,
@@ -91,7 +110,7 @@ Respond with a JSON object containing:
         {{
             "name": "tool_name",
             "description": "why this tool is needed",
-            "type": "mcp|custom|filesystem",
+            "type": "mcp|custom|filesystem|generated",
             "server": "server_name (if MCP tool)",
             "justification": "why this tool is needed"
         }}

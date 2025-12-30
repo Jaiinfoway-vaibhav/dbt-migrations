@@ -2,6 +2,7 @@
 
 import uuid
 import secrets
+import logging
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Body, Header
@@ -9,11 +10,11 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, UUID4, Field
 
 from ...models.db import get_db, Conversation, Message, init_db
-from ...utils.permissions import get_user_role
+from ...utils.permissions import get_user_role, normalize_role, denormalize_role
 from ...utils.clerk import get_user_id_by_email
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
-print("DEBUG: Conversations router initialized")
+logger = logging.getLogger(__name__)
 
 # DTOs
 class PublishResponse(BaseModel):
@@ -32,7 +33,7 @@ class MessageResponse(BaseModel):
 class CollaboratorRequest(BaseModel):
     user_id: Optional[str] = None
     email: Optional[str] = None
-    role: str = Field(..., pattern="^(viewer|editor)$")
+    role: str = Field(..., pattern="^(view|viewer|collaborate|collaborator|editor)$")
 
 class CollaboratorResponse(BaseModel):
     id: UUID4
@@ -111,6 +112,35 @@ async def get_public_conversation(share_token: str, db: Session = Depends(get_db
     return conversation
 
 
+@router.get("/", response_model=List[ConversationResponse])
+async def list_user_conversations(
+    db: Session = Depends(get_db),
+    x_user_id: Optional[str] = Header(None)
+):
+    """List all conversations the user has access to (owned + shared)."""
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
+    from ...models.db import ConversationPermission
+    
+    # Get conversations user owns
+    owned = db.query(Conversation).filter(Conversation.user_id == x_user_id).all()
+    
+    # Get conversations user has permissions for
+    permissions = db.query(ConversationPermission).filter(
+        ConversationPermission.user_id == x_user_id
+    ).all()
+    
+    # Get conversation IDs from permissions
+    shared_ids = [perm.conversation_id for perm in permissions]
+    shared = db.query(Conversation).filter(Conversation.id.in_(shared_ids)).all() if shared_ids else []
+    
+    # Combine and deduplicate
+    all_conversations = {conv.id: conv for conv in owned + shared}
+    
+    return list(all_conversations.values())
+
+
 @router.get("/{conversation_id}", response_model=ConversationResponse)
 async def get_conversation(
     conversation_id: UUID4, 
@@ -179,6 +209,8 @@ async def add_collaborator(
     
     if not target_user_id:
         raise HTTPException(status_code=400, detail="Either user_id or email must be provided")
+    
+    logger.info(f"Adding collaborator: target_user_id={target_user_id}, conversation_id={conversation_id}, role={collaborator.role}")
 
     from ...models.db import ConversationPermission
     
@@ -188,46 +220,118 @@ async def add_collaborator(
         ConversationPermission.user_id == target_user_id
     ).first()
     
+    # Normalize role for database storage (view -> viewer, collaborate -> editor)
+    normalized_role = normalize_role(collaborator.role)
+    
     if existing:
-        existing.role = collaborator.role
+        existing.role = normalized_role
         db.commit()
         db.refresh(existing)
         # Create notification even for role updates
-        create_invite_notification(db, target_user_id, conversation_id, collaborator.role)
+        try:
+            await create_invite_notification(db, target_user_id, conversation_id, collaborator.role)
+        except Exception as e:
+            logger.error(f"Failed to create notification for existing collaborator: {e}")
+        # Return with denormalized role for frontend
+        existing.role = denormalize_role(existing.role)
         return existing
         
     new_perm = ConversationPermission(
         conversation_id=conversation_id,
         user_id=target_user_id,
-        role=collaborator.role
+        role=normalized_role
     )
     db.add(new_perm)
     db.commit()
     db.refresh(new_perm)
     
     # Create notification
-    create_invite_notification(db, target_user_id, conversation_id, collaborator.role)
+    try:
+        await create_invite_notification(db, target_user_id, conversation_id, collaborator.role)
+        logger.info(f"Notification creation attempted for user {target_user_id} on conversation {conversation_id}")
+    except Exception as e:
+        logger.error(f"Failed to create notification for new collaborator: {e}", exc_info=True)
     
+    # Return with denormalized role for frontend
+    new_perm.role = denormalize_role(new_perm.role)
     return new_perm
 
-def create_invite_notification(db: Session, user_id: str, conversation_id: UUID4, role: str):
-    """Helper to create an invite notification."""
-    print(f"DEBUG: Creating invite notification for user_id={user_id}, conv={conversation_id}")
-    from ...models.db import Notification, Conversation
-    conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
-    title = f"New Chat Invite: {conv.title if conv and conv.title else 'Untitled'}"
-    content = f"You have been invited to collaborate as an {role}."
-    link = f"/dashboard/v2?chatId={conversation_id}"
+async def create_invite_notification(db: Session, user_id: str, conversation_id: UUID4, role: str):
+    """Helper to create an invite notification and send via WebSocket if user is online."""
+    import httpx
+    import logging
     
-    notif = Notification(
-        user_id=user_id,
-        title=title,
-        content=content,
-        link=link,
-        type="invite"
-    )
-    db.add(notif)
-    db.commit()
+    logger = logging.getLogger(__name__)
+    logger.info(f"Creating invite notification for user_id={user_id}, conv={conversation_id}, role={role}")
+    
+    if not user_id:
+        logger.error("user_id is empty, cannot create notification")
+        return
+    
+    from ...models.db import Conversation, Notification
+    conv = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+    if not conv:
+        logger.error(f"Conversation {conversation_id} not found")
+        return
+    
+    title = f"New Chat Invite: {conv.title if conv.title else 'Untitled'}"
+    
+    # Use user-facing role name in notification
+    role_display = "viewer" if role in ("view", "viewer") else "collaborator"
+    content = f"You have been invited to {role_display} access this chat."
+    link = f"/studio?conversationId={conversation_id}"
+    
+    # ALWAYS create notification in DB first (ensures it's stored)
+    try:
+        logger.info(f"Attempting to create notification in DB for user_id={user_id}, conversation_id={conversation_id}")
+        notif = Notification(
+            user_id=user_id,
+            title=title,
+            content=content,
+            link=link,
+            type="invite",
+            is_read=False
+        )
+        db.add(notif)
+        db.flush()  # Flush to get the ID without committing
+        logger.info(f"Notification object created with ID: {notif.id}")
+        db.commit()
+        db.refresh(notif)
+        logger.info(f"✅ Notification successfully created in DB with ID: {notif.id} for user {user_id}")
+    except Exception as db_error:
+        logger.error(f"❌ Failed to create notification in DB: {db_error}", exc_info=True)
+        db.rollback()
+        return
+    
+    # Then try to send via HTTP endpoint (for WebSocket delivery if user is online)
+    try:
+        from ...config import get_settings
+        settings = get_settings()
+        websocket_url = f"http://localhost:{settings.port}"
+        
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.post(
+                f"{websocket_url}/api/notifications/send",
+                json={
+                    "user_id": user_id,
+                    "type": "invite",
+                    "title": title,
+                    "content": content,
+                    "link": link
+                }
+            )
+            if response.status_code == 200:
+                result = response.json()
+                logger.info(
+                    f"Notification sent to user {user_id}: "
+                    f"online={result.get('user_online')}, sent={result.get('sent')}, stored={result.get('stored')}"
+                )
+            else:
+                logger.warning(f"Failed to send notification via HTTP: {response.status_code} - {response.text}")
+                # Notification is already in DB, so this is fine
+    except Exception as e:
+        logger.warning(f"Error sending notification via HTTP service: {e}")
+        # Notification is already in DB, so this is fine
 
 
 @router.get("/{conversation_id}/collaborators", response_model=List[CollaboratorResponse])
@@ -243,9 +347,15 @@ async def list_collaborators(
         raise HTTPException(status_code=403, detail="Access denied")
 
     from ...models.db import ConversationPermission
-    return db.query(ConversationPermission).filter(
+    collaborators = db.query(ConversationPermission).filter(
         ConversationPermission.conversation_id == conversation_id
     ).all()
+    
+    # Denormalize roles for frontend (viewer -> view, editor -> collaborate)
+    for collab in collaborators:
+        collab.role = denormalize_role(collab.role)
+    
+    return collaborators
 
 
 @router.delete("/{conversation_id}/collaborators/{user_id}")

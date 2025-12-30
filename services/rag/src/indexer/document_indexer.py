@@ -3,7 +3,6 @@
 from typing import List, Optional, Dict, Any
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 import logging
-import uuid
 
 from ..vector_store import ChromaVectorStore, Document
 

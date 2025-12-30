@@ -102,41 +102,62 @@ async def store_agent_skills(
 async def store_agent_tools(
     agent_id: str,
     tools: List[Dict[str, Any]],
+    user_id: Optional[str] = None,
 ) -> None:
     """
-    Stores agent tools in agent_tools table.
+    Stores agent tools in agent_tools table or agent_tool_usage for generated tools.
 
     For each tool:
-    - Determines tool_type (mcp, custom, filesystem)
-    - Extracts tool_server for MCP tools
-    - Checks if requires_credentials
+    - Generated tools: Links to generated_tools registry via agent_tool_usage
+    - Other tools: Stores in agent_tools table (MCP, custom, filesystem)
     """
     for tool in tools:
         tool_name = tool.get("name", "")
         tool_type = tool.get("type", "custom")
-        tool_server = tool.get("server")
-        tool_description = tool.get("description", "")
-        requires_creds = tool.get("requires_credentials", False)
+        tool_id = tool.get("tool_id")  # For generated tools
+        
+        if tool_type == "generated" and tool_id:
+            # Link to generated_tools registry
+            is_forked = tool.get("is_forked", False)
+            user_fork_id = tool.get("user_fork_id")
+            
+            await execute_sql(
+                """
+                INSERT INTO agent_tool_usage (agent_id, tool_id, tool_name, is_forked, user_fork_id)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (agent_id, tool_id) DO NOTHING
+                """,
+                agent_id,
+                tool_id,
+                tool_name,
+                is_forked,
+                user_fork_id,
+            )
+        else:
+            # Store as before (MCP, custom, filesystem)
+            tool_server = tool.get("server")
+            tool_description = tool.get("description", "")
+            requires_creds = tool.get("requires_credentials", False)
 
-        await execute_sql(
-            """
-            INSERT INTO agent_tools 
-            (agent_id, tool_name, tool_type, tool_server, tool_description, requires_credentials)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            ON CONFLICT (agent_id, tool_name)
-            DO UPDATE SET
-                tool_type = $3,
-                tool_server = $4,
-                tool_description = $5,
-                requires_credentials = $6
-            """,
-            agent_id,
-            tool_name,
-            tool_type,
-            tool_server,
-            tool_description,
-            requires_creds,
-        )
+            await execute_sql(
+                """
+                INSERT INTO agent_tools 
+                (agent_id, tool_name, tool_type, tool_server, tool_description, requires_credentials)
+                VALUES ($1, $2, $3, $4, $5, $6)
+                ON CONFLICT (agent_id, tool_name)
+                DO UPDATE SET
+                    tool_type = $3,
+                    tool_server = $4,
+                    tool_description = $5,
+                    requires_credentials = $6
+                """,
+                agent_id,
+                tool_name,
+                tool_type,
+                tool_server,
+                tool_description,
+                requires_creds,
+            )
 
 
 async def store_workflow(
@@ -191,11 +212,40 @@ async def get_agent(agent_id: str) -> Optional[Dict[str, Any]]:
 
 
 async def get_agent_tools(agent_id: str) -> List[Dict[str, Any]]:
-    """Get all tools for an agent."""
-    return await fetch_all(
+    """Get all tools for an agent (both regular and generated)."""
+    # Get regular tools
+    regular_tools = await fetch_all(
         "SELECT * FROM agent_tools WHERE agent_id = $1",
         agent_id
     )
+    
+    # Get generated tools
+    generated_tools = await fetch_all(
+        """
+        SELECT atu.tool_id, atu.tool_name, atu.is_forked, atu.user_fork_id,
+               gt.tool_code, gt.tool_description, gt.dependencies,
+               gt.created_by, gt.is_shared
+        FROM agent_tool_usage atu
+        JOIN generated_tools gt ON atu.tool_id = gt.tool_id
+        WHERE atu.agent_id = $1
+        AND gt.status = 'active'
+        """,
+        agent_id
+    )
+    
+    # Format generated tools to match regular tool structure
+    formatted_generated = []
+    for gt in generated_tools:
+        formatted_generated.append({
+            "tool_name": gt["tool_name"],
+            "tool_type": "generated",
+            "tool_id": gt["tool_id"],
+            "tool_description": gt.get("tool_description", ""),
+            "is_forked": gt.get("is_forked", False),
+            "user_fork_id": gt.get("user_fork_id"),
+        })
+    
+    return regular_tools + formatted_generated
 
 
 async def get_agent_skills(agent_id: str) -> List[Dict[str, Any]]:
@@ -274,7 +324,11 @@ async def list_user_agents(user_id: str) -> List[Dict[str, Any]]:
                     ELSE (da.created_by = $1)
                 END as is_owner,
                 COALESCE(uam.has_custom_credentials, false) as is_reused,
-                COALESCE((SELECT COUNT(*)::int FROM agent_tools WHERE agent_id = da.agent_id), 0) as tools_count,
+                COALESCE(
+                    (SELECT COUNT(*)::int FROM agent_tools WHERE agent_id = da.agent_id) +
+                    (SELECT COUNT(*)::int FROM agent_tool_usage WHERE agent_id = da.agent_id),
+                    0
+                ) as tools_count,
                 COALESCE((SELECT COUNT(*)::int FROM agent_subagents WHERE agent_id = da.agent_id), 0) as sub_agents_count
             FROM dynamic_agents da
             LEFT JOIN (

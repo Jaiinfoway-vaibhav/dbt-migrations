@@ -9,10 +9,9 @@ import asyncio
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 from uuid import uuid4
 
-import httpx
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -47,23 +46,23 @@ router = MCPRouter(registry)
 # Request/Response Models
 class MCPToolCall(BaseModel):
     """MCP tool call request."""
-    server: Optional[str] = None  # If None, auto-discover from tool name
+    server: str | None = None  # If None, auto-discover from tool name
     tool: str
-    arguments: Dict[str, Any] = Field(default_factory=dict)
-    session_id: Optional[str] = None
-    trace_id: Optional[str] = None
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    session_id: str | None = None
+    trace_id: str | None = None
 
 
 class MCPResourceRead(BaseModel):
     """MCP resource read request."""
     server: str
     uri: str
-    session_id: Optional[str] = None
+    session_id: str | None = None
 
 
 class MCPBatchRequest(BaseModel):
     """Batch MCP requests for parallel execution."""
-    requests: List[MCPToolCall]
+    requests: list[MCPToolCall]
     parallel: bool = True
 
 
@@ -71,10 +70,10 @@ class MCPResponse(BaseModel):
     """Standard MCP response."""
     id: str
     success: bool
-    result: Optional[Any] = None
-    error: Optional[str] = None
-    server: Optional[str] = None
-    execution_time_ms: Optional[float] = None
+    result: Any | None = None
+    error: str | None = None
+    server: str | None = None
+    execution_time_ms: float | None = None
 
 
 class ServerRegistration(BaseModel):
@@ -84,9 +83,9 @@ class ServerRegistration(BaseModel):
     description: str
     endpoint: str
     transport: str = "http"  # http, stdio, websocket
-    tools: List[Dict[str, Any]] = Field(default_factory=list)
-    resources: List[Dict[str, Any]] = Field(default_factory=list)
-    metadata: Dict[str, Any] = Field(default_factory=dict)
+    tools: list[dict[str, Any]] = Field(default_factory=list)
+    resources: list[dict[str, Any]] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
 
 # Health check
@@ -120,7 +119,7 @@ async def register_server(registration: ServerRegistration):
         return {"success": True, "message": f"Server {registration.name} registered"}
     except Exception as e:
         logger.error(f"Failed to register server: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e)) from e
 
 
 @app.delete("/api/mcp/servers/{server_name}")
@@ -157,7 +156,7 @@ async def list_all_tools():
 
 
 @app.get("/api/mcp/tools/search")
-async def search_tools(query: str, category: Optional[str] = None):
+async def search_tools(query: str, category: str | None = None):
     """Search for tools by name or description."""
     tools = await registry.search_tools(query, category)
     return {"tools": tools}

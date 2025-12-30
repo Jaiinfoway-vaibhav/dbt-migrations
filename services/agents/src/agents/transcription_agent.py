@@ -1,9 +1,8 @@
 """Transcription Agent - Converts audio to text using Whisper."""
 
-import os
 import subprocess
 from pathlib import Path
-from typing import Optional, Any, Dict, TYPE_CHECKING
+from typing import Optional, Any
 import logging
 
 # Add agent framework to path
@@ -13,11 +12,10 @@ if _agent_framework_path not in sys.path:
     sys.path.insert(0, _agent_framework_path)
 
 # Import agent framework components using absolute imports
-from identity.card import AgentIdentityCard, Skill, TrustLevel, ActionType
-from dna.blueprint import AgentDNABlueprint, create_standard_blueprint
-from base.agent import BaseAgent, AgentResult, AgentContext
+from identity.card import Skill, TrustLevel, ActionType  # noqa: E402
+from base.agent import BaseAgent, AgentResult, AgentContext  # noqa: E402
 
-from ..config import get_settings
+from ..config import get_settings  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

@@ -85,7 +85,7 @@ class GuardrailsMiddleware(AgentMiddleware):
             block_on_violation: Block execution if violation detected
             log_violations: Log all violations
         """
-        if AGENT_MIDDLEWARE_AVAILABLE and AgentMiddleware != object:
+        if AGENT_MIDDLEWARE_AVAILABLE and AgentMiddleware is not object:
             super().__init__()
         
         self.detect_pii = detect_pii
@@ -301,7 +301,7 @@ class GuardrailsMiddleware(AgentMiddleware):
                 if self.pii_strategy == "block":
                     if self.block_on_violation:
                         block_message = "I cannot process requests containing sensitive personal information. Please remove any PII and try again."
-                        logger.warning(f"🚫 PII detected in input - blocking request")
+                        logger.warning("🚫 PII detected in input - blocking request")
                         # Raise exception to stop execution immediately
                         raise GuardrailsBlockedException(block_message, reason="pii_detected")
                 else:
@@ -315,7 +315,7 @@ class GuardrailsMiddleware(AgentMiddleware):
             
             if injection_violations and self.block_on_violation:
                 block_message = "I cannot process requests that attempt to override my instructions. Please rephrase your question."
-                logger.warning(f"🚫 Prompt injection detected - blocking request")
+                logger.warning("🚫 Prompt injection detected - blocking request")
                 # Raise exception to stop execution immediately
                 raise GuardrailsBlockedException(block_message, reason="prompt_injection")
         
@@ -326,7 +326,7 @@ class GuardrailsMiddleware(AgentMiddleware):
             
             if toxic_violations and self.block_on_violation:
                 block_message = "I cannot process requests containing inappropriate or harmful content. Please rephrase your question respectfully."
-                logger.warning(f"🚫 Toxic content detected - blocking request")
+                logger.warning("🚫 Toxic content detected - blocking request")
                 # Raise exception to stop execution immediately
                 raise GuardrailsBlockedException(block_message, reason="toxic_content")
         
@@ -337,7 +337,7 @@ class GuardrailsMiddleware(AgentMiddleware):
             
             if keyword_violations and self.block_on_violation:
                 block_message = "I cannot process requests containing prohibited content. Please rephrase your question."
-                logger.warning(f"🚫 Banned keywords detected - blocking request")
+                logger.warning("🚫 Banned keywords detected - blocking request")
                 # Raise exception to stop execution immediately
                 raise GuardrailsBlockedException(block_message, reason="banned_keyword")
         
@@ -421,7 +421,7 @@ class GuardrailsMiddleware(AgentMiddleware):
             if pii_violations:
                 if self.pii_strategy == "block":
                     if self.block_on_violation:
-                        logger.warning(f"🚫 PII detected in output - blocking response")
+                        logger.warning("🚫 PII detected in output - blocking response")
                         modified_content = "I cannot provide responses containing sensitive personal information."
                 else:
                     modified_content = self._redact_pii(modified_content, pii_violations)
@@ -433,7 +433,7 @@ class GuardrailsMiddleware(AgentMiddleware):
             all_violations.extend(toxic_violations)
             
             if toxic_violations:
-                logger.warning(f"🚫 Toxic content detected in output")
+                logger.warning("🚫 Toxic content detected in output")
                 if self.block_on_violation:
                     modified_content = "I cannot provide responses containing inappropriate content."
         
@@ -463,7 +463,7 @@ Response: {content[:500]}"""  # Limit to first 500 chars for efficiency
                         })
                         if self.block_on_violation:
                             modified_content = "I cannot provide that response. Please rephrase your request."
-                        logger.warning(f"🚫 Model safety check failed - response flagged as unsafe")
+                        logger.warning("🚫 Model safety check failed - response flagged as unsafe")
             except Exception as e:
                 logger.warning(f"Model safety check failed: {e}")
         

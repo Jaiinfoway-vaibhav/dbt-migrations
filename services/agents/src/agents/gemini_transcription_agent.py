@@ -3,9 +3,8 @@
 import logging
 import tempfile
 from pathlib import Path
-from typing import Optional, Any, Dict
+from typing import Optional, Any
 import httpx
-import json
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent.parent / "packages" / "agent-framework" / "src"))
@@ -75,7 +74,7 @@ def convert_webm_to_wav(webm_data: bytes) -> bytes:
         try:
             os.unlink(webm_path)
             os.unlink(wav_path)
-        except:
+        except Exception:
             pass
 
 

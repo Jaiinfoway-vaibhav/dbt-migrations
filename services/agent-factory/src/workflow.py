@@ -58,7 +58,7 @@ class AgentCreationWorkflow:
         workflow_id = str(uuid4())
 
         # Generate plan using LLM
-        plan = await self.plan_generator.generate_plan(user_prompt)
+        plan = await self.plan_generator.generate_plan(user_prompt, user_id)
 
         # Check for similar agents
         plan_dict = plan.dict()
@@ -536,7 +536,7 @@ Return the complete modified plan as valid JSON."""
 
                 # Store tools
                 tools = plan.get("tools", [])
-                await store_agent_tools(agent_id, tools)
+                await store_agent_tools(agent_id, tools, user_id)
 
                 # Store sub-agents
                 sub_agents = plan.get("sub_agents", [])

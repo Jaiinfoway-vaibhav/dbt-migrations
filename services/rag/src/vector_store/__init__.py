@@ -19,8 +19,8 @@ else:
     from .pgvector_store import PgVectorStore as VectorStore, Document, SearchResult
 
 # Also export specific implementations for explicit usage
-from .chroma_store import ChromaVectorStore
-from .pgvector_store import PgVectorStore
+from .chroma_store import ChromaVectorStore  # noqa: E402
+from .pgvector_store import PgVectorStore  # noqa: E402
 
 __all__ = [
     "VectorStore",       # Default vector store based on env
