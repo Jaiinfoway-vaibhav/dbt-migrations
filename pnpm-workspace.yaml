@@ -7,3 +7,5 @@ packages:
   - "services/*"
   # MCP servers
   - "mcp-servers/*"
+  # Documentation
+  - "docs/*"
