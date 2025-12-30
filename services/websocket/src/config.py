@@ -6,6 +6,15 @@ from pydantic_settings import BaseSettings
 from pydantic import ConfigDict
 from functools import lru_cache
 
+# Calculate absolute paths for env files
+_current_file = Path(__file__).resolve()
+_service_dir = _current_file.parent.parent  # services/websocket/
+_root_dir = _service_dir.parent.parent  # project root
+
+# Env file paths (absolute)
+_root_env = _root_dir / ".env"
+_service_env = _service_dir / ".env"
+
 
 def get_ports_config():
     """Load ports configuration from core package."""
@@ -60,7 +69,7 @@ class Settings(BaseSettings):
     clerk_secret_key: str = ""
 
     model_config = ConfigDict(
-        env_file=".env",
+        env_file=(str(_root_env), str(_service_env)),  # Load root .env first, then local .env overrides
         env_file_encoding="utf-8",
         extra="ignore",  # Ignore extra fields from .env that aren't defined in this model
     )

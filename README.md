@@ -43,8 +43,13 @@ copy .env.example .env # Windows
 Edit `.env` and add your API keys:
 
 ```env
+# Required
+CLERK_SECRET_KEY=sk_test_your-clerk-secret
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_your-clerk-key
 OPENROUTER_API_KEY=your-openrouter-key
-NANGO_SECRET_KEY=your-nango-secret-key  # Optional: for OAuth integrations
+
+# Optional
+NANGO_SECRET_KEY=your-nango-secret-key  # For OAuth integrations
 ```
 
 ### Step 2: Start All Services
@@ -261,6 +266,29 @@ mv .github/workflows/deploy.yml.disabled .github/workflows/deploy.yml
 All services use structured JSON logging:
 ```bash
 docker-compose --profile app logs -f
+```
+
+---
+
+## Environment Files
+
+The project uses a hierarchical env file structure:
+
+| File | Purpose | Used By |
+|------|---------|---------|
+| `/.env` | **Main config** (single source of truth) | All services |
+| `/apps/ui/.env.local` | UI overrides (frontend-specific) | Next.js UI only |
+| `/services/*/.env` | Service overrides (rarely needed) | Individual services |
+
+**Priority:** Service `.env` > UI `.env.local` > Root `.env`
+
+**Quick Setup:**
+```bash
+# 1. Copy example to create your .env
+copy .env.example .env
+
+# 2. Add your Clerk keys (required)
+# Get from https://dashboard.clerk.com
 ```
 
 ---

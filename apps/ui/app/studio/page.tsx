@@ -301,7 +301,7 @@ function KnowledgePageContent({
             sessionId = generateSessionId();
             setCurrentSessionId(sessionId);
             try {
-                await createSession("New Notebook", sessionId);
+                await createSession("New Notebook", sessionId, user?.id);
             } catch (e) {
                 console.error("Failed to create session:", e);
             }
@@ -413,7 +413,7 @@ function KnowledgePageContent({
             sessionId = generateSessionId();
             setCurrentSessionId(sessionId);
             try {
-                await createSession("New Notebook", sessionId);
+                await createSession("New Notebook", sessionId, user?.id);
             } catch (e) {
                 console.error("Failed to create session:", e);
             }

@@ -23,19 +23,21 @@ class SessionRepository:
         self,
         session_id: str,
         title: str = "New Notebook",
+        user_id: str = "anonymous",
     ) -> Optional[Dict[str, Any]]:
         """Create a new chat session (notebook)."""
         try:
             async with self.pool.acquire() as conn:
                 row = await conn.fetchrow(
                     """
-                    INSERT INTO chat_sessions (session_id, title)
-                    VALUES ($1, $2)
+                    INSERT INTO chat_sessions (session_id, user_id, title)
+                    VALUES ($1, $2, $3)
                     ON CONFLICT (session_id) DO UPDATE SET
                         updated_at = NOW()
-                    RETURNING id, session_id, title, is_active, created_at, updated_at
+                    RETURNING id, session_id, user_id, title, is_active, created_at, updated_at
                     """,
                     session_id,
+                    user_id,
                     title,
                 )
                 return dict(row) if row else None
@@ -170,9 +172,10 @@ class SessionRepository:
         self,
         session_id: str,
         title: str = "New Notebook",
+        user_id: str = "anonymous",
     ) -> Optional[Dict[str, Any]]:
         """Get an existing session or create a new one."""
         session = await self.get_by_session_id(session_id)
         if session:
             return session
-        return await self.create(session_id, title)
+        return await self.create(session_id, title, user_id)

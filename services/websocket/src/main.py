@@ -49,6 +49,7 @@ document_repo = None
 class CreateSessionRequest(BaseModel):
     session_id: Optional[str] = None
     title: str = "New Notebook"
+    user_id: Optional[str] = None
 
 
 class UpdateSessionRequest(BaseModel):
@@ -235,9 +236,10 @@ async def create_session(request: CreateSessionRequest):
     import time
 
     session_id = request.session_id or f"session-{int(time.time() * 1000)}"
+    user_id = request.user_id or "anonymous"
 
     if session_repo:
-        session = await session_repo.create(session_id, request.title)
+        session = await session_repo.create(session_id, request.title, user_id)
         if session:
             return {
                 "success": True,
