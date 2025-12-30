@@ -3,7 +3,8 @@
  */
 
 import { render, screen, fireEvent } from '@testing-library/react';
-import Sidebar from '@/app/components/Sidebar';
+import '@testing-library/jest-dom';
+import { Sidebar } from '../../app/components/Sidebar';
 
 // Mock the usePathname hook
 jest.mock('next/navigation', () => ({

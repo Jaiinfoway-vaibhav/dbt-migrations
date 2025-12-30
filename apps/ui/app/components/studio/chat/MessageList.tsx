@@ -1,4 +1,4 @@
-import React, { FC, RefObject, useEffect, useState, JSX } from "react";
+import React, { FC, RefObject, useEffect, useState, JSX, ReactNode } from "react";
 import { PlusSquare, Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -142,8 +142,7 @@ const ActionBadge: FC<{ metadata?: Record<string, unknown> }> = ({ metadata }) =
 };
 
 // Markdown Renderer Component - isolated to avoid type issues
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const MarkdownRenderer = ({ content, isUserMessage }: { content: string; isUserMessage: boolean }): any => {
+const MarkdownRenderer : React.FC<{ content: string; isUserMessage: boolean }> = ({ content, isUserMessage }) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const components: any = {
         code: ({ className, children, ...props }: any) => {
@@ -201,7 +200,7 @@ const MarkdownRenderer = ({ content, isUserMessage }: { content: string; isUserM
 };
 
 // SQL Query Display Component
-const SQLQueryDisplay: FC<{ sql: string }> = ({ sql }) => {
+const SQLQueryDisplay: React.FC<{ sql: string }> = ({ sql }) => {
     const [isExpanded, setIsExpanded] = useState(false);
 
     if (!sql) return null;
@@ -291,96 +290,95 @@ export const MessageList: FC<MessageListProps> = ({
 }): React.ReactElement => {
     return (
         <div className="p-6 space-y-6">
-            {messages.map((message) => (
-                <div
-                    key={message.id}
-                    className={`${message.role === "user" ? "flex justify-end" : ""}`}
-                >
+            {messages.map((message) => {
+                const contentClassName: string = message.role === "user"
+                    ? "text-sm leading-relaxed prose prose-sm max-w-none prose-invert prose-headings:text-white prose-p:text-white prose-p:my-2 prose-a:text-purple-200 prose-a:no-underline hover:prose-a:underline prose-strong:text-white prose-strong:font-semibold prose-code:text-purple-200 prose-code:bg-purple-900/30 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-gray-800 prose-pre:text-gray-100 prose-pre:rounded-lg prose-pre:p-4 prose-pre:overflow-x-auto prose-ul:list-disc prose-ul:pl-5 prose-ol:list-decimal prose-ol:pl-5 prose-li:my-1 prose-blockquote:border-l-4 prose-blockquote:border-purple-300 prose-blockquote:pl-4 prose-blockquote:italic prose-hr:border-purple-300"
+                    : "text-sm leading-relaxed prose prose-sm max-w-none prose-headings:font-semibold prose-headings:text-gray-900 prose-p:text-gray-700 prose-p:my-2 prose-a:text-purple-600 prose-a:no-underline hover:prose-a:underline prose-strong:text-gray-900 prose-strong:font-semibold prose-code:text-purple-600 prose-code:bg-purple-50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-gray-900 prose-pre:text-gray-100 prose-pre:rounded-lg prose-pre:p-4 prose-pre:overflow-x-auto prose-ul:list-disc prose-ul:pl-5 prose-ol:list-decimal prose-ol:pl-5 prose-li:my-1 prose-blockquote:border-l-4 prose-blockquote:border-gray-300 prose-blockquote:pl-4 prose-blockquote:italic prose-hr:border-gray-200";
+                
+                const messageElement: React.ReactElement = (
                     <div
-                        className={`${
-                            message.role === "user"
-                                ? "bg-purple-600 text-white rounded-2xl rounded-br-md px-4 py-3 max-w-[80%]"
-                                : "flex gap-4"
-                        }`}
+                        key={message.id}
+                        className={`${message.role === "user" ? "flex justify-end" : ""}`}
                     >
-                        {message.role === "assistant" && (
-                            <div className="w-8 h-8 bg-gradient-to-br from-purple-500 to-purple-600 rounded-lg flex items-center justify-center shrink-0">
-                                {getMessageIcon(message.metadata)}
-                            </div>
-                        )}
-                        <div className={message.role === "user" ? "" : "flex-1"}>
-                            {/* Action badge for assistant messages */}
-                            {message.role === "assistant" && (
-                                <div className="mb-2">
-                                    <ActionBadge metadata={message.metadata} />
-                                </div>
-                            )}
-
-                            <div className={`text-sm leading-relaxed ${
+                        <div
+                            className={`${
                                 message.role === "user"
-                                    ? "prose prose-sm max-w-none prose-invert prose-headings:text-white prose-p:text-white prose-p:my-2 prose-a:text-purple-200 prose-a:no-underline hover:prose-a:underline prose-strong:text-white prose-strong:font-semibold prose-code:text-purple-200 prose-code:bg-purple-900/30 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-gray-800 prose-pre:text-gray-100 prose-pre:rounded-lg prose-pre:p-4 prose-pre:overflow-x-auto prose-ul:list-disc prose-ul:pl-5 prose-ol:list-decimal prose-ol:pl-5 prose-li:my-1 prose-blockquote:border-l-4 prose-blockquote:border-purple-300 prose-blockquote:pl-4 prose-blockquote:italic prose-hr:border-purple-300"
-                                    : "prose prose-sm max-w-none prose-headings:font-semibold prose-headings:text-gray-900 prose-p:text-gray-700 prose-p:my-2 prose-a:text-purple-600 prose-a:no-underline hover:prose-a:underline prose-strong:text-gray-900 prose-strong:font-semibold prose-code:text-purple-600 prose-code:bg-purple-50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-gray-900 prose-pre:text-gray-100 prose-pre:rounded-lg prose-pre:p-4 prose-pre:overflow-x-auto prose-ul:list-disc prose-ul:pl-5 prose-ol:list-decimal prose-ol:pl-5 prose-li:my-1 prose-blockquote:border-l-4 prose-blockquote:border-gray-300 prose-blockquote:pl-4 prose-blockquote:italic prose-hr:border-gray-200"
-                            }`}>
-                                <MarkdownRenderer content={message.content} isUserMessage={message.role === "user"} />
-                            </div>
-
-                            {/* SQL Query (for analytics) */}
-                            {message.metadata?.sql && (
-                                <SQLQueryDisplay sql={message.metadata.sql as string} />
-                            )}
-
-                            {/* Query Results (for analytics) */}
-                            {message.metadata?.results && (
-                                <QueryResultsDisplay results={message.metadata.results as Record<string, unknown>} />
-                            )}
-
-                            {/* Sources */}
-                            {message.sources && Array.isArray(message.sources) && message.sources.length > 0 && (
-                                <div className="mt-3 pt-3 border-t border-gray-200">
-                                    <p className="text-xs font-medium text-gray-500 mb-2">
-                                        Sources ({message.sources.length})
-                                    </p>
-                                    <div className="space-y-2">
-                                        {message.sources.slice(0, 3).map((source, i) => (
-                                            <div key={i} className="p-2 bg-gray-50 rounded-lg border border-gray-100">
-                                                <p className="text-xs text-gray-600 line-clamp-2">
-                                                    {source.content_preview}
-                                                </p>
-                                                <p className="text-xs text-gray-400 mt-1">
-                                                    Relevance: {(source.score * 100).toFixed(0)}%
-                                                </p>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            {/* Action buttons for assistant messages */}
+                                    ? "bg-purple-600 text-white rounded-2xl rounded-br-md px-4 py-3 max-w-[80%]"
+                                    : "flex gap-4"
+                            }`}
+                        >
                             {message.role === "assistant" && (
-                                <div className="flex items-center gap-4 pt-3 mt-3 border-t border-gray-100">
-                                    <button className="flex items-center gap-2 px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-medium text-gray-600 hover:bg-gray-50 transition-colors shadow-sm bg-white">
-                                        <PlusSquare size={14} />
-                                        Save to note
-                                    </button>
-                                    <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                                        <Copy size={14} />
-                                    </button>
-                                    <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                                        <ThumbsUp size={14} />
-                                    </button>
-                                    <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                                        <ThumbsDown size={14} />
-                                    </button>
-                                    <div className="flex items-center gap-1 ml-auto text-xs text-gray-400">
-                                        <Clock className="w-3 h-3" />
-                                        <span>{new Date(message.timestamp).toLocaleTimeString()}</span>
-                                    </div>
+                                <div className="w-8 h-8 bg-gradient-to-br from-purple-500 to-purple-600 rounded-lg flex items-center justify-center shrink-0">
+                                    {getMessageIcon(message.metadata)}
                                 </div>
                             )}
+                            <div className={message.role === "user" ? "" : "flex-1"}>
+                                {message.role === "assistant" && (
+                                    <div className="mb-2">
+                                        <ActionBadge metadata={message.metadata} />
+                                    </div>
+                                )}
+
+                                <div className={contentClassName}>
+                                    <MarkdownRenderer content={message.content} isUserMessage={message.role === "user"} />
+                                </div>
+
+                                {message.metadata?.sql ? (
+                                    <SQLQueryDisplay sql={String(message.metadata.sql)} />
+                                ) : null}
+
+                                {message.metadata?.results ? (
+                                    <QueryResultsDisplay results={message.metadata.results as Record<string, unknown>} />
+                                ) : null}
+
+                                {message.sources && Array.isArray(message.sources) && message.sources.length > 0 && (
+                                    <div className="mt-3 pt-3 border-t border-gray-200">
+                                        <p className="text-xs font-medium text-gray-500 mb-2">
+                                            Sources ({message.sources.length})
+                                        </p>
+                                        <div className="space-y-2">
+                                            {message.sources.slice(0, 3).map((source, i) => (
+                                                <div key={i} className="p-2 bg-gray-50 rounded-lg border border-gray-100">
+                                                    <p className="text-xs text-gray-600 line-clamp-2">
+                                                        {source.content_preview}
+                                                    </p>
+                                                    <p className="text-xs text-gray-400 mt-1">
+                                                        Relevance: {(source.score * 100).toFixed(0)}%
+                                                    </p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* Action buttons for assistant messages */}
+                                {message.role === "assistant" && (
+                                    <div className="flex items-center gap-4 pt-3 mt-3 border-t border-gray-100">
+                                        <button className="flex items-center gap-2 px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-medium text-gray-600 hover:bg-gray-50 transition-colors shadow-sm bg-white">
+                                            <PlusSquare size={14} />
+                                            Save to note
+                                        </button>
+                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
+                                            <Copy size={14} />
+                                        </button>
+                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
+                                            <ThumbsUp size={14} />
+                                        </button>
+                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
+                                            <ThumbsDown size={14} />
+                                        </button>
+                                        <div className="flex items-center gap-1 ml-auto text-xs text-gray-400">
+                                            <Clock className="w-3 h-3" />
+                                            <span>{new Date(message.timestamp).toLocaleTimeString()}</span>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                     </div>
-                </div>
-            ))}
+                );
+                return messageElement;
+            })}
 
             {/* Smart Loading indicator */}
             {isQuerying && (
