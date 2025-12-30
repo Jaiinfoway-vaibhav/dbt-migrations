@@ -1,10 +1,20 @@
-import { FC, useState, useEffect } from "react";
-import { X, Globe, Copy, Check, Loader2, Link as LinkIcon, Users, Trash2, Shield, UserPlus } from "lucide-react";
+import { FC, useState, useEffect, useRef } from "react";
+import { X, Globe, Copy, Check, Loader2, Link as LinkIcon, Users, Trash2, Shield, UserPlus, Search } from "lucide-react";
+
+interface User {
+    id: string;
+    clerk_user_id: string;
+    email: string;
+    name?: string;
+    first_name?: string;
+    last_name?: string;
+    image_url?: string;
+}
 
 interface Collaborator {
     id: string;
     user_id: string;
-    role: "viewer" | "editor";
+    role: "view" | "collaborate";
     created_at: string;
 }
 
@@ -31,23 +41,160 @@ const ShareModal: FC<ShareModalProps> = ({
     // Collaborators state
     const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
     const [newCollaboratorId, setNewCollaboratorId] = useState("");
-    const [newCollaboratorRole, setNewCollaboratorRole] = useState<"viewer" | "editor">("viewer");
+    const [newCollaboratorRole, setNewCollaboratorRole] = useState<"view" | "collaborate">("view");
     const [inviteLoading, setInviteLoading] = useState(false);
+    
+    // User search state
+    const [searchQuery, setSearchQuery] = useState("");
+    const [searchResults, setSearchResults] = useState<User[]>([]);
+    const [searchLoading, setSearchLoading] = useState(false);
+    const [showSearchResults, setShowSearchResults] = useState(false);
+    const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const searchInputRef = useRef<HTMLInputElement>(null);
 
+    const [actualConversationId, setActualConversationId] = useState<string | undefined>(undefined);
+    const [isInitializing, setIsInitializing] = useState(false);
+
+    // Create or get conversation from session ID
     useEffect(() => {
         if (isOpen && conversationId) {
-            fetchCollaborators();
+            // Reset state when modal opens
+            setActualConversationId(undefined);
+            setError("");
+            ensureConversation();
         }
     }, [isOpen, conversationId]);
 
-    const fetchCollaborators = async () => {
+    const ensureConversation = async () => {
+        if (!conversationId || !currentUserId) return;
+
+        setIsInitializing(true);
+        setError("");
+
+        // Check if conversationId is a UUID
+        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId);
+        
+        if (isUUID) {
+            // Already a UUID, use it directly
+            setActualConversationId(conversationId);
+            await fetchCollaborators(conversationId);
+            setIsInitializing(false);
+            return;
+        }
+
+        // Session ID - need to create or get conversation
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${conversationId}/collaborators`, {
+            const res = await fetch(`http://localhost:8004/api/conversations/`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-User-Id": currentUserId
+                },
+                body: JSON.stringify({
+                    user_id: currentUserId,
+                    title: "Shared Chat",
+                    document_ids: [] as string[]
+                })
+            });
+
+            if (res.ok) {
+                const data = await res.json();
+                // Extract UUID from response - it might be in different formats
+                const convId = data.id || data.conversation_id || data.uuid;
+                if (!convId) {
+                    throw new Error("No conversation ID in response");
+                }
+                console.log("Created conversation with ID:", convId);
+                setActualConversationId(convId);
+                await fetchCollaborators(convId);
+            } else {
+                const errorData = await res.json().catch(() => ({ detail: "Failed to create conversation" }));
+                const errorMsg = errorData.detail || errorData.message || JSON.stringify(errorData);
+                console.error("Failed to create conversation:", errorMsg);
+                setError(errorMsg);
+            }
+        } catch (err: any) {
+            const errorMessage = err.message || "Failed to initialize conversation";
+            setError(errorMessage);
+        } finally {
+            setIsInitializing(false);
+        }
+    };
+
+    // User search with debounce
+    useEffect(() => {
+        if (searchTimeoutRef.current) {
+            clearTimeout(searchTimeoutRef.current);
+        }
+
+        if (searchQuery.trim().length >= 2) {
+            searchTimeoutRef.current = setTimeout(() => {
+                searchUsers(searchQuery);
+            }, 300);
+        } else {
+            setSearchResults([]);
+            setShowSearchResults(false);
+        }
+
+        return () => {
+            if (searchTimeoutRef.current) {
+                clearTimeout(searchTimeoutRef.current);
+            }
+        };
+    }, [searchQuery]);
+
+    const searchUsers = async (query: string) => {
+        if (!query || query.length < 2) return;
+        
+        setSearchLoading(true);
+        try {
+            const res = await fetch(
+                `http://localhost:8004/api/users/search?q=${encodeURIComponent(query)}&limit=10${currentUserId ? `&exclude_user_id=${currentUserId}` : ""}`
+            );
+            if (res.ok) {
+                const data = await res.json();
+                setSearchResults(data.users || []);
+                setShowSearchResults(true);
+            }
+        } catch (err) {
+            console.error("Failed to search users:", err);
+            setSearchResults([]);
+        } finally {
+            setSearchLoading(false);
+        }
+    };
+
+    const selectUser = (user: User) => {
+        setNewCollaboratorId(user.clerk_user_id);
+        setSearchQuery(user.name || user.email);
+        setShowSearchResults(false);
+        searchInputRef.current?.blur();
+    };
+
+    const fetchCollaborators = async (convId?: string) => {
+        const id = convId || actualConversationId;
+        if (!id) {
+            console.warn("No conversation ID available for fetching collaborators");
+            return;
+        }
+        
+        // Ensure it's a UUID, not a session ID
+        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+        if (!isUUID) {
+            console.warn("Invalid conversation ID format:", id);
+            return;
+        }
+        
+        try {
+            const res = await fetch(`http://localhost:8004/api/conversations/${id}/collaborators`, {
                 headers: { "X-User-Id": currentUserId || "" }
             });
             if (res.ok) {
                 const data = await res.json();
                 setCollaborators(data);
+            } else {
+                const errorData = await res.json().catch(() => ({ detail: "Failed to fetch collaborators" }));
+                console.error("Failed to fetch collaborators:", errorData.detail || errorData);
             }
         } catch (err) {
             console.error("Failed to fetch collaborators:", err);
@@ -55,12 +202,13 @@ const ShareModal: FC<ShareModalProps> = ({
     };
 
     const handleAddCollaborator = async () => {
-        if (!newCollaboratorId.trim() || !conversationId) return;
+        if (!newCollaboratorId.trim() || !actualConversationId) return;
 
         setInviteLoading(true);
+        setError("");
         const isEmail = newCollaboratorId.includes("@");
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${conversationId}/collaborators`, {
+            const res = await fetch(`http://localhost:8004/api/conversations/${actualConversationId}/collaborators`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -73,56 +221,72 @@ const ShareModal: FC<ShareModalProps> = ({
             });
 
             if (!res.ok) {
-                const errorData = await res.json();
-                throw new Error(errorData.detail || "Failed to add collaborator");
+                const errorData = await res.json().catch(() => ({ detail: "Failed to add collaborator" }));
+                throw new Error(errorData.detail || errorData.message || "Failed to add collaborator");
             }
 
+            const responseData = await res.json().catch(() => ({}));
+            
             setNewCollaboratorId("");
+            setSearchQuery("");
+            setSearchResults([]);
             fetchCollaborators();
         } catch (err: any) {
-            setError(err.message || "Failed to add collaborator. Verify the input.");
+            const errorMessage = err.message || (typeof err === 'string' ? err : "Failed to add collaborator. Verify the input.");
+            setError(errorMessage);
         } finally {
             setInviteLoading(false);
         }
     };
 
     const handleRemoveCollaborator = async (userId: string) => {
-        if (!conversationId) return;
+        if (!actualConversationId) return;
 
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${conversationId}/collaborators/${userId}`, {
+            const res = await fetch(`http://localhost:8004/api/conversations/${actualConversationId}/collaborators/${userId}`, {
                 method: "DELETE",
                 headers: { "X-User-Id": currentUserId || "" }
             });
 
             if (res.ok) {
                 fetchCollaborators();
+            } else {
+                const errorData = await res.json().catch(() => ({ detail: "Failed to remove collaborator" }));
+                setError(errorData.detail || "Failed to remove collaborator");
             }
         } catch (err) {
             console.error("Failed to remove collaborator:", err);
+            setError("Failed to remove collaborator");
         }
     };
 
     if (!isOpen) return null;
 
     const handlePublish = async () => {
-        if (!conversationId) return;
+        if (!actualConversationId) {
+            setError("Please wait for conversation to be initialized");
+            return;
+        }
 
         setLoading(true);
         setError("");
 
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${conversationId}/publish`, {
+            const res = await fetch(`http://localhost:8004/api/conversations/${actualConversationId}/publish`, {
                 method: "POST",
                 headers: { "X-User-Id": currentUserId || "" }
             });
 
-            if (!res.ok) throw new Error("Failed to publish conversation");
+            if (!res.ok) {
+                const errorData = await res.json().catch(() => ({ detail: "Failed to publish conversation" }));
+                throw new Error(errorData.detail || errorData.message || "Failed to publish conversation");
+            }
 
             const data = await res.json();
             setShareToken(data.share_token);
-        } catch (err) {
-            setError("Failed to generate link. Please try again.");
+        } catch (err: any) {
+            const errorMessage = err.message || "Failed to generate link. Please try again.";
+            setError(errorMessage);
         } finally {
             setLoading(false);
         }
@@ -171,11 +335,18 @@ const ShareModal: FC<ShareModalProps> = ({
                         </div>
                     )}
 
-                    {!shareToken ? (
+                    {isInitializing ? (
+                        <div className="flex justify-center">
+                            <div className="flex items-center gap-2 text-gray-500">
+                                <Loader2 className="animate-spin" size={18} />
+                                <span>Initializing...</span>
+                            </div>
+                        </div>
+                    ) : !shareToken ? (
                         <div className="flex justify-center">
                             <button
                                 onClick={handlePublish}
-                                disabled={loading}
+                                disabled={loading || !actualConversationId}
                                 className="flex items-center gap-2 px-6 py-3 bg-purple-600 hover:bg-purple-700 text-white font-medium rounded-xl transition-all shadow-lg shadow-purple-200 disabled:opacity-70 disabled:cursor-not-allowed"
                             >
                                 {loading ? <Loader2 className="animate-spin" /> : <LinkIcon size={18} />}
@@ -208,6 +379,7 @@ const ShareModal: FC<ShareModalProps> = ({
                         </div>
                     )}
 
+                    {!isInitializing && (
                     <div className="border-t border-gray-100 pt-6 space-y-4">
                         <div className="flex items-center gap-2 text-gray-900 font-medium">
                             <Users size={18} />
@@ -215,25 +387,71 @@ const ShareModal: FC<ShareModalProps> = ({
                         </div>
 
                         {/* Add Collaborator */}
-                        <div className="flex flex-col gap-2">
+                        <div className="flex flex-col gap-2 relative">
                             <div className="flex gap-2">
-                                <input
-                                    type="text"
-                                    placeholder="Enter Email Address or User ID"
-                                    value={newCollaboratorId}
-                                    onChange={(e) => setNewCollaboratorId(e.target.value)}
-                                    className="flex-1 bg-white border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500/20"
-                                />
-                                <p className="text-[10px] text-gray-400 mt-1 px-1">
-                                    Invite by email address for the best experience.
-                                </p>
+                                <div className="flex-1 relative">
+                                    <div className="relative">
+                                        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                        <input
+                                            ref={searchInputRef}
+                                            type="text"
+                                            placeholder="Search users by name or email..."
+                                            value={searchQuery}
+                                            onChange={(e) => {
+                                                setSearchQuery(e.target.value);
+                                                setNewCollaboratorId(e.target.value);
+                                            }}
+                                            onFocus={() => {
+                                                if (searchResults.length > 0) {
+                                                    setShowSearchResults(true);
+                                                }
+                                            }}
+                                            onBlur={() => {
+                                                // Delay to allow click on search results
+                                                setTimeout(() => setShowSearchResults(false), 200);
+                                            }}
+                                            className="w-full bg-white border border-gray-200 rounded-xl pl-10 pr-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500/20"
+                                        />
+                                    </div>
+                                    
+                                    {/* Search Results Dropdown */}
+                                    {showSearchResults && searchResults.length > 0 && (
+                                        <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg max-h-60 overflow-y-auto">
+                                            {searchResults.map((user) => (
+                                                <div
+                                                    key={user.id}
+                                                    onClick={() => selectUser(user)}
+                                                    className="p-3 hover:bg-gray-50 cursor-pointer flex items-center gap-3 border-b border-gray-100 last:border-b-0"
+                                                >
+                                                    <div className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-xs font-bold text-purple-600 shrink-0">
+                                                        {user.name?.charAt(0).toUpperCase() || user.email.charAt(0).toUpperCase()}
+                                                    </div>
+                                                    <div className="flex-1 min-w-0">
+                                                        <p className="text-sm font-medium text-gray-900 truncate">
+                                                            {user.name || user.email}
+                                                        </p>
+                                                        {user.name && (
+                                                            <p className="text-xs text-gray-500 truncate">{user.email}</p>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                    
+                                    {searchLoading && (
+                                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                                            <Loader2 size={16} className="animate-spin text-gray-400" />
+                                        </div>
+                                    )}
+                                </div>
                                 <select
                                     value={newCollaboratorRole}
-                                    onChange={(e) => setNewCollaboratorRole(e.target.value as "viewer" | "editor")}
-                                    className="bg-gray-50 border border-gray-200 rounded-xl px-2 py-2 text-sm outline-none"
+                                    onChange={(e) => setNewCollaboratorRole(e.target.value as "view" | "collaborate")}
+                                    className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500/20"
                                 >
-                                    <option value="viewer">Viewer</option>
-                                    <option value="editor">Editor</option>
+                                    <option value="view">View</option>
+                                    <option value="collaborate">Collaborate</option>
                                 </select>
                                 <button
                                     onClick={handleAddCollaborator}
@@ -243,6 +461,9 @@ const ShareModal: FC<ShareModalProps> = ({
                                     {inviteLoading ? <Loader2 size={18} className="animate-spin" /> : <UserPlus size={18} />}
                                 </button>
                             </div>
+                            <p className="text-[10px] text-gray-400 px-1">
+                                Search by name or email. Users with "View" can only read, "Collaborate" can extend the chat.
+                            </p>
                         </div>
 
                         {/* Collaborator List */}
@@ -253,7 +474,7 @@ const ShareModal: FC<ShareModalProps> = ({
                                 collaborators.map((collab) => (
                                     <div key={collab.id} className="flex items-center justify-between p-2 hover:bg-gray-50 rounded-lg transition-colors border border-transparent hover:border-gray-100">
                                         <div className="flex items-center gap-3 min-w-0">
-                                            <div className="w-8 h-8 bg-gray-100 rounded-full flex items-center justify-center text-xs font-bold text-gray-500 shrink-0">
+                                            <div className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-xs font-bold text-purple-600 shrink-0">
                                                 {collab.user_id.charAt(0).toUpperCase()}
                                             </div>
                                             <div className="min-w-0">
@@ -262,7 +483,9 @@ const ShareModal: FC<ShareModalProps> = ({
                                                 </p>
                                                 <div className="flex items-center gap-1 text-[10px] text-gray-500">
                                                     <Shield size={10} />
-                                                    <span className="capitalize">{collab.role}</span>
+                                                    <span className="capitalize">
+                                                        {collab.role === "view" ? "View" : collab.role === "collaborate" ? "Collaborate" : collab.role}
+                                                    </span>
                                                 </div>
                                             </div>
                                         </div>
@@ -278,6 +501,7 @@ const ShareModal: FC<ShareModalProps> = ({
                             )}
                         </div>
                     </div>
+                    )}
                 </div>
             </div>
         </div>

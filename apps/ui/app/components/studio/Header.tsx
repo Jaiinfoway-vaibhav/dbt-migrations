@@ -12,20 +12,22 @@ interface HeaderProps {
     onCreateNotebook?: () => void;
     onShare?: () => void;
     currentUserId?: string;
+    onConversationSelect?: (conversationId: string) => void;
 }
 
 const Header = ({
     title = "Intellibooks Studio",
     onCreateNotebook,
     onShare,
-    currentUserId
+    currentUserId,
+    onConversationSelect
 }: HeaderProps) => {
     const [showIntegrations, setShowIntegrations] = useState(false);
     const router = useRouter();
 
     return (
         <>
-            <header className="flex items-center justify-between px-6 py-3 bg-white/80 backdrop-blur-xl border-b border-gray-200/50 shrink-0">
+            <header className="flex items-center justify-between px-6 py-3 bg-white/80 backdrop-blur-xl border-b border-gray-200/50 shrink-0 relative z-40">
                 <div className="flex items-center gap-4">
                     <button
                         onClick={() => router.push("/dashboard")}
@@ -65,7 +67,10 @@ const Header = ({
                         <span className="text-sm font-medium">Share</span>
                     </button>
 
-                    <NotificationCenter currentUserId={currentUserId || ""} />
+                    <NotificationCenter 
+                        currentUserId={currentUserId || ""} 
+                        onConversationSelect={onConversationSelect}
+                    />
 
                     <button
                         onClick={() => router.push("/settings")}

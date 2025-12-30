@@ -21,6 +21,7 @@ import AudioView from "@/components/studio/AudioView";
 import VideoView from "@/components/studio/VideoView";
 import InfographicView from "@/components/studio/InfographicView";
 import SlideDeckView from "@/components/studio/SlideDeckView";
+import ShareModal from "@/components/studio/ShareModal";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import {
     listSessions,
@@ -87,6 +88,7 @@ function KnowledgePageContent({
     const [showVideo, setShowVideo] = useState(false);
     const [showInfographic, setShowInfographic] = useState(false);
     const [showSlideDeck, setShowSlideDeck] = useState(false);
+    const [showShareModal, setShowShareModal] = useState(false);
 
     // Customization Modal
     const [showCustomization, setShowCustomization] = useState(false);
@@ -99,10 +101,127 @@ function KnowledgePageContent({
     // Use session ID from props (managed by outer component)
     const setCurrentSessionId = onSessionChange;
 
+    // Conversation messages state (for shared conversations)
+    const [conversationMessages, setConversationMessages] = useState<any[]>([]);
+    const [isLoadingConversation, setIsLoadingConversation] = useState(false);
+    const [userConversationRole, setUserConversationRole] = useState<"owner" | "editor" | "viewer" | null>(null);
+
     // RAG State
     const [documents, setDocuments] = useState<Document[]>([]);
     const [uploadProgress, setUploadProgress] = useState<UploadProgress[]>([]);
     const [notebookTitle, setNotebookTitle] = useState("Knowledge Base");
+
+    // Reset role and messages when switching to a normal session (not UUID)
+    useEffect(() => {
+        if (!currentSessionId) return;
+        
+        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId);
+        if (!isUUID) {
+            // Normal session - reset role and messages
+            console.log(`[Session Reset] Normal session detected, resetting role and messages`);
+            setUserConversationRole(null);
+            setConversationMessages([]);
+        }
+    }, [currentSessionId]);
+
+    // Load conversation messages if conversationId is provided (UUID)
+    useEffect(() => {
+        const loadConversation = async () => {
+            if (!currentSessionId || !user?.id) {
+                console.log(`[loadConversation] Skipping: currentSessionId=${currentSessionId}, user.id=${user?.id}`);
+                return;
+            }
+            
+            // Check if it's a UUID (conversation ID) not a session ID
+            const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId);
+            if (!isUUID) {
+                console.log(`[loadConversation] Not a UUID, skipping: ${currentSessionId}`);
+                return; // Not a conversation ID, skip
+            }
+            
+            console.log(`[loadConversation] 🔄 Loading conversation: ${currentSessionId} for user: ${user.id}`);
+            setIsLoadingConversation(true);
+            try {
+                const res = await fetch(`http://localhost:8004/api/conversations/${currentSessionId}`, {
+                    headers: { "X-User-Id": user.id }
+                });
+                
+                console.log(`[loadConversation] API response status: ${res.status}`);
+                
+                if (res.ok) {
+                    const data = await res.json();
+                    console.log(`[loadConversation] ✅ Loaded conversation:`, {
+                        id: data.id,
+                        title: data.title,
+                        messageCount: data.messages?.length || 0,
+                        messages: data.messages?.map((m: { id: string; role: string; content: string }) => ({ id: m.id, role: m.role, content: m.content.substring(0, 50) }))
+                    });
+                    
+                    // Convert messages to the format expected by ChatPanel
+                    const formattedMessages = (data.messages || []).map((msg: any) => ({
+                        id: msg.id,
+                        role: msg.role,
+                        content: msg.content,
+                        timestamp: new Date(msg.created_at),
+                        sources: [],
+                        metadata: msg.metadata_ || {}
+                    }));
+                    
+                    console.log(`[loadConversation] 📝 Formatted ${formattedMessages.length} messages:`, formattedMessages.map((m: { id: string; role: string; content: string }) => ({ id: m.id, role: m.role, content: m.content.substring(0, 30) })));
+                    setConversationMessages(formattedMessages);
+                    
+                    // Set title if available
+                    if (data.title) {
+                        setNotebookTitle(data.title);
+                    }
+                    
+                    // Check user's role in this conversation
+                    // Owner and editor can collaborate, viewer is read-only
+                    const checkRole = async () => {
+                        try {
+                            const roleRes = await fetch(`http://localhost:8004/api/conversations/${currentSessionId}/collaborators`, {
+                                headers: { "X-User-Id": user.id }
+                            });
+                            if (roleRes.ok) {
+                                // If user is owner, they can edit
+                                if (data.user_id === user.id) {
+                                    console.log(`[loadConversation] User is owner`);
+                                    setUserConversationRole("owner");
+                                } else {
+                                    // Check collaborator role
+                                    const collaborators = await roleRes.json();
+                                    const userCollab = collaborators.find((c: any) => c.user_id === user.id);
+                                    if (userCollab) {
+                                        const role = userCollab.role === "collaborate" ? "editor" : "viewer";
+                                        console.log(`[loadConversation] User is ${role}`);
+                                        setUserConversationRole(role);
+                                    } else {
+                                        console.log(`[loadConversation] User is viewer (default)`);
+                                        setUserConversationRole("viewer"); // Default to viewer for shared conversations
+                                    }
+                                }
+                            }
+                        } catch (err) {
+                            console.error("[loadConversation] Error checking role:", err);
+                            // Don't set to viewer on error - let it remain null or previous value
+                            // Only set viewer if explicitly determined from API
+                        }
+                    };
+                    await checkRole();
+                } else {
+                    const errorText = await res.text();
+                    console.error(`[loadConversation] ❌ Failed to load conversation: ${res.status} - ${errorText}`);
+                }
+            } catch (err) {
+                console.error("[loadConversation] ❌ Error loading conversation:", err);
+            } finally {
+                setIsLoadingConversation(false);
+                console.log(`[loadConversation] ✅ Finished loading conversation`);
+            }
+        };
+        
+        loadConversation();
+    }, [currentSessionId, user?.id]);
 
     // Use TanStack Query for RAG stats
     const { data: stats } = useQuery({
@@ -686,6 +805,29 @@ function KnowledgePageContent({
             <Header
                 title={isUploading ? "Uploading..." : notebookTitle}
                 onCreateNotebook={handleCreateNotebook}
+                onShare={() => setShowShareModal(true)}
+                currentUserId={user?.id}
+                onConversationSelect={async (conversationId) => {
+                    console.log(`[Studio] Conversation selected from notification: ${conversationId}`);
+                    // Verify access before switching
+                    if (user?.id) {
+                        try {
+                            const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                                headers: { "X-User-Id": user.id }
+                            });
+                            if (accessCheck.ok) {
+                                console.log(`[Studio] Access verified, switching to conversation: ${conversationId}`);
+                                setCurrentSessionId(conversationId);
+                                // Update URL without reload
+                                router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
+                            } else {
+                                console.warn(`[Studio] Access denied for conversation: ${conversationId}`);
+                            }
+                        } catch (err) {
+                            console.error(`[Studio] Error verifying access:`, err);
+                        }
+                    }
+                }}
             />
 
             <main className="flex-1 flex overflow-hidden p-4 gap-2 relative">
@@ -794,8 +936,52 @@ function KnowledgePageContent({
                                     <ChatPanel
                                         hasSources={hasSources}
                                         onUploadClick={() => setShowUploadModal(true)}
+                                        onShareClick={() => setShowShareModal(true)}
                                         isUploading={isUploading}
                                         stats={stats}
+                                        messages={
+                                            // For shared conversations (UUID), merge conversation messages with WebSocket messages
+                                            // For regular sessions, let WebSocket handle messages
+                                            (() => {
+                                                const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId || "");
+                                                console.log(`[ChatPanel messages] isUUID=${isUUID}, conversationMessages.length=${conversationMessages.length}, wsMessages.length=${wsContext?.messages?.length || 0}`);
+                                                
+                                                if (isUUID && conversationMessages.length > 0) {
+                                                    // Merge: use conversation messages as base, then add any new WebSocket messages
+                                                    const wsMessages = wsContext?.messages || [];
+                                                    const merged = [...conversationMessages];
+                                                    
+                                                    console.log(`[ChatPanel messages] Merging ${conversationMessages.length} conversation messages with ${wsMessages.length} WebSocket messages`);
+                                                    
+                                                    // Add WebSocket messages that aren't already in conversation messages
+                                                    wsMessages.forEach((wsMsg) => {
+                                                        if (!merged.find((m) => m.id === wsMsg.id)) {
+                                                            merged.push({
+                                                                id: wsMsg.id,
+                                                                role: wsMsg.role,
+                                                                content: wsMsg.content,
+                                                                timestamp: wsMsg.timestamp,
+                                                                sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg.metadata.sources : [],
+                                                                metadata: wsMsg.metadata || {}
+                                                            });
+                                                        }
+                                                    });
+                                                    
+                                                    // Sort by timestamp
+                                                    merged.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+                                                    console.log(`[ChatPanel messages] ✅ Returning ${merged.length} merged messages`);
+                                                    return merged;
+                                                }
+                                                // For regular sessions, let WebSocket handle it (undefined = use WebSocket)
+                                                console.log(`[ChatPanel messages] Using WebSocket messages (undefined)`);
+                                                return undefined;
+                                            })()
+                                        }
+                                        readOnly={(() => {
+                                            const readOnlyValue = userConversationRole === "viewer";
+                                            console.log(`[ChatPanel readOnly] userConversationRole=${userConversationRole}, readOnly=${readOnlyValue}`);
+                                            return readOnlyValue;
+                                        })()}
                                     />
                                 </div>
                             </motion.div>
@@ -924,6 +1110,15 @@ function KnowledgePageContent({
                     onTextUpload={handleTextUpload}
                 />
             )}
+
+            {showShareModal && (
+                <ShareModal
+                    isOpen={showShareModal}
+                    onClose={() => setShowShareModal(false)}
+                    conversationId={currentSessionId || wsContext.sessionId || undefined}
+                    currentUserId={user?.id}
+                />
+            )}
         </div>
     );
 }
@@ -935,6 +1130,62 @@ export default function KnowledgePage() {
     const { isSignedIn, isLoaded, user } = useUser();
     const router = useRouter();
 
+    // Watch for URL changes (e.g., when clicking notifications)
+    // Use a polling approach to detect URL changes since Next.js router doesn't trigger events
+    useEffect(() => {
+        if (!isLoaded || !isSignedIn || !user) return;
+        
+        let lastUrl = window.location.href;
+        
+        const checkUrlParams = () => {
+            const currentUrl = window.location.href;
+            if (currentUrl === lastUrl) return; // No change
+            lastUrl = currentUrl;
+            
+            const urlParams = new URLSearchParams(window.location.search);
+            const conversationId = urlParams.get('conversationId');
+            
+            // Only update if conversationId changed and is different from current
+            if (conversationId && conversationId !== currentSessionId) {
+                console.log(`[Studio] 🔄 URL changed, loading conversation: ${conversationId}`);
+                const loadFromUrl = async () => {
+                    try {
+                        const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                            headers: { "X-User-Id": user.id }
+                        });
+                        if (accessCheck.ok) {
+                            console.log(`[Studio] ✅ Access granted, switching to conversation: ${conversationId}`);
+                            setCurrentSessionId(conversationId);
+                        } else {
+                            console.warn(`[Studio] ❌ Access denied for conversation ${conversationId}`);
+                        }
+                    } catch (err) {
+                        console.error(`[Studio] ❌ Error checking conversation access:`, err);
+                    }
+                };
+                loadFromUrl();
+            }
+        };
+        
+        // Check immediately
+        checkUrlParams();
+        
+        // Poll for URL changes every 500ms (only when on /studio page)
+        const interval = setInterval(() => {
+            if (window.location.pathname === '/studio') {
+                checkUrlParams();
+            }
+        }, 500);
+        
+        // Also listen for popstate (back/forward)
+        window.addEventListener('popstate', checkUrlParams);
+        
+        return () => {
+            clearInterval(interval);
+            window.removeEventListener('popstate', checkUrlParams);
+        };
+    }, [isLoaded, isSignedIn, user, currentSessionId]);
+
     // Initialize session from database or generate new one
     useEffect(() => {
         const initSession = async () => {
@@ -943,7 +1194,42 @@ export default function KnowledgePage() {
             const userId = user.id;
 
             try {
-                // Try to fetch existing sessions for this user
+                // Check if conversationId is in URL params (ONLY from explicit notification click)
+                // This is the ONLY way conversations should be loaded - never auto-load from WebSocket
+                const urlParams = new URLSearchParams(window.location.search);
+                const conversationId = urlParams.get('conversationId');
+                
+                console.log(`[Studio] Initializing session. URL conversationId: ${conversationId}, currentSessionId: ${currentSessionId}`);
+                
+                if (conversationId) {
+                    // User explicitly clicked a notification - load this conversation
+                    // Verify user has access before loading
+                    try {
+                        console.log(`[Studio] 🔍 Checking access for conversation: ${conversationId}, userId: ${userId}`);
+                        const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                            headers: { "X-User-Id": userId }
+                        });
+                        if (accessCheck.ok) {
+                            console.log(`[Studio] ✅ Access granted, setting conversation: ${conversationId}`);
+                            setCurrentSessionId(conversationId);
+                            setIsInitialized(true);
+                            console.log(`[Studio] ✅ Session initialized with conversationId: ${conversationId}`);
+                            return;
+                        } else {
+                            const errorText = await accessCheck.text();
+                            console.warn(`[Studio] ❌ Access denied for conversation ${conversationId}: ${accessCheck.status} - ${errorText}`);
+                            // Fall through to create new session
+                        }
+                    } catch (err) {
+                        console.error(`[Studio] ❌ Error checking conversation access:`, err);
+                        // Fall through to create new session
+                    }
+                }
+
+                // No conversationId in URL - load user's own sessions only
+                // DO NOT automatically load shared conversations - user must click notification
+                // DO NOT load conversations from WebSocket messages - only from URL params
+                console.log("[Studio] No conversationId in URL - loading user's own sessions");
                 const response = await listSessions(userId);
 
                 if (response.sessions.length > 0) {
@@ -968,6 +1254,7 @@ export default function KnowledgePage() {
 
         initSession();
     }, [isLoaded, isSignedIn, user]);
+    
 
     // Redirect if not signed in
     useEffect(() => {
@@ -986,7 +1273,7 @@ export default function KnowledgePage() {
     }
 
     return (
-        <WebSocketProvider sessionId={currentSessionId}>
+        <WebSocketProvider sessionId={currentSessionId} userId={user?.id || undefined}>
             <KnowledgePageContent
                 currentSessionId={currentSessionId}
                 onSessionChange={setCurrentSessionId}
