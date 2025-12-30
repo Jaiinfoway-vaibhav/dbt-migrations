@@ -1,9 +1,10 @@
 """Nango client for fetching OAuth tokens and making authenticated API calls."""
 
-import os
-import httpx
 import logging
-from typing import Optional, Any, Dict
+import os
+from typing import Any
+
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,7 @@ NANGO_API_URL = "https://api.nango.dev"
 async def get_connection_credentials(
     provider: str,
     connection_id: str,
-) -> Optional[Dict[str, Any]]:
+) -> dict[str, Any] | None:
     """
     Get OAuth credentials from Nango for a specific connection.
 
@@ -66,9 +67,9 @@ async def proxy_request(
     connection_id: str,
     method: str,
     endpoint: str,
-    params: Optional[Dict] = None,
-    json_data: Optional[Dict] = None,
-) -> Optional[Dict[str, Any]]:
+    params: dict | None = None,
+    json_data: dict | None = None,
+) -> dict[str, Any] | None:
     """
     Make a proxied API request through Nango.
     Nango handles token refresh automatically.

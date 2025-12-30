@@ -604,7 +604,6 @@ class ChromaVectorStore:
 
         # Search with automatic fallback on connection errors or stale collection
         max_attempts = 3  # Try once, refresh collection once, fallback once
-        last_error = None
         collection_refreshed = False
 
         for attempt in range(max_attempts):
@@ -652,7 +651,6 @@ class ChromaVectorStore:
                 return search_results
 
             except Exception as e:
-                last_error = e
                 logger.error(f"❌ Search error (attempt {attempt + 1}): {e}")
 
                 # Check if this is a stale collection error (404 on collection)

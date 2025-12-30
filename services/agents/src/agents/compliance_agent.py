@@ -1,6 +1,6 @@
 """Compliance Agent - Regulatory compliance validation agent using LangChain Deep Agents."""
 
-from typing import Optional, Any, Dict, List
+from typing import Optional, Any, Dict
 from pathlib import Path
 import logging
 import sys
@@ -65,8 +65,8 @@ except ImportError:
         AgentResult = None
         AgentContext = None
 
-from ..llm_factory import create_llm_settings
-from ..middleware import ComplianceMiddleware
+from ..llm_factory import create_llm_settings  # noqa: E402
+from ..middleware import ComplianceMiddleware  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +217,6 @@ def validate_compliance(
     
     # Also check context (user input) for hate speech if provided
     context_lower = context.lower() if context else ""
-    content_to_check = content_lower
     if context and context_lower:
         # Check context separately for hate speech (user input validation)
         for pattern, description in hate_speech_patterns:
@@ -478,7 +477,7 @@ Remember: Your goal is to ensure all content meets regulatory compliance standar
                     )
                 
                 backend = create_backend
-                self.logger.info(f"Long-term memory enabled for compliance agent")
+                self.logger.info("Long-term memory enabled for compliance agent")
             except Exception as e:
                 self.logger.warning(f"Failed to initialize memory backend: {e}")
                 backend = None
@@ -528,7 +527,7 @@ Remember: Your goal is to ensure all content meets regulatory compliance standar
             
             self.deep_agent = create_deep_agent(**create_kwargs)
             self.logger.info("Compliance Agent initialized successfully")
-            self.logger.info(f"  - Tools: validate_compliance, search_regulations, audit_decision")
+            self.logger.info("  - Tools: validate_compliance, search_regulations, audit_decision")
             self.logger.info(f"  - Memory: {'Enabled' if backend else 'Disabled'}")
         except Exception as e:
             self.logger.error(f"Failed to create compliance agent: {e}")
@@ -598,9 +597,9 @@ Remember: Your goal is to ensure all content meets regulatory compliance standar
                     if isinstance(content, str):
                         try:
                             content = json.loads(content)
-                        except:
+                        except Exception:
                             pass
-                    
+
                     if isinstance(content, dict):
                         if "is_compliant" in content or "violations" in content:
                             validation_results.append(content)

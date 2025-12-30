@@ -5,9 +5,8 @@ High-level interface for running RAG evaluation benchmarks.
 """
 
 import json
-import asyncio
 from dataclasses import dataclass
-from typing import List, Dict, Any, Optional, Callable, Awaitable
+from typing import List, Dict, Any, Optional, Callable
 from pathlib import Path
 import time
 

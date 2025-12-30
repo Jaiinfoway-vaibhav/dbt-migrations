@@ -40,7 +40,9 @@ try:
     )
 except ImportError:
     logger.info("Sentry not available, running without error tracking")
-    capture_exception = lambda e, **kwargs: logger.exception(str(e))
+
+    def capture_exception(e, **kwargs):
+        logger.exception(str(e))
 
 # Global instances
 pipeline = None
@@ -83,7 +85,7 @@ async def lifespan(app: FastAPI):
         config = load_config()
         pipeline = IntelliBooksPipeline(config)
 
-        logger.info(f"RAG Service initialized successfully")
+        logger.info("RAG Service initialized successfully")
         logger.info(f"  ChromaDB: {config.chroma_host}:{config.chroma_port}")
         logger.info(f"  Ray enabled: {pipeline.ray_available}")
         logger.info(f"  RabbitMQ enabled: {pipeline.rabbitmq is not None}")
@@ -240,8 +242,6 @@ async def upload_document(
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
     try:
-        start_time = time.time()
-
         content = await file.read()
         filename = file.filename or "unknown"
         file_extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else None
@@ -261,7 +261,7 @@ async def upload_document(
         # Create document record before processing (status: processing)
         doc_persisted = False
         if document_repo and session_id:
-            logger.info(f"Persisting document to database...")
+            logger.info("Persisting document to database...")
             doc_persisted = True
             await document_repo.create(
                 document_id=final_document_id,

@@ -410,7 +410,7 @@ class PgVectorStore:
         try:
             pool = await self._get_pool()
             async with pool.acquire() as conn:
-                result = await conn.execute(
+                await conn.execute(
                     "DELETE FROM document_embeddings WHERE session_id = $1",
                     session_id
                 )

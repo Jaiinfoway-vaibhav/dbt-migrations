@@ -1,8 +1,6 @@
 """Audio Generator using Edge TTS for document audio summaries."""
 
-import asyncio
 import logging
-import os
 import time
 import hashlib
 from pathlib import Path

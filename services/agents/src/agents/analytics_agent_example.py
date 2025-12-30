@@ -5,9 +5,7 @@ This demonstrates how to configure and use the AnalyticsAgent with different
 database configurations.
 """
 
-import asyncio
 from analytics_agent import AnalyticsAgent
-from database import DatabaseType
 
 
 async def example_postgresql():

@@ -1,13 +1,13 @@
 """Gmail MCP Server - Access Gmail via Nango OAuth."""
 
-import os
 import json
 import logging
+import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -39,14 +39,14 @@ class MCPRequest(BaseModel):
     jsonrpc: str = "2.0"
     id: str
     method: str
-    params: Dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
 class MCPResponse(BaseModel):
     jsonrpc: str = "2.0"
     id: str
-    result: Optional[Dict[str, Any]] = None
-    error: Optional[Dict[str, Any]] = None
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
 
 
 # Tool definitions
@@ -121,7 +121,7 @@ TOOLS = [
 ]
 
 
-async def get_gmail_client(user_id: str) -> Optional[httpx.AsyncClient]:
+async def get_gmail_client(user_id: str) -> httpx.AsyncClient | None:
     """Get an authenticated httpx client for Gmail API."""
     credentials = await get_connection_credentials("google", user_id)
     if not credentials or not credentials.get("access_token"):
@@ -136,10 +136,10 @@ async def get_gmail_client(user_id: str) -> Optional[httpx.AsyncClient]:
 
 async def list_messages(
     user_id: str,
-    query: Optional[str] = None,
+    query: str | None = None,
     max_results: int = 10,
-    label_ids: Optional[List[str]] = None,
-) -> Dict[str, Any]:
+    label_ids: list[str] | None = None,
+) -> dict[str, Any]:
     """List Gmail messages."""
     client = await get_gmail_client(user_id)
     if not client:
@@ -194,7 +194,7 @@ async def get_message(
     user_id: str,
     message_id: str,
     format: str = "full",
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Get a specific Gmail message."""
     client = await get_gmail_client(user_id)
     if not client:
@@ -247,7 +247,7 @@ async def search_emails(
     user_id: str,
     query: str,
     max_results: int = 20,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Search emails using Gmail query syntax."""
     return await list_messages(user_id, query=query, max_results=max_results)
 
@@ -257,9 +257,9 @@ async def send_email(
     to: str,
     subject: str,
     body: str,
-    cc: Optional[str] = None,
-    bcc: Optional[str] = None,
-) -> Dict[str, Any]:
+    cc: str | None = None,
+    bcc: str | None = None,
+) -> dict[str, Any]:
     """Send an email via Gmail."""
     client = await get_gmail_client(user_id)
     if not client:
@@ -300,7 +300,7 @@ async def send_email(
         return {"error": str(e)}
 
 
-async def get_labels(user_id: str) -> Dict[str, Any]:
+async def get_labels(user_id: str) -> dict[str, Any]:
     """Get all Gmail labels."""
     client = await get_gmail_client(user_id)
     if not client:

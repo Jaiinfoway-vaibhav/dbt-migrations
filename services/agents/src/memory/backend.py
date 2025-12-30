@@ -5,11 +5,9 @@ Implements CompositeBackend pattern for routing filesystem operations
 to different storage backends based on path prefixes.
 """
 
-from typing import Dict, Any, Optional, List
+from typing import Dict, Optional, List
 from pathlib import Path
-import json
 import logging
-from datetime import datetime
 
 logger = logging.getLogger(__name__)
 

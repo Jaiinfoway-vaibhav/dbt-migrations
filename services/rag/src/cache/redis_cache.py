@@ -386,7 +386,8 @@ class RedisCache:
 
         try:
             info = await self._client.info("memory")
-            db_info = await self._client.info("keyspace")
+            # keyspace info available but not currently used
+            await self._client.info("keyspace")
 
             # Count RAG keys
             query_count = 0

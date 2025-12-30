@@ -8,9 +8,8 @@ from typing import Dict, Any, Optional, List
 from datetime import datetime
 import json
 import logging
-from pathlib import Path
 
-from .backend import CompositeBackend, BackendProtocol
+from .backend import BackendProtocol
 
 logger = logging.getLogger(__name__)
 

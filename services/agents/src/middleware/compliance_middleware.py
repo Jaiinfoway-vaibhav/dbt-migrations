@@ -8,7 +8,6 @@ regulatory compliance in agent responses.
 from typing import Any, Dict, List, Optional, Callable
 import logging
 import re
-import asyncio
 
 try:
     from langchain.agents.factory import AgentMiddleware
@@ -75,7 +74,7 @@ class ComplianceMiddleware(AgentMiddleware):
             log_violations: If True, log all compliance violations
         """
         # Initialize parent class if AgentMiddleware is available
-        if AGENT_MIDDLEWARE_AVAILABLE and AgentMiddleware != object:
+        if AGENT_MIDDLEWARE_AVAILABLE and AgentMiddleware is not object:
             super().__init__()
         
         self.strict_mode = strict_mode

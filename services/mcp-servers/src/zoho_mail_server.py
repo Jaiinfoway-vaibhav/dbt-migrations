@@ -1,10 +1,10 @@
 """Zoho Mail MCP Server - Access Zoho Mail via Nango OAuth."""
 
-import os
 import json
 import logging
+import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import httpx
 from fastapi import FastAPI
@@ -39,14 +39,14 @@ class MCPRequest(BaseModel):
     jsonrpc: str = "2.0"
     id: str
     method: str
-    params: Dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
 class MCPResponse(BaseModel):
     jsonrpc: str = "2.0"
     id: str
-    result: Optional[Dict[str, Any]] = None
-    error: Optional[Dict[str, Any]] = None
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
 
 
 # Tool definitions
@@ -132,7 +132,7 @@ TOOLS = [
 ]
 
 
-async def get_zoho_client(user_id: str) -> Optional[httpx.AsyncClient]:
+async def get_zoho_client(user_id: str) -> httpx.AsyncClient | None:
     """Get an authenticated httpx client for Zoho Mail API."""
     credentials = await get_connection_credentials("zoho-mail", user_id)
     if not credentials or not credentials.get("access_token"):
@@ -145,7 +145,7 @@ async def get_zoho_client(user_id: str) -> Optional[httpx.AsyncClient]:
     )
 
 
-async def get_account_id(client: httpx.AsyncClient) -> Optional[str]:
+async def get_account_id(client: httpx.AsyncClient) -> str | None:
     """Get the Zoho Mail account ID for the authenticated user."""
     try:
         response = await client.get("/accounts")
@@ -165,7 +165,7 @@ async def list_messages(
     folder_id: str = "inbox",
     limit: int = 20,
     start: int = 0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """List Zoho Mail messages."""
     client = await get_zoho_client(user_id)
     if not client:
@@ -219,7 +219,7 @@ async def get_message(
     user_id: str,
     message_id: str,
     folder_id: str,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Get a specific Zoho Mail message."""
     client = await get_zoho_client(user_id)
     if not client:
@@ -260,7 +260,7 @@ async def search_emails(
     user_id: str,
     search_key: str,
     limit: int = 20,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Search emails in Zoho Mail."""
     client = await get_zoho_client(user_id)
     if not client:
@@ -310,9 +310,9 @@ async def send_email(
     to_address: str,
     subject: str,
     content: str,
-    cc_address: Optional[str] = None,
-    bcc_address: Optional[str] = None,
-) -> Dict[str, Any]:
+    cc_address: str | None = None,
+    bcc_address: str | None = None,
+) -> dict[str, Any]:
     """Send an email via Zoho Mail."""
     client = await get_zoho_client(user_id)
     if not client:
@@ -353,7 +353,7 @@ async def send_email(
         return {"error": str(e)}
 
 
-async def get_folders(user_id: str) -> Dict[str, Any]:
+async def get_folders(user_id: str) -> dict[str, Any]:
     """Get all Zoho Mail folders."""
     client = await get_zoho_client(user_id)
     if not client:
@@ -388,7 +388,7 @@ async def get_folders(user_id: str) -> Dict[str, Any]:
         return {"error": str(e)}
 
 
-async def get_account_info(user_id: str) -> Dict[str, Any]:
+async def get_account_info(user_id: str) -> dict[str, Any]:
     """Get Zoho Mail account information."""
     client = await get_zoho_client(user_id)
     if not client:

@@ -5,7 +5,7 @@ MCP Registry - Service discovery and management for MCP servers.
 import logging
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import redis.asyncio as redis
 
@@ -22,9 +22,9 @@ class MCPServerInfo:
         description: str,
         endpoint: str,
         transport: str = "http",
-        tools: List[Dict[str, Any]] = None,
-        resources: List[Dict[str, Any]] = None,
-        metadata: Dict[str, Any] = None,
+        tools: list[dict[str, Any]] = None,
+        resources: list[dict[str, Any]] = None,
+        metadata: dict[str, Any] = None,
     ):
         self.name = name
         self.version = version
@@ -38,7 +38,7 @@ class MCPServerInfo:
         self.last_health_check = datetime.utcnow()
         self.registered_at = datetime.utcnow()
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "version": self.version,
@@ -58,10 +58,10 @@ class MCPRegistry:
     """Central registry for MCP servers."""
 
     def __init__(self):
-        self.servers: Dict[str, MCPServerInfo] = {}
-        self._redis: Optional[redis.Redis] = None
+        self.servers: dict[str, MCPServerInfo] = {}
+        self._redis: redis.Redis | None = None
 
-    async def _get_redis(self) -> Optional[redis.Redis]:
+    async def _get_redis(self) -> redis.Redis | None:
         """Get Redis connection for distributed registry."""
         if self._redis is None:
             redis_url = os.getenv("REDIS_URL")
@@ -82,9 +82,9 @@ class MCPRegistry:
         description: str,
         endpoint: str,
         transport: str = "http",
-        tools: List[Dict[str, Any]] = None,
-        resources: List[Dict[str, Any]] = None,
-        metadata: Dict[str, Any] = None,
+        tools: list[dict[str, Any]] = None,
+        resources: list[dict[str, Any]] = None,
+        metadata: dict[str, Any] = None,
     ) -> MCPServerInfo:
         """Register a new MCP server."""
         server = MCPServerInfo(
@@ -126,17 +126,17 @@ class MCPRegistry:
             return True
         return False
 
-    async def get_server(self, name: str) -> Optional[Dict[str, Any]]:
+    async def get_server(self, name: str) -> dict[str, Any] | None:
         """Get server information by name."""
         if name in self.servers:
             return self.servers[name].to_dict()
         return None
 
-    async def list_servers(self) -> List[Dict[str, Any]]:
+    async def list_servers(self) -> list[dict[str, Any]]:
         """List all registered servers."""
         return [server.to_dict() for server in self.servers.values()]
 
-    async def list_all_tools(self) -> List[Dict[str, Any]]:
+    async def list_all_tools(self) -> list[dict[str, Any]]:
         """List all tools from all servers."""
         all_tools = []
         for server in self.servers.values():
@@ -148,7 +148,7 @@ class MCPRegistry:
                 })
         return all_tools
 
-    async def list_all_resources(self) -> List[Dict[str, Any]]:
+    async def list_all_resources(self) -> list[dict[str, Any]]:
         """List all resources from all servers."""
         all_resources = []
         for server in self.servers.values():
@@ -160,8 +160,8 @@ class MCPRegistry:
         return all_resources
 
     async def search_tools(
-        self, query: str, category: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
+        self, query: str, category: str | None = None
+    ) -> list[dict[str, Any]]:
         """Search for tools by name or description."""
         query_lower = query.lower()
         results = []
@@ -182,7 +182,7 @@ class MCPRegistry:
 
         return results
 
-    async def find_tool_server(self, tool_name: str) -> Optional[str]:
+    async def find_tool_server(self, tool_name: str) -> str | None:
         """Find which server provides a specific tool."""
         for server in self.servers.values():
             for tool in server.tools:

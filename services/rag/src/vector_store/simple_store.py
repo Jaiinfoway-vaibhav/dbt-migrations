@@ -4,8 +4,6 @@ This provides a lightweight vector store that works without ChromaDB
 for development and smaller knowledge bases.
 """
 
-import json
-import os
 import logging
 import pickle
 from typing import List, Dict, Any, Optional
