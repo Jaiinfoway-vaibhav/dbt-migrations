@@ -123,7 +123,8 @@ TOOLS = [
 
 async def get_gmail_client(user_id: str) -> httpx.AsyncClient | None:
     """Get an authenticated httpx client for Gmail API."""
-    credentials = await get_connection_credentials("google", user_id)
+    # Provider key in Nango is "google-mail" not "google"
+    credentials = await get_connection_credentials("google-mail", user_id)
     if not credentials or not credentials.get("access_token"):
         return None
 

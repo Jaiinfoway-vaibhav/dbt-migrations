@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { UserButton } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
-import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft } from "lucide-react";
+import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Sparkles } from "lucide-react";
 import NotificationCenter from "./NotificationCenter";
 import IntegrationsPanel from "./IntegrationsPanel";
 
@@ -11,6 +11,7 @@ interface HeaderProps {
     title?: string;
     onCreateNotebook?: () => void;
     onShare?: () => void;
+    onOpenBriefing?: () => void;
     currentUserId?: string;
     onConversationSelect?: (conversationId: string) => void;
 }
@@ -19,6 +20,7 @@ const Header = ({
     title = "Intellibooks Studio",
     onCreateNotebook,
     onShare,
+    onOpenBriefing,
     currentUserId,
     onConversationSelect
 }: HeaderProps) => {
@@ -48,6 +50,15 @@ const Header = ({
                     >
                         <Plus size={18} />
                         Create notebook
+                    </button>
+
+                    <button
+                        onClick={onOpenBriefing}
+                        className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl font-medium hover:from-amber-600 hover:to-orange-600 transition-all shadow-lg shadow-amber-500/20"
+                        title="Daily Briefing - See your updates from all connected services"
+                    >
+                        <Sparkles size={18} />
+                        <span className="text-sm">My Day</span>
                     </button>
 
                     <button

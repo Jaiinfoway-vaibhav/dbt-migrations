@@ -74,7 +74,8 @@ class MCPRouter:
                 response.raise_for_status()
                 result = response.json()
 
-                if "error" in result:
+                # Check if error is truthy (not just present) - MCP returns "error": null on success
+                if result.get("error"):
                     raise ValueError(result["error"].get("message", "Unknown error"))
 
                 return result.get("result", {}).get("content", [])
@@ -125,7 +126,8 @@ class MCPRouter:
                 response.raise_for_status()
                 result = response.json()
 
-                if "error" in result:
+                # Check if error is truthy (not just present) - MCP returns "error": null on success
+                if result.get("error"):
                     raise ValueError(result["error"].get("message", "Unknown error"))
 
                 return result.get("result", {}).get("contents", [])

@@ -22,6 +22,7 @@ import VideoView from "@/components/studio/VideoView";
 import InfographicView from "@/components/studio/InfographicView";
 import SlideDeckView from "@/components/studio/SlideDeckView";
 import ShareModal from "@/components/studio/ShareModal";
+import DailyBriefing from "@/components/studio/DailyBriefing";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import {
     listSessions,
@@ -89,6 +90,7 @@ function KnowledgePageContent({
     const [showInfographic, setShowInfographic] = useState(false);
     const [showSlideDeck, setShowSlideDeck] = useState(false);
     const [showShareModal, setShowShareModal] = useState(false);
+    const [showDailyBriefing, setShowDailyBriefing] = useState(false);
 
     // Customization Modal
     const [showCustomization, setShowCustomization] = useState(false);
@@ -301,7 +303,7 @@ function KnowledgePageContent({
             sessionId = generateSessionId();
             setCurrentSessionId(sessionId);
             try {
-                await createSession("New Notebook", sessionId);
+                await createSession("New Notebook", sessionId, user?.id);
             } catch (e) {
                 console.error("Failed to create session:", e);
             }
@@ -413,7 +415,7 @@ function KnowledgePageContent({
             sessionId = generateSessionId();
             setCurrentSessionId(sessionId);
             try {
-                await createSession("New Notebook", sessionId);
+                await createSession("New Notebook", sessionId, user?.id);
             } catch (e) {
                 console.error("Failed to create session:", e);
             }
@@ -806,6 +808,7 @@ function KnowledgePageContent({
                 title={isUploading ? "Uploading..." : notebookTitle}
                 onCreateNotebook={handleCreateNotebook}
                 onShare={() => setShowShareModal(true)}
+                onOpenBriefing={() => setShowDailyBriefing(true)}
                 currentUserId={user?.id}
                 onConversationSelect={async (conversationId) => {
                     console.log(`[Studio] Conversation selected from notification: ${conversationId}`);
@@ -1119,6 +1122,21 @@ function KnowledgePageContent({
                     currentUserId={user?.id}
                 />
             )}
+
+            {/* Daily Briefing Modal */}
+            <DailyBriefing
+                isOpen={showDailyBriefing}
+                onClose={() => setShowDailyBriefing(false)}
+                userId={user?.id}
+                onStartConversation={(prompt) => {
+                    // Close the briefing modal
+                    setShowDailyBriefing(false);
+                    // Send the message through WebSocket
+                    if (wsContext.isConnected && currentSessionId) {
+                        wsContext.sendMessage(prompt, currentSessionId);
+                    }
+                }}
+            />
         </div>
     );
 }
