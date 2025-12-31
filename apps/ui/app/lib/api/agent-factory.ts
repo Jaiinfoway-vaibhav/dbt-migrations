@@ -16,15 +16,6 @@ export const agentFactoryClient: AxiosInstance = axios.create({
   },
 });
 
-// Helper to get user ID from Clerk
-function getUserId(): string | undefined {
-  if (typeof window !== "undefined") {
-    // Try to get from localStorage or sessionStorage if available
-    // Otherwise, it should be passed explicitly in API calls
-    return undefined;
-  }
-  return undefined;
-}
 
 export interface AgentPlan {
     name: string;
@@ -258,7 +249,6 @@ export async function executeAgent(
     agentId: string,
     task: string,
     context?: Record<string, any>,
-    userId?: string
 ): Promise<{
     agent_id: string;
     task: string;

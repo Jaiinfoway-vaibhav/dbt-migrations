@@ -8,21 +8,10 @@ import {
     PanelRightClose,
     PanelRight,
     Pencil,
-    Volume2,
-    Video,
-    Map,
     FileText,
-    Layout,
-    HelpCircle,
-    FileBarChart,
-    Presentation,
     MoreVertical,
     Play,
-    Radio,
-    Check,
-    RotateCw,
-    Maximize2
-} from "lucide-react";
+    RotateCw} from "lucide-react";
 
 interface StudioPanelProps {
     isCollapsed: boolean;
@@ -71,26 +60,6 @@ const StudioPanel: FC<StudioPanelProps> = ({ isCollapsed, onToggle, onNoteClick,
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
     const [notes, setNotes] = useState<GeneratedNote[]>([]);
-
-    useEffect(() => {
-        if (pendingGenerationLabel) {
-            startGeneration(pendingGenerationLabel);
-        }
-    }, [pendingGenerationLabel]);
-
-    const handleItemClick = (item: any) => {
-        if (!hasSources) return;
-
-        // For Mind Map, directly show the view without generation delay
-        // It auto-generates from RAG data
-        if (item.label === 'Mind Map') {
-            setCurrentView('architecture');
-            return;
-        }
-
-        onItemClick?.(item.label);
-    };
-
     // This would be called by the parent after customization
     const startGeneration = (label: string) => {
         if (generatingItems.includes(label)) return;
@@ -123,6 +92,28 @@ const StudioPanel: FC<StudioPanelProps> = ({ isCollapsed, onToggle, onNoteClick,
         }, 10000);
     };
 
+    useEffect(() => {
+        if (pendingGenerationLabel) {
+            queueMicrotask(() => {
+                startGeneration(pendingGenerationLabel);
+            });
+        }
+    }, [pendingGenerationLabel]);
+
+    const handleItemClick = (item: any) => {
+        if (!hasSources) return;
+
+        // For Mind Map, directly show the view without generation delay
+        // It auto-generates from RAG data
+        if (item.label === 'Mind Map') {
+            setCurrentView('architecture');
+            return;
+        }
+
+        onItemClick?.(item.label);
+    };
+
+   
     const handleNoteClick = (note: any) => {
         if (note.viewType === 'flashcards') setCurrentView('flashcards');
         else if (note.viewType === 'architecture') setCurrentView('architecture');

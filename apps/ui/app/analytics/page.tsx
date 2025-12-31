@@ -4,7 +4,6 @@ import { useState, useEffect } from "react";
 import { useUser } from "@clerk/nextjs";
 import { PageLayout } from "../components/PageLayout";
 import {
-  BarChart3,
   TrendingUp,
   TrendingDown,
   Clock,
@@ -12,7 +11,6 @@ import {
   FileText,
   Bot,
   Calendar,
-  Loader2,
 } from "lucide-react";
 
 interface AnalyticsMetrics {

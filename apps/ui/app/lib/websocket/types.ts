@@ -1,9 +1,38 @@
-export type WebSocketStatus = "connecting" | "connected" | "disconnected" | "error";
+// WebSocket Status Constants
+export const WebSocketStatus = {
+  CONNECTING: "connecting",
+  CONNECTED: "connected",
+  DISCONNECTED: "disconnected",
+  ERROR: "error",
+} as const;
+
+export type WebSocketStatus = typeof WebSocketStatus[keyof typeof WebSocketStatus];
+
+// WebSocket Message Type Constants
+export const WebSocketMessageType = {
+  MESSAGE: "message",
+  RESEARCH: "research",
+  ERROR: "error",
+  SYSTEM: "system",
+  STATUS: "status",
+  NOTIFICATION: "notification",
+} as const;
+
+export type WebSocketMessageType = typeof WebSocketMessageType[keyof typeof WebSocketMessageType];
+
+// WebSocket Message Role Constants
+export const WebSocketMessageRole = {
+  USER: "user",
+  ASSISTANT: "assistant",
+  SYSTEM: "system",
+} as const;
+
+export type WebSocketMessageRole = typeof WebSocketMessageRole[keyof typeof WebSocketMessageRole];
 
 export interface WebSocketMessage {
-  type: "message" | "research" | "error" | "system" | "status";
+  type: WebSocketMessageType;
   content?: string;
-  role?: "user" | "assistant" | "system";
+  role?: WebSocketMessageRole;
   session_id?: string;
   message_id?: string;
   timestamp?: string;

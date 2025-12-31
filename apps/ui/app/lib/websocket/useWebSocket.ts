@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import { WebSocketStatus, WebSocketMessage, WebSocketConfig } from "./types";
 
 export function useWebSocket(config: WebSocketConfig) {
-  const [status, setStatus] = useState<WebSocketStatus>("disconnected");
+  const [status, setStatus] = useState<WebSocketStatus>(WebSocketStatus.DISCONNECTED);
   const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,7 +53,7 @@ export function useWebSocket(config: WebSocketConfig) {
     }
 
     try {
-      setStatus("connecting");
+      setStatus(WebSocketStatus.CONNECTING);
       setError(null);
       isManualCloseRef.current = false;
 
@@ -61,7 +61,7 @@ export function useWebSocket(config: WebSocketConfig) {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        setStatus("connected");
+        setStatus(WebSocketStatus.CONNECTED);
         reconnectAttemptsRef.current = 0;
         callbacksRef.current.onConnect?.();
       };
@@ -81,17 +81,17 @@ export function useWebSocket(config: WebSocketConfig) {
         // Only set error status if we've exhausted reconnect attempts
         // This prevents showing error during normal reconnection flow
         if (reconnectAttemptsRef.current >= maxReconnectAttempts - 1) {
-          setStatus("error");
+          setStatus(WebSocketStatus.ERROR);
           setError("WebSocket connection error - please refresh the page");
         } else {
           // Just set to connecting during reconnect attempts
-          setStatus("connecting");
+          setStatus(WebSocketStatus.CONNECTING);
         }
         callbacksRef.current.onError?.(event);
       };
 
       ws.onclose = () => {
-        setStatus("disconnected");
+        setStatus(WebSocketStatus.DISCONNECTED);
         callbacksRef.current.onDisconnect?.();
 
         // Attempt to reconnect if not manually closed
@@ -105,7 +105,7 @@ export function useWebSocket(config: WebSocketConfig) {
         }
       };
     } catch (err) {
-      setStatus("error");
+      setStatus(WebSocketStatus.ERROR);
       setError(err instanceof Error ? err.message : "Failed to connect");
     }
   }, [url, reconnectInterval, maxReconnectAttempts]);
@@ -125,7 +125,7 @@ export function useWebSocket(config: WebSocketConfig) {
       wsRef.current.close();
       wsRef.current = null;
     }
-    setStatus("disconnected");
+    setStatus(WebSocketStatus.DISCONNECTED);
   }, []);
 
   const sendMessage = useCallback((message: WebSocketMessage) => {

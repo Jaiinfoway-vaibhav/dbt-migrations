@@ -6,14 +6,11 @@ import { PageLayout } from "../components/PageLayout";
 import {
   Workflow,
   Play,
-  Pause,
   Clock,
   CheckCircle2,
-  AlertCircle,
   Plus,
   ArrowRight,
   MoreVertical,
-  Loader2,
 } from "lucide-react";
 
 interface WorkflowConfig {
@@ -74,7 +71,7 @@ const DEFAULT_WORKFLOWS: WorkflowConfig[] = [
 export default function WorkflowsPage() {
   const { isSignedIn, isLoaded } = useUser();
   const [workflows, setWorkflows] = useState<WorkflowConfig[]>(DEFAULT_WORKFLOWS);
-  const [isLoading, setIsLoading] = useState(true);
+  const [_, setIsLoading] = useState(true);
   const [avgDuration, setAvgDuration] = useState("N/A");
 
   // Check agent service health to determine workflow status
@@ -126,7 +123,7 @@ export default function WorkflowsPage() {
       title="Workflows"
       description="Create and manage automated agent workflows"
       actions={
-        <button className="px-4 py-2 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-medium flex items-center gap-2 hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20">
+        <button className="px-4 py-2 rounded-2xl bg-linear-to-r from-indigo-500 to-purple-600 text-white font-medium flex items-center gap-2 hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20">
           <Plus className="w-4 h-4" />
           New Workflow
         </button>
@@ -181,7 +178,7 @@ function WorkflowCard({ workflow }: { workflow: WorkflowConfig }) {
     <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-5 hover:shadow-lg transition-all">
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center text-white shadow-lg">
+          <div className="w-12 h-12 bg-linear-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center text-white shadow-lg">
             <Workflow className="w-6 h-6" />
           </div>
           <div>
@@ -213,7 +210,7 @@ function WorkflowCard({ workflow }: { workflow: WorkflowConfig }) {
               {step}
             </div>
             {index < workflow.steps.length - 1 && (
-              <ArrowRight className="w-4 h-4 text-gray-400 mx-1 flex-shrink-0" />
+              <ArrowRight className="w-4 h-4 text-gray-400 mx-1 shrink-0" />
             )}
           </div>
         ))}

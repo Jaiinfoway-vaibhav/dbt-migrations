@@ -8,12 +8,10 @@ import {
   Activity,
   Clock,
   CheckCircle2,
-  AlertCircle,
   Play,
   Pause,
   Settings,
   MoreVertical,
-  Loader2,
 } from "lucide-react";
 
 interface Agent {
@@ -95,7 +93,7 @@ export default function AgentsPage() {
   const { isSignedIn, isLoaded } = useUser();
   const [filter, setFilter] = useState<"all" | "active" | "idle">("all");
   const [agents, setAgents] = useState<Agent[]>(DEFAULT_AGENTS);
-  const [isLoading, setIsLoading] = useState(true);
+  const [_isLoading, setIsLoading] = useState(true);
 
   // Fetch agent status from backend
   useEffect(() => {

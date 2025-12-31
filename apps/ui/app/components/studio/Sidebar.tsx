@@ -11,15 +11,12 @@ import {
     CheckCircle,
     AlertCircle,
     Database,
-    MoreHorizontal,
     X,
     BookOpen,
     Upload,
     AlertTriangle,
     ServerCrash,
-    Bot,
-    Sparkles
-} from "lucide-react";
+    Bot} from "lucide-react";
 import { ConversationalAgentCreation } from "./agent-creation/ConversationalAgentCreation";
 import AgentListPanel from "./AgentListPanel";
 
@@ -276,7 +273,7 @@ const Sidebar: FC<SidebarProps> = ({
                         <div className="space-y-2">
                             <h3 className="text-lg font-semibold text-gray-900">Query Your Knowledge Base</h3>
                             <p className="text-xs text-gray-500 leading-relaxed px-2">
-                                Upload documents and ask questions. I'll find relevant information and provide AI-powered answers.
+                                Upload documents and ask questions. I&apos;ll find relevant information and provide AI-powered answers.
                             </p>
                         </div>
                         <button

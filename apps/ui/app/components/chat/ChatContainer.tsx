@@ -5,7 +5,6 @@ import { Message } from "@/lib/chat/types";
 import { MessageList } from "./MessageList";
 import { MessageInput } from "./MessageInput";
 import { ChatHeader } from "./ChatHeader";
-import { generateChatTitle } from "@/lib/chat/utils";
 import { useWebSocketContext } from "@/lib/websocket";
 
 interface ChatContainerProps {
@@ -40,7 +39,7 @@ export function ChatContainer({
     setSessionId,
   } = useWebSocketContext();
 
-  const [localMessages, setLocalMessages] = useState<Message[]>(
+  const [_localMessages, _setLocalMessages] = useState<Message[]>(
     initialMessages.length > 0 ? initialMessages : [defaultWelcomeMessage]
   );
   const [isLoading, setIsLoading] = useState(false);
@@ -56,7 +55,7 @@ export function ChatContainer({
   // Merge WebSocket messages with local messages
   const messages = isConnected && wsMessages.length > 0 
     ? wsMessages 
-    : localMessages;
+    : _localMessages;
 
   // Show loading state when WebSocket is connecting
   useEffect(() => {

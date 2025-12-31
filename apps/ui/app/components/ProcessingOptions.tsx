@@ -57,7 +57,7 @@ export function ProcessingOptions() {
   const handleProcess = async () => {
     setIsProcessing(true);
     try {
-      const response = await fetch("/api/v1/agents/process", {
+      await fetch("/api/v1/agents/process", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

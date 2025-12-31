@@ -225,7 +225,6 @@ const ShareModal: FC<ShareModalProps> = ({
                 throw new Error(errorData.detail || errorData.message || "Failed to add collaborator");
             }
 
-            const responseData = await res.json().catch(() => ({}));
             
             setNewCollaboratorId("");
             setSearchQuery("");
@@ -462,7 +461,7 @@ const ShareModal: FC<ShareModalProps> = ({
                                 </button>
                             </div>
                             <p className="text-[10px] text-gray-400 px-1">
-                                Search by name or email. Users with "View" can only read, "Collaborate" can extend the chat.
+                                Search by name or email. Users with &apos;View&quot; can only read, &quot;Collaborate&quot; can extend the chat.
                             </p>
                         </div>
 

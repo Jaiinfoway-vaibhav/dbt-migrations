@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Play, Pause, Share2, Download, Maximize2, Settings, Volume2, VolumeX, Loader2, RefreshCw, Film, X } from 'lucide-react';
+import { Play, Pause, Download, Maximize2, Settings, Volume2, VolumeX, Loader2, RefreshCw, Film, X } from 'lucide-react';
 
 const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
 

@@ -317,7 +317,7 @@ export default function IntegrationsPanel({ isOpen, onClose }: IntegrationsPanel
   const [connecting, setConnecting] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [nangoStatus, setNangoStatus] = useState<"checking" | "configured" | "not_configured">("checking");
+  const [_nangoStatus, setNangoStatus] = useState<"checking" | "configured" | "not_configured">("checking");
   const [activeCategory, setActiveCategory] = useState<CategoryId>("all");
   const [searchQuery, setSearchQuery] = useState("");
 

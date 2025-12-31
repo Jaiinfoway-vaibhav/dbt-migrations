@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useCallback, useState, useEffect } from "react";
 import { useWebSocket } from "./useWebSocket";
-import { WebSocketMessage, WebSocketStatus } from "./types";
+import { WebSocketMessage, WebSocketStatus, WebSocketMessageType, WebSocketMessageRole } from "./types";
 import { Message } from "@/lib/chat/types";
 
 // Processing status for showing what the system is doing
@@ -76,7 +76,7 @@ export function WebSocketProvider({
   const handleMessage = useCallback((wsMessage: WebSocketMessage) => {
     // CRITICAL: Ignore notification messages - they should only be handled by NotificationCenter
     // Notification messages are sent to all user connections, but should not trigger any session changes
-    if (wsMessage.type === "notification") {
+    if (wsMessage.type === WebSocketMessageType.NOTIFICATION) {
       console.log(`[WebSocketContext] Ignoring notification message - should be handled by NotificationCenter only`);
       return;
     }
@@ -92,7 +92,7 @@ export function WebSocketProvider({
     }
 
     // Handle status updates (shows what the system is doing)
-    if (wsMessage.type === "status") {
+    if (wsMessage.type === WebSocketMessageType.STATUS) {
       setProcessingStatus({
         intent: (wsMessage.intent as ProcessingStatus["intent"]) || "general_chat",
         description: wsMessage.description || "Processing...",
@@ -101,7 +101,7 @@ export function WebSocketProvider({
     }
 
     // Handle system messages
-    if (wsMessage.type === "system") {
+    if (wsMessage.type === WebSocketMessageType.SYSTEM) {
       setMessages((prev) => {
         // Check if this system message already exists to prevent duplicates
         const exists = prev.some(
@@ -125,7 +125,7 @@ export function WebSocketProvider({
     }
 
     // Handle error messages
-    if (wsMessage.type === "error") {
+    if (wsMessage.type === WebSocketMessageType.ERROR) {
       setProcessingStatus(null); // Clear processing status
       setMessages((prev) => {
         const errorMessage: Message = {
@@ -141,7 +141,7 @@ export function WebSocketProvider({
     }
 
     // Handle regular chat messages and research messages
-    if ((wsMessage.type === "message" || wsMessage.type === "research") && wsMessage.content) {
+    if ((wsMessage.type === WebSocketMessageType.MESSAGE || wsMessage.type === WebSocketMessageType.RESEARCH) && wsMessage.content) {
       setProcessingStatus(null); // Clear processing status when response arrives
       setMessages((prev) => {
         // Check if message already exists to prevent duplicates
@@ -151,9 +151,9 @@ export function WebSocketProvider({
 
         const message: Message = {
           id: messageId,
-          role: (wsMessage.role === "user" || wsMessage.role === "assistant" || wsMessage.role === "system")
+          role: (wsMessage.role === WebSocketMessageRole.USER || wsMessage.role === WebSocketMessageRole.ASSISTANT || wsMessage.role === WebSocketMessageRole.SYSTEM)
             ? wsMessage.role
-            : "assistant",
+            : WebSocketMessageRole.ASSISTANT,
           content: wsMessage.content || "",
           timestamp: wsMessage.timestamp ? new Date(wsMessage.timestamp) : new Date(),
           metadata: {
@@ -215,7 +215,7 @@ export function WebSocketProvider({
 
       // Send via WebSocket
       const success = wsSendMessage({
-        type: "message",
+        type: WebSocketMessageType.MESSAGE,
         content,
         session_id: targetId,
       });
@@ -261,7 +261,9 @@ export function WebSocketProvider({
   useEffect(() => {
     if (initialSessionId && initialSessionId !== sessionId) {
       console.log(`[WebSocketContext] Updating sessionId from prop: ${initialSessionId}`);
-      setSessionIdState(initialSessionId);
+      queueMicrotask(() => {
+        setSessionIdState(initialSessionId);
+      });
     }
   }, [initialSessionId]);
 
