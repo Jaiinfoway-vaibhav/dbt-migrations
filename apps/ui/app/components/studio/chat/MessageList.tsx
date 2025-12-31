@@ -1,9 +1,10 @@
 import React, { FC, RefObject, useEffect, useState, JSX, ReactNode } from "react";
-import { PlusSquare, Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug } from "lucide-react";
+import { Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug, Check } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import "highlight.js/styles/github-dark.css";
+import { useUser } from "@clerk/nextjs";
 
 interface Message {
     id: string;
@@ -17,6 +18,7 @@ interface Message {
         metadata: Record<string, unknown>;
     }>;
     metadata?: Record<string, unknown>;
+    feedback?: Record<string, "like" | "dislike">;  // {user_id: "like" | "dislike"}
 }
 
 // Processing status from smart handler
@@ -30,6 +32,7 @@ interface MessageListProps {
     isQuerying: boolean;
     processingStatus?: ProcessingStatus | null;
     messagesEndRef: RefObject<HTMLDivElement | null>;
+    conversationId?: string;  // UUID conversation ID for API calls
 }
 
 // Get icon and color based on intent/message type
@@ -287,7 +290,173 @@ export const MessageList: FC<MessageListProps> = ({
     isQuerying,
     processingStatus,
     messagesEndRef,
+    conversationId,
 }): React.ReactElement => {
+    const { user } = useUser();
+    const currentUserId = user?.id || "";
+    const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+    const [localFeedback, setLocalFeedback] = useState<Record<string, Record<string, "like" | "dislike">>>({});
+
+    // Initialize local feedback state from messages
+    useEffect(() => {
+        const feedbackMap: Record<string, Record<string, "like" | "dislike">> = {};
+        messages.forEach((msg) => {
+            if (msg.feedback) {
+                // Store feedback under both the message ID and any database_id in metadata
+                feedbackMap[msg.id] = msg.feedback;
+                if (msg.metadata?.database_id) {
+                    feedbackMap[msg.metadata.database_id as string] = msg.feedback;
+                }
+            }
+        });
+        setLocalFeedback(feedbackMap);
+    }, [messages]);
+
+    const handleCopy = async (messageId: string, content: string) => {
+        try {
+            await navigator.clipboard.writeText(content);
+            setCopiedMessageId(messageId);
+            setTimeout(() => setCopiedMessageId(null), 2000);
+        } catch (err) {
+            console.error("Failed to copy:", err);
+        }
+    };
+
+    // Helper to get the database UUID for a message (if it exists)
+    const getMessageDatabaseId = (messageId: string): string | null => {
+        // Check if it's already a UUID
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (uuidRegex.test(messageId)) {
+            return messageId;
+        }
+        
+        // Try to find a message with this ID and check if it has a database_id in metadata
+        const message = messages.find((m) => m.id === messageId);
+        if (message?.metadata?.database_id) {
+            return message.metadata.database_id as string;
+        }
+        
+        // Check if the message itself has a UUID ID (from WebSocket with UUID message_id)
+        if (message && uuidRegex.test(message.id)) {
+            return message.id;
+        }
+        
+        return null;
+    };
+
+    const getMessageFeedback = (messageId: string): "like" | "dislike" | null => {
+        // Try to find feedback from local state first
+        const local = localFeedback[messageId];
+        if (local && local[currentUserId]) {
+            return local[currentUserId];
+        }
+        
+        // Then try to find from message's feedback property
+        const message = messages.find((m) => m.id === messageId);
+        if (message?.feedback && message.feedback[currentUserId]) {
+            return message.feedback[currentUserId];
+        }
+        
+        return null;
+    };
+
+    const handleFeedback = async (messageId: string, feedbackType: "like" | "dislike" | "none") => {
+        console.log("[MessageList] handleFeedback called:", { messageId, feedbackType, conversationId, currentUserId });
+        
+        if (!currentUserId) {
+            console.warn("Cannot update feedback: missing userId", { currentUserId });
+            alert("Please sign in to provide feedback.");
+            return;
+        }
+
+        // Get the database UUID for this message
+        const databaseMessageId = getMessageDatabaseId(messageId);
+        if (!databaseMessageId) {
+            console.warn("Message does not have a database ID yet:", messageId);
+            alert("This message cannot receive feedback yet. The message needs to be saved to the database first.");
+            return;
+        }
+        
+        // Check if we have a UUID conversationId (shared conversation)
+        if (!conversationId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) {
+            console.warn("No UUID conversationId available. Feedback requires a shared conversation.");
+            alert("Feedback is only available for shared conversations. Please share the conversation first using the Share button.");
+            return;
+        }
+        
+        console.log("[MessageList] Using database message ID:", databaseMessageId, "for frontend message ID:", messageId, "conversationId:", conversationId);
+
+        // Optimistically update UI (use both frontend messageId and database messageId for lookup)
+        setLocalFeedback((prev) => {
+            const newFeedback = { ...prev };
+            const idsToUpdate = [messageId, databaseMessageId].filter(Boolean);
+            idsToUpdate.forEach(id => {
+                if (!newFeedback[id]) {
+                    newFeedback[id] = {};
+                }
+                if (feedbackType === "none") {
+                    delete newFeedback[id][currentUserId];
+                } else {
+                    // If clicking the same button, toggle it off
+                    if (newFeedback[id][currentUserId] === feedbackType) {
+                        delete newFeedback[id][currentUserId];
+                        feedbackType = "none";
+                    } else {
+                        newFeedback[id][currentUserId] = feedbackType;
+                    }
+                }
+            });
+            return newFeedback;
+        });
+
+        try {
+            const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+            const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+            const url = `${httpUrl}/api/conversations/${conversationId}/messages/${databaseMessageId}/feedback`;
+            console.log("[MessageList] Calling feedback API:", url);
+            
+            const response = await fetch(url, {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-User-Id": currentUserId,
+                },
+                body: JSON.stringify({ feedback_type: feedbackType }),
+            });
+
+            console.log("[MessageList] Feedback API response:", response.status, response.statusText);
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                console.error("[MessageList] Feedback API error:", errorText);
+                throw new Error(`Failed to update feedback: ${response.status} ${response.statusText} - ${errorText}`);
+            }
+
+            const data = await response.json();
+            console.log("[MessageList] Feedback API success:", data);
+            // Update local feedback with server response (update both IDs)
+            setLocalFeedback((prev) => {
+                const updated = { ...prev };
+                updated[messageId] = data.feedback || {};
+                updated[databaseMessageId] = data.feedback || {};
+                return updated;
+            });
+        } catch (error) {
+            console.error("[MessageList] Failed to update feedback:", error);
+            // Revert optimistic update on error
+            setLocalFeedback((prev) => {
+                const newFeedback = { ...prev };
+                [messageId, databaseMessageId].forEach(id => {
+                    if (newFeedback[id]) {
+                        delete newFeedback[id][currentUserId];
+                    }
+                });
+                return newFeedback;
+            });
+            alert(`Failed to update feedback: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        }
+    };
+
     return (
         <div className="p-3 md:p-6 space-y-4 md:space-y-6">
             {messages.map((message) => {
@@ -354,18 +523,47 @@ export const MessageList: FC<MessageListProps> = ({
                                 {/* Action buttons for assistant messages */}
                                 {message.role === "assistant" && (
                                     <div className="flex items-center gap-2 md:gap-4 pt-3 mt-3 border-t border-gray-100 flex-wrap">
-                                        <button className="flex items-center gap-1.5 md:gap-2 px-2 md:px-3 py-1.5 border border-gray-200 rounded-lg text-[11px] md:text-xs font-medium text-gray-600 hover:bg-gray-50 transition-colors shadow-sm bg-white touch-manipulation shrink-0">
-                                            <PlusSquare size={12} className="md:w-[14px] md:h-[14px]" />
-                                            <span className="hidden sm:inline">Save to note</span>
-                                            <span className="sm:hidden">Save</span>
+                                        <button
+                                            onClick={() => handleCopy(message.id, message.content)}
+                                            className={`p-1.5 rounded-lg transition-colors touch-manipulation shrink-0 ${
+                                                copiedMessageId === message.id
+                                                    ? "bg-green-100 text-green-600"
+                                                    : "text-gray-400 hover:bg-gray-100"
+                                            }`}
+                                            title={copiedMessageId === message.id ? "Copied!" : "Copy message"}
+                                        >
+                                            {copiedMessageId === message.id ? (
+                                                <Check size={12} className="md:w-[14px] md:h-[14px]" />
+                                            ) : (
+                                                <Copy size={12} className="md:w-[14px] md:h-[14px]" />
+                                            )}
                                         </button>
-                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0">
-                                            <Copy size={12} className="md:w-[14px] md:h-[14px]" />
-                                        </button>
-                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0">
+                                        <button
+                                            onClick={() => {
+                                                const currentFeedback = getMessageFeedback(message.id);
+                                                handleFeedback(message.id, currentFeedback === "like" ? "none" : "like");
+                                            }}
+                                            className={`p-1.5 rounded-lg transition-colors touch-manipulation shrink-0 ${
+                                                getMessageFeedback(message.id) === "like"
+                                                    ? "bg-blue-100 text-blue-600"
+                                                    : "text-gray-400 hover:bg-gray-100"
+                                            }`}
+                                            title="Like this message"
+                                        >
                                             <ThumbsUp size={12} className="md:w-[14px] md:h-[14px]" />
                                         </button>
-                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0">
+                                        <button
+                                            onClick={() => {
+                                                const currentFeedback = getMessageFeedback(message.id);
+                                                handleFeedback(message.id, currentFeedback === "dislike" ? "none" : "dislike");
+                                            }}
+                                            className={`p-1.5 rounded-lg transition-colors touch-manipulation shrink-0 ${
+                                                getMessageFeedback(message.id) === "dislike"
+                                                    ? "bg-red-100 text-red-600"
+                                                    : "text-gray-400 hover:bg-gray-100"
+                                            }`}
+                                            title="Dislike this message"
+                                        >
                                             <ThumbsDown size={12} className="md:w-[14px] md:h-[14px]" />
                                         </button>
                                         <div className="flex items-center gap-1 ml-auto text-[10px] md:text-xs text-gray-400 shrink-0">

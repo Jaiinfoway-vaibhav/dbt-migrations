@@ -12,11 +12,8 @@ import {
   FileText,
   Sparkles,
   Calendar,
-  Play,
-  Pause,
   MoreVertical,
   Download,
-  Share2,
   Trash2,
   Loader2,
 } from "lucide-react";
@@ -44,6 +41,7 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [isLoadingMeetings, setIsLoadingMeetings] = useState(false);
+  const [expandedMeetingIds, setExpandedMeetingIds] = useState<Set<string>>(new Set());
 
   // Handle meeting completion
   const handleMeetingComplete = async () => {
@@ -86,10 +84,19 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
     formatDuration,
   } = recordingHook;
 
-  // Fetch past meetings when modal opens
+  // Fetch past meetings when modal opens and auto-refresh
   useEffect(() => {
     if (isOpen) {
       fetchPastMeetings();
+      // Refresh meetings every 30 seconds to update status (less frequent to avoid closing expanded items)
+      const interval = setInterval(() => {
+        fetchPastMeetings();
+      }, 30000); // Refresh every 30 seconds (increased from 10 to reduce interruptions)
+      
+      return () => clearInterval(interval);
+    } else {
+      // Clear expanded state when modal closes
+      setExpandedMeetingIds(new Set());
     }
   }, [isOpen]);
 
@@ -385,7 +392,22 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
             ) : (
               <div className="space-y-3">
                 {meetings.map((meeting) => (
-                  <MeetingCard key={meeting.id} meeting={meeting} />
+                  <MeetingCard 
+                    key={meeting.id} 
+                    meeting={meeting}
+                    isExpanded={expandedMeetingIds.has(meeting.id)}
+                    onToggleExpanded={(id) => {
+                      setExpandedMeetingIds(prev => {
+                        const newSet = new Set(prev);
+                        if (newSet.has(id)) {
+                          newSet.delete(id);
+                        } else {
+                          newSet.add(id);
+                        }
+                        return newSet;
+                      });
+                    }}
+                  />
                 ))}
               </div>
             )}
@@ -398,10 +420,11 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
 
 interface MeetingCardProps {
   meeting: Meeting;
+  isExpanded: boolean;
+  onToggleExpanded: (id: string) => void;
 }
 
-function MeetingCard({ meeting }: MeetingCardProps) {
-  const [isExpanded, setIsExpanded] = useState(false);
+function MeetingCard({ meeting, isExpanded, onToggleExpanded }: MeetingCardProps) {
 
   // Format timestamp
   const formatTimestamp = (timestamp: Date | string | undefined) => {
@@ -434,12 +457,22 @@ function MeetingCard({ meeting }: MeetingCardProps) {
               <Calendar className="w-4 h-4 text-blue-600" />
             </div>
             <h4 className="text-base font-semibold text-gray-900">{meeting.title}</h4>
-            {meeting.status === "processing" && (
-              <span className="px-2 py-0.5 bg-yellow-100 text-yellow-700 text-xs font-medium rounded-full flex items-center gap-1">
-                <Loader2 className="w-3 h-3 animate-spin" />
-                Processing
-              </span>
-            )}
+{/* Only show processing status if meeting has no transcript yet or was recently stopped */}
+            {meeting.status === "processing" && (() => {
+              const hasTranscript = meeting.transcript && meeting.transcript.trim().length > 0;
+              const stoppedAt = meeting.stopped_at ? new Date(meeting.stopped_at) : null;
+              const now = new Date();
+              const minutesSinceStopped = stoppedAt ? (now.getTime() - stoppedAt.getTime()) / (1000 * 60) : Infinity;
+              // Only show processing if: no transcript yet AND stopped less than 10 minutes ago
+              // If transcript exists, don't show processing badge (transcript is ready)
+              const shouldShow = !hasTranscript && minutesSinceStopped < 10;
+              return shouldShow ? (
+                <span className="px-2 py-0.5 bg-yellow-100 text-yellow-700 text-xs font-medium rounded-full flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Processing
+                </span>
+              ) : null;
+            })()}
             {meeting.status === "completed" && (
               <span className="px-2 py-0.5 bg-green-100 text-green-700 text-xs font-medium rounded-full">
                 Completed
@@ -483,7 +516,11 @@ function MeetingCard({ meeting }: MeetingCardProps) {
 
         <div className="flex items-center gap-2 ml-4">
           <button
-            onClick={() => setIsExpanded(!isExpanded)}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onToggleExpanded(meeting.id);
+            }}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
             title={isExpanded ? "Collapse" : "Expand"}
           >
@@ -499,17 +536,39 @@ function MeetingCard({ meeting }: MeetingCardProps) {
       {isExpanded && (
         <div className="mt-4 pt-4 border-t border-gray-200 space-y-3">
           <div className="flex items-center gap-2">
-            <button className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors">
-              <Play className="w-4 h-4" />
-              Play
-            </button>
-            <button className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors">
+            <button
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                console.log("[MeetingCard] Download button clicked");
+                
+                if (!meeting.transcript) {
+                  alert("No transcript available for this meeting");
+                  return;
+                }
+                
+                try {
+                  // Create a blob with the transcript
+                  const blob = new Blob([meeting.transcript], { type: "text/plain" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `meeting-transcript-${meeting.id || meeting.session_id || "unknown"}.txt`;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(url);
+                  console.log("[MeetingCard] Download initiated");
+                } catch (error) {
+                  console.error("[MeetingCard] Download error:", error);
+                  alert("Failed to download transcript. Please try again.");
+                }
+              }}
+              disabled={!meeting.transcript || meeting.transcript.trim().length === 0}
+              className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed text-gray-700 rounded-lg transition-all active:scale-95"
+            >
               <Download className="w-4 h-4" />
               Download
-            </button>
-            <button className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition-colors">
-              <Share2 className="w-4 h-4" />
-              Share
             </button>
             <button className="flex items-center gap-2 px-3 py-1.5 text-sm bg-red-100 hover:bg-red-200 text-red-600 rounded-lg transition-colors ml-auto">
               <Trash2 className="w-4 h-4" />
