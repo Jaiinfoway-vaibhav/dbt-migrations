@@ -203,7 +203,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConv
                         className="fixed inset-0 z-[450] bg-black/20"
                         onClick={() => setIsOpen(false)}
                     />
-                    <div className="fixed right-4 top-20 w-80 bg-white rounded-2xl shadow-2xl border border-gray-200 z-[500] overflow-hidden">
+                    <div className="fixed right-2 md:right-4 top-16 md:top-20 w-[calc(100vw-1rem)] md:w-80 max-w-sm bg-white rounded-xl md:rounded-2xl shadow-2xl border border-gray-200 z-[500] overflow-hidden">
                         <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50">
                             <h3 className="font-semibold text-gray-900 flex items-center gap-2">
                                 <Bell size={16} />
@@ -214,7 +214,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConv
                             </span>
                         </div>
 
-                        <div className="max-h-[400px] overflow-y-auto scrollbar-thin">
+                        <div className="max-h-[60vh] md:max-h-[400px] overflow-y-auto scrollbar-thin">
                             {loading ? (
                                 <div className="p-8 text-center bg-white">
                                     <Loader2 className="w-6 h-6 text-gray-400 animate-spin mx-auto mb-2" />
@@ -237,42 +237,39 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConv
                                             onClick={async () => {
                                                 console.log(`[NotificationCenter] Clicked notification:`, notif);
                                                 
+                                                // Mark as read
                                                 if (!notif.is_read) {
-                                                    console.log(`[NotificationCenter] Marking notification as read: ${notif.id}`);
                                                     await markAsRead(notif.id);
                                                 }
                                                 
+                                                setIsOpen(false);
+                                                
                                                 // Extract conversation ID from link
-                                                // Link format: /dashboard/v2?chatId={conversation_id} or /studio?conversationId={id}
+                                                // Link format: /studio?conversationId={id} or /dashboard/v2?chatId={id}
                                                 try {
                                                     const url = new URL(notif.link, window.location.origin);
-                                                    console.log(`[NotificationCenter] Parsed URL:`, url.href);
                                                     const conversationId = url.searchParams.get('chatId') || url.searchParams.get('conversationId');
-                                                    console.log(`[NotificationCenter] Extracted conversationId:`, conversationId);
                                                     
                                                     if (conversationId) {
-                                                        // Open chat in a new tab
+                                                        // Open in new tab with conversationId
                                                         const targetUrl = `${window.location.origin}/studio?conversationId=${conversationId}`;
-                                                        console.log(`[NotificationCenter] 🚀 Clicked notification, opening in new tab: ${targetUrl}`);
-                                                        setIsOpen(false);
-                                                        
-                                                        // Open in new tab
+                                                        console.log(`[NotificationCenter] 🚀 Opening in new tab: ${targetUrl}`);
                                                         window.open(targetUrl, '_blank');
                                                     } else {
-                                                        // Fallback to original link
-                                                        console.log(`[NotificationCenter] No conversationId found, using original link: ${notif.link}`);
-                                                        setIsOpen(false);
-                                                        // Open in new tab
+                                                        // Fallback: use original link in new tab
                                                         const fullLink = notif.link.startsWith('http') 
                                                             ? notif.link 
                                                             : `${window.location.origin}${notif.link}`;
+                                                        console.log(`[NotificationCenter] No conversationId, opening original link in new tab: ${fullLink}`);
                                                         window.open(fullLink, '_blank');
                                                     }
                                                 } catch (err) {
-                                                    console.error(`[NotificationCenter] Error parsing notification link:`, err);
-                                                    // Fallback: try direct navigation
-                                                    setIsOpen(false);
-                                                    router.push(notif.link);
+                                                    console.error(`[NotificationCenter] Error parsing link:`, err);
+                                                    // Fallback: use original link in new tab
+                                                    const fullLink = notif.link.startsWith('http') 
+                                                        ? notif.link 
+                                                        : `${window.location.origin}${notif.link}`;
+                                                    window.open(fullLink, '_blank');
                                                 }
                                             }}
                                         >

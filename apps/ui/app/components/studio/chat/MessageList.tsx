@@ -108,32 +108,32 @@ const ActionBadge: FC<{ metadata?: Record<string, unknown> }> = ({ metadata }) =
         else if (toolName.includes("zoho")) integrationName = "Zoho";
 
         return (
-            <div className="flex items-center gap-1 text-xs text-orange-600 bg-orange-50 px-2 py-1 rounded-full max-w-fit">
-                <Plug className="w-3 h-3" />
-                <span>MCP: {integrationName}</span>
+            <div className="flex items-center gap-1 text-[10px] md:text-xs text-orange-600 bg-orange-50 px-1.5 md:px-2 py-0.5 md:py-1 rounded-full max-w-fit">
+                <Plug className="w-2.5 h-2.5 md:w-3 md:h-3 shrink-0" />
+                <span className="truncate">MCP: {integrationName}</span>
             </div>
         );
     }
 
     if (intent === "analytics_query") {
         return (
-            <div className="flex items-center gap-1 text-xs text-green-600 bg-green-50 px-2 py-1 rounded-full max-w-fit">
-                <Table2 className="w-3 h-3" />
-                <span>Analytics{rowCount !== undefined ? ` (${rowCount} rows)` : ""}</span>
+            <div className="flex items-center gap-1 text-[10px] md:text-xs text-green-600 bg-green-50 px-1.5 md:px-2 py-0.5 md:py-1 rounded-full max-w-fit">
+                <Table2 className="w-2.5 h-2.5 md:w-3 md:h-3 shrink-0" />
+                <span className="truncate">Analytics{rowCount !== undefined ? ` (${rowCount})` : ""}</span>
             </div>
         );
     } else if (ragUsed || intent === "knowledge_query") {
         return (
-            <div className="flex items-center gap-1 text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded-full max-w-fit">
-                <Database className="w-3 h-3" />
-                <span>Knowledge{sourcesCount ? ` (${sourcesCount} sources)` : ""}</span>
+            <div className="flex items-center gap-1 text-[10px] md:text-xs text-blue-600 bg-blue-50 px-1.5 md:px-2 py-0.5 md:py-1 rounded-full max-w-fit">
+                <Database className="w-2.5 h-2.5 md:w-3 md:h-3 shrink-0" />
+                <span className="truncate">Knowledge{sourcesCount ? ` (${sourcesCount})` : ""}</span>
             </div>
         );
     } else if (intent === "hybrid") {
         return (
-            <div className="flex items-center gap-1 text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded-full">
-                <Sparkles className="w-3 h-3" />
-                <span>Smart</span>
+            <div className="flex items-center gap-1 text-[10px] md:text-xs text-purple-600 bg-purple-50 px-1.5 md:px-2 py-0.5 md:py-1 rounded-full max-w-fit">
+                <Sparkles className="w-2.5 h-2.5 md:w-3 md:h-3 shrink-0" />
+                <span className="truncate">Smart</span>
             </div>
         );
     }
@@ -289,7 +289,7 @@ export const MessageList: FC<MessageListProps> = ({
     messagesEndRef,
 }): React.ReactElement => {
     return (
-        <div className="p-6 space-y-6">
+        <div className="p-3 md:p-6 space-y-4 md:space-y-6">
             {messages.map((message) => {
                 const contentClassName: string = message.role === "user"
                     ? "text-sm leading-relaxed prose prose-sm max-w-none prose-invert prose-headings:text-white prose-p:text-white prose-p:my-2 prose-a:text-purple-200 prose-a:no-underline hover:prose-a:underline prose-strong:text-white prose-strong:font-semibold prose-code:text-purple-200 prose-code:bg-purple-900/30 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-gray-800 prose-pre:text-gray-100 prose-pre:rounded-lg prose-pre:p-4 prose-pre:overflow-x-auto prose-ul:list-disc prose-ul:pl-5 prose-ol:list-decimal prose-ol:pl-5 prose-li:my-1 prose-blockquote:border-l-4 prose-blockquote:border-purple-300 prose-blockquote:pl-4 prose-blockquote:italic prose-hr:border-purple-300"
@@ -303,16 +303,16 @@ export const MessageList: FC<MessageListProps> = ({
                         <div
                             className={`${
                                 message.role === "user"
-                                    ? "bg-purple-600 text-white rounded-2xl rounded-br-md px-4 py-3 max-w-[80%]"
-                                    : "flex gap-4"
+                                    ? "bg-purple-600 text-white rounded-xl md:rounded-2xl rounded-br-md px-3 md:px-4 py-2.5 md:py-3 max-w-[85%] md:max-w-[80%] break-words"
+                                    : "flex gap-2 md:gap-4 min-w-0"
                             }`}
                         >
                             {message.role === "assistant" && (
-                                <div className="w-8 h-8 bg-gradient-to-br from-purple-500 to-purple-600 rounded-lg flex items-center justify-center shrink-0">
+                                <div className="w-7 h-7 md:w-8 md:h-8 bg-gradient-to-br from-purple-500 to-purple-600 rounded-lg flex items-center justify-center shrink-0">
                                     {getMessageIcon(message.metadata)}
                                 </div>
                             )}
-                            <div className={message.role === "user" ? "" : "flex-1"}>
+                            <div className={message.role === "user" ? "min-w-0 break-words" : "flex-1 min-w-0"}>
                                 {message.role === "assistant" && (
                                     <div className="mb-2">
                                         <ActionBadge metadata={message.metadata} />
@@ -333,16 +333,16 @@ export const MessageList: FC<MessageListProps> = ({
 
                                 {message.sources && Array.isArray(message.sources) && message.sources.length > 0 && (
                                     <div className="mt-3 pt-3 border-t border-gray-200">
-                                        <p className="text-xs font-medium text-gray-500 mb-2">
+                                        <p className="text-xs font-medium text-gray-500 mb-2 truncate">
                                             Sources ({message.sources.length})
                                         </p>
                                         <div className="space-y-2">
                                             {message.sources.slice(0, 3).map((source, i) => (
-                                                <div key={i} className="p-2 bg-gray-50 rounded-lg border border-gray-100">
-                                                    <p className="text-xs text-gray-600 line-clamp-2">
+                                                <div key={i} className="p-2 md:p-3 bg-gray-50 rounded-lg border border-gray-100">
+                                                    <p className="text-xs text-gray-600 line-clamp-2 break-words">
                                                         {source.content_preview}
                                                     </p>
-                                                    <p className="text-xs text-gray-400 mt-1">
+                                                    <p className="text-xs text-gray-400 mt-1 truncate">
                                                         Relevance: {(source.score * 100).toFixed(0)}%
                                                     </p>
                                                 </div>
@@ -353,23 +353,24 @@ export const MessageList: FC<MessageListProps> = ({
 
                                 {/* Action buttons for assistant messages */}
                                 {message.role === "assistant" && (
-                                    <div className="flex items-center gap-4 pt-3 mt-3 border-t border-gray-100">
-                                        <button className="flex items-center gap-2 px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-medium text-gray-600 hover:bg-gray-50 transition-colors shadow-sm bg-white">
-                                            <PlusSquare size={14} />
-                                            Save to note
+                                    <div className="flex items-center gap-2 md:gap-4 pt-3 mt-3 border-t border-gray-100 flex-wrap">
+                                        <button className="flex items-center gap-1.5 md:gap-2 px-2 md:px-3 py-1.5 border border-gray-200 rounded-lg text-[11px] md:text-xs font-medium text-gray-600 hover:bg-gray-50 transition-colors shadow-sm bg-white touch-manipulation shrink-0">
+                                            <PlusSquare size={12} className="md:w-[14px] md:h-[14px]" />
+                                            <span className="hidden sm:inline">Save to note</span>
+                                            <span className="sm:hidden">Save</span>
                                         </button>
-                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                                            <Copy size={14} />
+                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0">
+                                            <Copy size={12} className="md:w-[14px] md:h-[14px]" />
                                         </button>
-                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                                            <ThumbsUp size={14} />
+                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0">
+                                            <ThumbsUp size={12} className="md:w-[14px] md:h-[14px]" />
                                         </button>
-                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                                            <ThumbsDown size={14} />
+                                        <button className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0">
+                                            <ThumbsDown size={12} className="md:w-[14px] md:h-[14px]" />
                                         </button>
-                                        <div className="flex items-center gap-1 ml-auto text-xs text-gray-400">
+                                        <div className="flex items-center gap-1 ml-auto text-[10px] md:text-xs text-gray-400 shrink-0">
                                             <Clock className="w-3 h-3" />
-                                            <span>{new Date(message.timestamp).toLocaleTimeString()}</span>
+                                            <span className="whitespace-nowrap">{new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                                         </div>
                                     </div>
                                 )}
@@ -382,17 +383,17 @@ export const MessageList: FC<MessageListProps> = ({
 
             {/* Smart Loading indicator */}
             {isQuerying && (
-                <div className="flex gap-4">
+                <div className="flex gap-2 md:gap-4 min-w-0">
                     {(() => {
                         const loadingInfo = getLoadingInfo(processingStatus);
                         return (
                             <>
-                                <div className={`w-8 h-8 bg-gradient-to-br ${loadingInfo.color} rounded-lg flex items-center justify-center`}>
+                                <div className={`w-7 h-7 md:w-8 md:h-8 bg-gradient-to-br ${loadingInfo.color} rounded-lg flex items-center justify-center shrink-0`}>
                                     {loadingInfo.icon}
                                 </div>
-                                <div className="flex items-center gap-2">
-                                    <Loader2 className="w-4 h-4 text-purple-500 animate-spin" />
-                                    <span className="text-sm text-gray-500">{loadingInfo.text}</span>
+                                <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <Loader2 className="w-3.5 h-3.5 md:w-4 md:h-4 text-purple-500 animate-spin shrink-0" />
+                                    <span className="text-xs md:text-sm text-gray-500 truncate">{loadingInfo.text}</span>
                                 </div>
                             </>
                         );

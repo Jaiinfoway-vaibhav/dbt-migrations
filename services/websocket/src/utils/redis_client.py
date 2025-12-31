@@ -176,3 +176,45 @@ async def delete_db_config(session_id: str) -> None:
         logger.error(f"Failed to delete database config: {e}")
         raise
 
+
+async def list_all_sessions() -> List[Dict[str, Any]]:
+    """List all meeting sessions from Redis."""
+    try:
+        redis = await get_redis_client()
+        pattern = f"{SESSION_PREFIX}*"
+        keys = []
+        cursor = 0
+        
+        # Scan all keys matching the pattern
+        while True:
+            cursor, batch = await redis.scan(cursor, match=pattern, count=100)
+            keys.extend(batch)
+            if cursor == 0:
+                break
+        
+        # Fetch all session data
+        sessions = []
+        for key in keys:
+            try:
+                data = await redis.get(key)
+                if data:
+                    session = json.loads(data)
+                    # Extract session_id from key
+                    session_id = key.replace(SESSION_PREFIX, "")
+                    session["session_id"] = session_id
+                    sessions.append(session)
+            except Exception as e:
+                logger.warning(f"Failed to parse session {key}: {e}")
+                continue
+        
+        # Sort by created_at (newest first)
+        sessions.sort(
+            key=lambda x: x.get("created_at", ""),
+            reverse=True
+        )
+        
+        return sessions
+    except Exception as e:
+        logger.error(f"Failed to list sessions: {e}")
+        return []
+

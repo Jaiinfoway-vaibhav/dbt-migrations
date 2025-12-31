@@ -38,6 +38,7 @@ export function ChatContainer({
     isConnected,
     sessionId: contextSessionId,
     setSessionId,
+    processingStatus,
   } = useWebSocketContext();
 
   const [localMessages, setLocalMessages] = useState<Message[]>(
@@ -53,15 +54,69 @@ export function ChatContainer({
     }
   }, [propSessionId, contextSessionId, setSessionId]);
 
-  // Merge WebSocket messages with local messages
-  const messages = isConnected && wsMessages.length > 0 
-    ? wsMessages 
-    : localMessages;
+  // Merge WebSocket messages with initial messages and sort by timestamp
+  // This ensures correct chronological order even when messages arrive out of order
+  // CRITICAL: Prefer initialMessages (from DB) timestamps as they are the source of truth
+  const messages = (() => {
+    // If WebSocket is connected and has messages, merge them with initial messages
+    if (isConnected && wsMessages.length > 0) {
+      // Create a map to track messages by ID for deduplication
+      const messageMap = new Map<string, Message>();
+      
+      // First, add all initial messages (from database - these have correct timestamps)
+      // These are the source of truth for existing messages
+      initialMessages.forEach(msg => {
+        messageMap.set(msg.id, msg);
+      });
+      
+      // Then, add WebSocket messages (real-time updates)
+      // Only add messages that don't exist in initialMessages, or update with WebSocket timestamp
+      // if it's a new message (not in initialMessages)
+      wsMessages.forEach(wsMsg => {
+        if (!messageMap.has(wsMsg.id)) {
+          // New message from WebSocket - add it
+          messageMap.set(wsMsg.id, wsMsg);
+        }
+        // If message already exists in initialMessages, keep the initial message
+        // (it has the correct timestamp from the database)
+        // Don't overwrite with WebSocket message as it might have a different timestamp
+      });
+      
+      // Convert map back to array
+      const merged = Array.from(messageMap.values());
+      
+      // Sort by timestamp to ensure chronological order
+      // This is critical because WebSocket messages might arrive out of order
+      merged.sort((a, b) => {
+        const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+        // If timestamps are identical (within 1ms), maintain logical order: user before assistant
+        if (Math.abs(timeDiff) < 1) {
+          if (a.role === "user" && b.role === "assistant") return -1;
+          if (a.role === "assistant" && b.role === "user") return 1;
+        }
+        return timeDiff;
+      });
+      
+      console.log(`[ChatContainer] Merged ${initialMessages.length} initial + ${wsMessages.length} WebSocket = ${merged.length} total messages`);
+      console.log(`[ChatContainer] Message order (first 5):`, merged.slice(0, 5).map(m => ({
+        id: m.id.substring(0, 8),
+        role: m.role,
+        timestamp: m.timestamp.toISOString(),
+        content: m.content.substring(0, 30)
+      })));
+      
+      return merged;
+    }
+    
+    // If no WebSocket messages, use initial messages or local messages
+    return initialMessages.length > 0 ? initialMessages : localMessages;
+  })();
 
-  // Show loading state when WebSocket is connecting
+  // Show loading state when WebSocket is connecting OR when processing status is active
   useEffect(() => {
-    setIsLoading(status === "connecting");
-  }, [status]);
+    // Loading if WebSocket is connecting OR if there's a processing status (message being processed)
+    setIsLoading(status === "connecting" || processingStatus !== null);
+  }, [status, processingStatus]);
 
   // const title = generateChatTitle(messages);
 
