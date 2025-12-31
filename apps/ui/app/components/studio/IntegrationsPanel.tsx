@@ -388,12 +388,46 @@ export default function IntegrationsPanel({ isOpen, onClose }: IntegrationsPanel
       const sessionResponse = await fetch("/api/nango/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id }),
+        body: JSON.stringify({ 
+          userId: user.id,
+          provider: integration.provider 
+        }),
       });
 
-      if (!sessionResponse.ok) throw new Error("Failed to create session");
+      const sessionData = await sessionResponse.json();
+      
+      // Check if connection already exists
+      if (sessionData.existing_connection) {
+        // Connection already exists, just refresh the status
+        console.log("Connection already exists for", integration.provider);
+        await checkStatus();
+        return;
+      }
+      
+      if (!sessionResponse.ok) {
+        // Handle resource_capped error
+        if (sessionData.code === "resource_capped") {
+          // Check if connection exists for this provider
+          const connectionsResponse = await fetch(`/api/nango/connections?userId=${user.id}`);
+          if (connectionsResponse.ok) {
+            const connectionsData = await connectionsResponse.json();
+            const existingConnection = connectionsData.connections?.find(
+              (c: any) => c.provider === integration.provider
+            );
+            
+            if (existingConnection) {
+              // Connection exists, just refresh
+              console.log("Reusing existing connection");
+              await checkStatus();
+              return;
+            }
+          }
+          throw new Error(sessionData.message || "Connection limit reached. Please disconnect an existing connection first.");
+        }
+        throw new Error(sessionData.error || "Failed to create session");
+      }
 
-      const { token } = await sessionResponse.json();
+      const { token } = sessionData;
       if (!token) throw new Error("No session token received");
 
       const nango = new Nango({ connectSessionToken: token });

@@ -22,7 +22,10 @@ import VideoView from "@/components/studio/VideoView";
 import InfographicView from "@/components/studio/InfographicView";
 import SlideDeckView from "@/components/studio/SlideDeckView";
 import ShareModal from "@/components/studio/ShareModal";
+import DailyBriefing from "@/components/studio/DailyBriefing";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
+import { SelectedTool, SelectedSubagent } from "@/components/studio/AgentBuilderExplorer";
+import { suggestTools, createAgentDirect } from "@/lib/api/agent-factory";
 import {
     listSessions,
     createSession,
@@ -89,6 +92,7 @@ function KnowledgePageContent({
     const [showInfographic, setShowInfographic] = useState(false);
     const [showSlideDeck, setShowSlideDeck] = useState(false);
     const [showShareModal, setShowShareModal] = useState(false);
+    const [showDailyBriefing, setShowDailyBriefing] = useState(false);
 
     // Customization Modal
     const [showCustomization, setShowCustomization] = useState(false);
@@ -110,6 +114,31 @@ function KnowledgePageContent({
     const [documents, setDocuments] = useState<Document[]>([]);
     const [uploadProgress, setUploadProgress] = useState<UploadProgress[]>([]);
     const [notebookTitle, setNotebookTitle] = useState("Knowledge Base");
+
+    // Agent Builder State
+    const [selectedTools, setSelectedTools] = useState<SelectedTool[]>([]);
+    const [selectedTool, setSelectedTool] = useState<SelectedTool | null>(null);
+    const [suggestedTools, setSuggestedTools] = useState<SelectedTool[]>([]);
+    const [selectedSubagents, setSelectedSubagents] = useState<Array<{
+        id: string;
+        name: string;
+        description: string;
+        system_prompt: string;
+        tools: SelectedTool[];
+    }>>([]);
+    const [chatMessages, setChatMessages] = useState<Array<{
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        timestamp: Date;
+        suggestedTools?: SelectedTool[];
+    }>>([]);
+    const [isProcessingChat, setIsProcessingChat] = useState(false);
+    const [suggestedAgentConfig, setSuggestedAgentConfig] = useState<{
+        agent_name?: string;
+        agent_description?: string;
+        system_prompt?: string;
+    } | null>(null);
 
     // Reset role and messages when switching to a normal session (not UUID)
     useEffect(() => {
@@ -301,7 +330,7 @@ function KnowledgePageContent({
             sessionId = generateSessionId();
             setCurrentSessionId(sessionId);
             try {
-                await createSession("New Notebook", sessionId);
+                await createSession("New Notebook", sessionId, user?.id);
             } catch (e) {
                 console.error("Failed to create session:", e);
             }
@@ -413,7 +442,7 @@ function KnowledgePageContent({
             sessionId = generateSessionId();
             setCurrentSessionId(sessionId);
             try {
-                await createSession("New Notebook", sessionId);
+                await createSession("New Notebook", sessionId, user?.id);
             } catch (e) {
                 console.error("Failed to create session:", e);
             }
@@ -806,6 +835,7 @@ function KnowledgePageContent({
                 title={isUploading ? "Uploading..." : notebookTitle}
                 onCreateNotebook={handleCreateNotebook}
                 onShare={() => setShowShareModal(true)}
+                onOpenBriefing={() => setShowDailyBriefing(true)}
                 currentUserId={user?.id}
                 onConversationSelect={async (conversationId) => {
                     console.log(`[Studio] Conversation selected from notification: ${conversationId}`);
@@ -872,6 +902,107 @@ function KnowledgePageContent({
                                         // Switch to agents mode after creation
                                         setSidebarMode("agents");
                                     }}
+                                    selectedTools={selectedTools}
+                                    onToolsChange={setSelectedTools}
+                                    selectedTool={selectedTool}
+                                    onToolSelect={setSelectedTool}
+                                    suggestedTools={suggestedTools}
+                                    selectedSubagents={selectedSubagents}
+                                    onSubagentsChange={setSelectedSubagents}
+                                    chatMessages={chatMessages}
+                                    onSendChatMessage={async (message: string) => {
+                                        // Add user message
+                                        const userMessage = {
+                                            id: Date.now().toString(),
+                                            role: "user" as const,
+                                            content: message,
+                                            timestamp: new Date(),
+                                        };
+                                        setChatMessages(prev => [...prev, userMessage]);
+                                        setIsProcessingChat(true);
+
+                                        try {
+                                            // Call backend API to get suggestions
+                                            const response = await suggestTools(
+                                                {
+                                                    description: message,
+                                                    conversation_history: chatMessages.map(m => ({
+                                                        role: m.role,
+                                                        content: m.content,
+                                                    })),
+                                                },
+                                                user?.id
+                                            );
+
+                                            // Log the response structure
+                                            console.log("🔧 [AgentBuilder] API Response Structure:", {
+                                                response: response,
+                                                suggested_tools_count: response.suggested_tools?.length || 0,
+                                                suggested_tools: response.suggested_tools,
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                            });
+
+                                            // Convert suggested tools to SelectedTool format
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => ({
+                                                server: tool.server,
+                                                toolName: tool.toolName,
+                                                description: tool.description,
+                                                inputSchema: tool.inputSchema,
+                                                requiresOAuth: tool.requiresOAuth,
+                                                oauthProvider: tool.oauthProvider,
+                                                connected: tool.connected || false, // Use connected from response if available
+                                            }));
+
+                                            console.log("🔧 [AgentBuilder] Converted Suggested Tools:", {
+                                                count: suggestedToolsList.length,
+                                                tools: suggestedToolsList.map(t => ({
+                                                    server: t.server,
+                                                    toolName: t.toolName,
+                                                    connected: t.connected,
+                                                })),
+                                            });
+
+                                            // Update suggested agent config
+                                            console.log("🔍 [Page] Setting suggestedAgentConfig:", {
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            setSuggestedAgentConfig({
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            
+                                            // Update suggested tools
+                                            setSuggestedTools(suggestedToolsList);
+                                            // Also add to selected tools
+                                            setSelectedTools(suggestedToolsList);
+
+                                            // Add assistant message
+                                            const assistantMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: response.message,
+                                                timestamp: new Date(),
+                                                suggestedTools: suggestedToolsList,
+                                            };
+                                            setChatMessages(prev => [...prev, assistantMessage]);
+                                        } catch (error) {
+                                            console.error("Failed to get suggestions:", error);
+                                            const errorMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: "Sorry, I couldn't generate suggestions. Please try again.",
+                                                timestamp: new Date(),
+                                            };
+                                            setChatMessages(prev => [...prev, errorMessage]);
+                                        } finally {
+                                            setIsProcessingChat(false);
+                                        }
+                                    }}
+                                    isProcessingChat={isProcessingChat}
                                 />
                             </div>
                         </motion.div>
@@ -907,6 +1038,68 @@ function KnowledgePageContent({
                                         // Optionally switch back to sources mode or show agent details
                                         // setSidebarMode("sources");
                                     }}
+                                    selectedTools={selectedTools}
+                                    onToolsChange={setSelectedTools}
+                                    selectedTool={selectedTool}
+                                    onToolSelect={setSelectedTool}
+                                    suggestedTools={suggestedTools}
+                                    selectedSubagents={selectedSubagents}
+                                    onSubagentsChange={setSelectedSubagents}
+                                    chatMessages={chatMessages}
+                                    onSendChatMessage={async (message: string) => {
+                                        // Add user message
+                                        const userMessage = {
+                                            id: Date.now().toString(),
+                                            role: "user" as const,
+                                            content: message,
+                                            timestamp: new Date(),
+                                        };
+                                        setChatMessages((prev) => [...prev, userMessage]);
+                                        setIsProcessingChat(true);
+                                        try {
+                                            const response = await suggestTools(
+                                                { description: message, conversation_history: chatMessages.map(m => ({ role: m.role, content: m.content })) },
+                                                user?.id || "user-123"
+                                            );
+                                            console.log("🔍 [Page] Setting suggestedAgentConfig:", {
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            setSuggestedAgentConfig({
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => ({
+                                                server: tool.server,
+                                                toolName: tool.toolName,
+                                                description: tool.description,
+                                                inputSchema: tool.inputSchema,
+                                                requiresOAuth: tool.requiresOAuth,
+                                                oauthProvider: tool.oauthProvider,
+                                                connected: false,
+                                            }));
+                                            setSuggestedTools(suggestedToolsList);
+                                            setSelectedTools(suggestedToolsList);
+                                            setChatMessages((prev) => [
+                                                ...prev,
+                                                {
+                                                    id: (Date.now() + 1).toString(),
+                                                    role: "assistant" as const,
+                                                    content: response.message || "I've analyzed your requirements and suggest the following tools for your agent:",
+                                                    timestamp: new Date(),
+                                                    suggestedTools: suggestedToolsList,
+                                                },
+                                            ]);
+                                        } catch (error) {
+                                            console.error("Failed to suggest tools:", error);
+                                            setChatMessages((prev) => [...prev, { id: (Date.now() + 1).toString(), role: "assistant" as const, content: "Sorry, I couldn't suggest tools at this moment.", timestamp: new Date() }]);
+                                        } finally {
+                                            setIsProcessingChat(false);
+                                        }
+                                    }}
+                                    isProcessingChat={isProcessingChat}
                                 />
                             </div>
                         </motion.div>
@@ -1026,6 +1219,16 @@ function KnowledgePageContent({
                                 const query = `Discuss what these sources say about ${nodeLabel}, in the larger context of ${rootContext}.`;
                                 handleQuery(query);
                             }}
+                            sidebarMode={sidebarMode}
+                            selectedTool={selectedTool}
+                            selectedTools={selectedTools}
+                            onToolSelect={setSelectedTool}
+                            suggestedAgentConfig={suggestedAgentConfig}
+                            onAgentCreated={(agentId) => {
+                                console.log("Agent created:", agentId);
+                                // Switch to agents mode after creation
+                                setSidebarMode("agents");
+                            }}
                         />
                     </div>
                 </div>
@@ -1119,6 +1322,21 @@ function KnowledgePageContent({
                     currentUserId={user?.id}
                 />
             )}
+
+            {/* Daily Briefing Modal */}
+            <DailyBriefing
+                isOpen={showDailyBriefing}
+                onClose={() => setShowDailyBriefing(false)}
+                userId={user?.id}
+                onStartConversation={(prompt) => {
+                    // Close the briefing modal
+                    setShowDailyBriefing(false);
+                    // Send the message through WebSocket
+                    if (wsContext.isConnected && currentSessionId) {
+                        wsContext.sendMessage(prompt, currentSessionId);
+                    }
+                }}
+            />
         </div>
     );
 }

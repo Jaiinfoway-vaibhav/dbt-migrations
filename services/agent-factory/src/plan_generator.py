@@ -76,13 +76,29 @@ class AgentPlanGenerator:
             except Exception as e:
                 logger.warning(f"Failed to load generated tools: {e}")
         
-        tools_list = "\n".join([
-            f"- {t.get('name')}: {t.get('description', 'No description')} (type: {t.get('type', 'unknown')})"
-            for t in available_tools
-        ])
+        # Format tools list with server information for MCP tools
+        tools_list_parts = []
+        for t in available_tools:
+            tool_name = t.get('name', '')
+            tool_desc = t.get('description', 'No description')
+            tool_type = t.get('type', 'unknown')
+            server_name = t.get('server') or t.get('serverName')
+            
+            if tool_type == 'mcp' and server_name:
+                tools_list_parts.append(f"- {tool_name}: {tool_desc} (type: {tool_type}, server: {server_name})")
+            else:
+                tools_list_parts.append(f"- {tool_name}: {tool_desc} (type: {tool_type})")
+        
+        tools_list = "\n".join(tools_list_parts)
         
         if generated_tools_list:
             tools_list += "\n\nGenerated Tools (can be reused):\n" + "\n".join(generated_tools_list)
+        
+        # Create a map of available tool names for validation
+        available_tool_names = {t.get('name') for t in available_tools}
+        available_tool_names_lower = {name.lower() for name in available_tool_names}
+        
+        logger.info(f"Available tools for suggestion: {len(available_tools)} tools ({len([t for t in available_tools if t.get('type') == 'mcp'])} MCP, {len([t for t in available_tools if t.get('type') == 'filesystem'])} filesystem, {len([t for t in available_tools if t.get('type') == 'custom'])} custom)")
 
         # Build system prompt for LLM
         system_prompt = f"""You are an expert AI agent configuration specialist. Based on the user's request,
@@ -95,17 +111,27 @@ Available Capabilities: read, write, execute, communicate, analyze, generate
 
 Trust Levels: untrusted, basic, verified, trusted, privileged
 
+CRITICAL RULES:
+1. You MUST ONLY suggest tools from the "Available Tools" list above
+2. For MCP tools, you MUST include the exact "server" name as shown in the tool list
+3. For custom/filesystem tools, do NOT include a "server" field (leave it null/empty)
+4. Use the EXACT tool name as it appears in the available tools list
+5. If a tool is not in the available list, DO NOT suggest it
+
 Guidelines:
 1. Choose tools that are relevant to the agent's purpose
 2. Include justifications for each tool choice
 3. Create sub-agents if the task requires specialized expertise
 4. Set appropriate trust level based on required permissions
 5. Be specific and practical
+6. For document analysis/knowledge base tasks, consider "knowledge_search" (custom tool)
+7. For file operations, consider filesystem tools like "read_file", "glob", "grep"
 
 Respond with a JSON object containing:
 {{
     "name": "agent name",
     "description": "what this agent does",
+    "system_prompt": "detailed system prompt/instructions for the agent (2-4 sentences explaining its role, behavior, and how it should interact with users)",
     "tools": [
         {{
             "name": "tool_name",
@@ -174,17 +200,56 @@ Only include tools from the available list. Be specific and practical.
 
             config = json.loads(json_match.group())
 
-            # Validate and convert to AgentPlan
-            tools = [
-                ToolInfo(
-                    name=t.get("name", ""),
-                    description=t.get("description", ""),
-                    type=t.get("type", "custom"),
-                    server=t.get("server"),
-                    justification=t.get("justification"),
-                )
-                for t in config.get("tools", [])
-            ]
+            # Validate and convert to AgentPlan - ONLY include tools that exist in available tools
+            validated_tools = []
+            for t in config.get("tools", []):
+                tool_name = t.get("name", "")
+                tool_type = t.get("type", "custom")
+                server = t.get("server")
+                
+                # Check if tool exists in available tools
+                tool_exists = False
+                matching_tool = None
+                
+                # For MCP tools, check by server and name
+                if server and tool_type == "mcp":
+                    matching_tool = next(
+                        (at for at in available_tools 
+                         if at.get('name') == tool_name and 
+                         (at.get('server') == server or at.get('serverName') == server)),
+                        None
+                    )
+                    if matching_tool:
+                        tool_exists = True
+                else:
+                    # For custom/filesystem tools, check by name only
+                    matching_tool = next(
+                        (at for at in available_tools if at.get('name') == tool_name),
+                        None
+                    )
+                    if matching_tool:
+                        tool_exists = True
+                        # Ensure type matches
+                        if matching_tool.get('type') != tool_type:
+                            logger.warning(f"Tool {tool_name} type mismatch: suggested {tool_type}, actual {matching_tool.get('type')}")
+                
+                if tool_exists:
+                    validated_tools.append(
+                        ToolInfo(
+                            name=tool_name,
+                            description=t.get("description", matching_tool.get("description", "") if matching_tool else ""),
+                            type=matching_tool.get("type", tool_type) if matching_tool else tool_type,
+                            server=server if server else None,
+                            justification=t.get("justification", ""),
+                        )
+                    )
+                else:
+                    logger.warning(f"LLM suggested tool '{tool_name}' (type: {tool_type}, server: {server}) which is not in available tools. Skipping.")
+            
+            tools = validated_tools
+            
+            if len(tools) == 0:
+                logger.warning("No valid tools found in LLM response. All suggested tools were invalid.")
 
             sub_agents = [
                 SubAgentInfo(
@@ -203,9 +268,19 @@ Only include tools from the available list. Be specific and practical.
 
             trust_level = TrustLevel(config.get("trust_level", "basic"))
 
+            # Get system_prompt from config, or generate a default one if not provided
+            system_prompt = config.get("system_prompt")
+            if not system_prompt:
+                # Generate a default system prompt based on name and description
+                agent_name = config.get("name", "Dynamic Agent")
+                agent_description = config.get("description", user_prompt)
+                system_prompt = f"You are {agent_name}. {agent_description}. Use your available tools to help users accomplish their tasks effectively and efficiently."
+                logger.info(f"Generated default system prompt for agent: {agent_name}")
+            
             plan = AgentPlan(
                 name=config.get("name", "Dynamic Agent"),
                 description=config.get("description", user_prompt),
+                system_prompt=system_prompt,
                 tools=tools,
                 sub_agents=sub_agents,
                 capabilities=capabilities,
@@ -213,7 +288,10 @@ Only include tools from the available list. Be specific and practical.
                 estimated_credentials=config.get("estimated_credentials", []),
             )
 
-            logger.info(f"Generated plan for agent: {plan.name}")
+            logger.info(f"Generated plan for agent: {plan.name} with {len(tools)} validated tools (from {len(config.get('tools', []))} suggested by LLM)")
+            if len(tools) < len(config.get('tools', [])):
+                logger.warning(f"Filtered out {len(config.get('tools', [])) - len(tools)} invalid tools suggested by LLM")
+            
             return plan
 
         except Exception as e:

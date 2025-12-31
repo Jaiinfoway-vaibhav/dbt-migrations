@@ -11,7 +11,19 @@ import {
     FileText,
     MoreVertical,
     Play,
-    RotateCw} from "lucide-react";
+    RotateCw,
+    Wrench,
+    Settings,
+    Link as LinkIcon,
+    CheckCircle2,
+    XCircle,
+    ArrowLeft,
+} from "lucide-react";
+import { SelectedTool } from "./AgentBuilderExplorer";
+import { useUser } from "@clerk/nextjs";
+import Nango from "@nangohq/frontend";
+import { createAgentDirect } from "@/lib/api/agent-factory";
+import { useRouter } from "next/navigation";
 
 interface StudioPanelProps {
     isCollapsed: boolean;
@@ -21,6 +33,16 @@ interface StudioPanelProps {
     pendingGenerationLabel?: string;
     hasSources: boolean;
     onMindMapNodeClick?: (nodeLabel: string, nodeData: any) => void;
+    sidebarMode?: "sources" | "create-agent" | "agents";
+    selectedTool?: SelectedTool | null;
+    selectedTools?: SelectedTool[];
+    onToolSelect?: (tool: SelectedTool | null) => void;
+    onAgentCreated?: (agentId: string) => void;
+    suggestedAgentConfig?: {
+        agent_name?: string;
+        agent_description?: string;
+        system_prompt?: string;
+    } | null;
 }
 
 // Static configuration for studio items
@@ -56,7 +78,21 @@ const IconMapper = ({ name, size = 18, className = "" }: { name: string; size?: 
     return <IconComponent size={size} className={className} />;
 };
 
-const StudioPanel: FC<StudioPanelProps> = ({ isCollapsed, onToggle, onNoteClick, onItemClick, pendingGenerationLabel, hasSources, onMindMapNodeClick }) => {
+const StudioPanel: FC<StudioPanelProps> = ({ 
+    isCollapsed, 
+    onToggle, 
+    onNoteClick, 
+    onItemClick, 
+    pendingGenerationLabel, 
+    hasSources, 
+    onMindMapNodeClick,
+    sidebarMode = "sources",
+    selectedTool,
+                            selectedTools = [],
+                            onAgentCreated,
+                            onToolSelect,
+                            suggestedAgentConfig,
+                        }) => {
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
     const [notes, setNotes] = useState<GeneratedNote[]>([]);
@@ -124,6 +160,21 @@ const StudioPanel: FC<StudioPanelProps> = ({ isCollapsed, onToggle, onNoteClick,
         else if (note.viewType === 'infographic') onNoteClick?.('Infographic');
         else if (note.viewType === 'slide_deck') onNoteClick?.('Slide Deck');
     };
+
+    // Show agent builder configuration when in create-agent mode
+    if (sidebarMode === "create-agent") {
+        return (
+            <AgentBuilderConfigPanel
+                isCollapsed={isCollapsed}
+                onToggle={onToggle}
+                selectedTool={selectedTool}
+                selectedTools={selectedTools}
+                onAgentCreated={onAgentCreated}
+                onToolSelect={onToolSelect}
+                suggestedAgentConfig={suggestedAgentConfig}
+            />
+        );
+    }
 
     if (isCollapsed) {
         return (
@@ -349,6 +400,492 @@ const NoteItem: FC<{ icon: React.ReactNode; title: string; subtitle: string; onC
                     </div>
                 </>
             )}
+        </div>
+    );
+};
+
+// Agent Builder Configuration Panel
+interface AgentBuilderConfigPanelProps {
+    isCollapsed: boolean;
+    onToggle: () => void;
+    selectedTool?: SelectedTool | null;
+    selectedTools?: SelectedTool[];
+    onAgentCreated?: (agentId: string) => void;
+    onToolSelect?: (tool: SelectedTool | null) => void;
+    suggestedAgentConfig?: {
+        agent_name?: string;
+        agent_description?: string;
+        system_prompt?: string;
+    } | null;
+}
+
+// Model options for each provider
+const MODEL_OPTIONS: Record<"openrouter" | "openai" | "anthropic", Array<{ value: string; label: string }>> = {
+    openrouter: [
+        { value: "anthropic/claude-sonnet-4", label: "Claude Sonnet 4 (via OpenRouter)" },
+        { value: "anthropic/claude-opus-4", label: "Claude Opus 4 (via OpenRouter)" },
+        { value: "openai/gpt-4o", label: "GPT-4o (via OpenRouter)" },
+        { value: "openai/gpt-4-turbo", label: "GPT-4 Turbo (via OpenRouter)" },
+        { value: "openai/gpt-3.5-turbo", label: "GPT-3.5 Turbo (via OpenRouter)" },
+        { value: "google/gemini-pro-1.5", label: "Gemini Pro 1.5 (via OpenRouter)" },
+        { value: "meta-llama/llama-3.1-405b-instruct", label: "Llama 3.1 405B (via OpenRouter)" },
+    ],
+    openai: [
+        { value: "gpt-4o", label: "GPT-4o" },
+        { value: "gpt-4-turbo", label: "GPT-4 Turbo" },
+        { value: "gpt-4", label: "GPT-4" },
+        { value: "gpt-3.5-turbo", label: "GPT-3.5 Turbo" },
+    ],
+    anthropic: [
+        { value: "claude-sonnet-4-20250514", label: "Claude Sonnet 4" },
+        { value: "claude-opus-4-20250514", label: "Claude Opus 4" },
+        { value: "claude-3-5-sonnet-20241022", label: "Claude 3.5 Sonnet" },
+        { value: "claude-3-opus-20240229", label: "Claude 3 Opus" },
+        { value: "claude-3-sonnet-20240229", label: "Claude 3 Sonnet" },
+    ],
+};
+
+const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
+    isCollapsed,
+    onToggle,
+    selectedTool,
+    selectedTools = [],
+    onAgentCreated,
+    onToolSelect,
+    suggestedAgentConfig,
+}) => {
+    const { user } = useUser();
+    const router = useRouter();
+    const [connecting, setConnecting] = useState(false);
+    const [agentName, setAgentName] = useState("");
+    const [agentDescription, setAgentDescription] = useState("");
+    const [systemPrompt, setSystemPrompt] = useState("");
+    const [llmProvider, setLlmProvider] = useState<"openrouter" | "openai" | "anthropic">("openrouter");
+    const [llmModel, setLlmModel] = useState("anthropic/claude-sonnet-4");
+    const [isCreating, setIsCreating] = useState(false);
+
+    // Update model when provider changes
+    useEffect(() => {
+        const defaultModels: Record<"openrouter" | "openai" | "anthropic", string> = {
+            openrouter: "anthropic/claude-sonnet-4",
+            openai: "gpt-4o",
+            anthropic: "claude-sonnet-4-20250514",
+        };
+        
+        // Only update if current model is not in the new provider's options
+        const currentModelExists = MODEL_OPTIONS[llmProvider].some(opt => opt.value === llmModel);
+        if (!currentModelExists) {
+            setLlmModel(defaultModels[llmProvider]);
+        }
+    }, [llmProvider, llmModel]);
+
+    // Log when component receives props
+    useEffect(() => {
+        console.log("🔍 [AgentConfig] Component received suggestedAgentConfig:", suggestedAgentConfig);
+        console.log("🔍 [AgentConfig] Current form state:", { agentName, agentDescription, systemPrompt });
+    }, [suggestedAgentConfig, agentName, agentDescription, systemPrompt]);
+
+    // Autofill form when suggested agent config is available
+    useEffect(() => {
+        console.log("🔍 [AgentConfig] useEffect triggered, suggestedAgentConfig:", suggestedAgentConfig);
+        if (suggestedAgentConfig) {
+            console.log("🔍 [AgentConfig] Autofilling form with:", suggestedAgentConfig);
+            
+            // Force update - always set if we have a suggestion (user can still edit)
+            if (suggestedAgentConfig.agent_name) {
+                console.log("✅ [AgentConfig] Setting agent name:", suggestedAgentConfig.agent_name);
+                setAgentName(suggestedAgentConfig.agent_name);
+            }
+            
+            if (suggestedAgentConfig.agent_description) {
+                console.log("✅ [AgentConfig] Setting agent description:", suggestedAgentConfig.agent_description);
+                setAgentDescription(suggestedAgentConfig.agent_description);
+            }
+            
+            if (suggestedAgentConfig.system_prompt) {
+                console.log("✅ [AgentConfig] Setting system prompt:", suggestedAgentConfig.system_prompt);
+                setSystemPrompt(suggestedAgentConfig.system_prompt);
+            }
+        } else {
+            console.log("⚠️ [AgentConfig] No suggestedAgentConfig provided");
+        }
+    }, [suggestedAgentConfig]);
+
+    if (isCollapsed) {
+        return (
+            <div className="w-12 bg-white border-l border-gray-200 flex flex-col items-center py-4 gap-4 transition-all duration-300 shrink-0">
+                <button onClick={onToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
+                    <PanelRight size={20} />
+                </button>
+            </div>
+        );
+    }
+
+    // Show tool configuration if a tool is selected
+    if (selectedTool) {
+        return (
+            <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
+                <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
+                    <div className="flex items-center gap-3">
+                        <button
+                            onClick={() => onToolSelect?.(null)}
+                            className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
+                            title="Back to Agent Configuration"
+                        >
+                            <ArrowLeft size={18} />
+                        </button>
+                        <div className="flex items-center gap-2">
+                            <Wrench size={18} className="text-indigo-600" />
+                            <span className="font-semibold text-gray-700 truncate">Tool Configuration</span>
+                        </div>
+                    </div>
+                    <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                        <PanelRightClose size={18} />
+                    </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-6 min-h-0">
+                    <div className="space-y-6">
+                        {/* Tool Name */}
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">Tool Name</label>
+                            <div className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900">
+                                {selectedTool.toolName}
+                            </div>
+                        </div>
+
+                        {/* Description */}
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">Description</label>
+                            <div className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600 min-h-[60px]">
+                                {selectedTool.description || "No description available"}
+                            </div>
+                        </div>
+
+                        {/* System Prompt / Instructions */}
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Instructions
+                                <span className="text-xs text-gray-400 ml-2">(Optional)</span>
+                            </label>
+                            <textarea
+                                placeholder="Add custom instructions for how this tool should be used..."
+                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
+                                rows={4}
+                            />
+                        </div>
+
+                        {/* Input Schema */}
+                        {selectedTool.inputSchema && selectedTool.inputSchema.properties && (
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">Parameters</label>
+                                <div className="space-y-2">
+                                    {Object.entries(selectedTool.inputSchema.properties).map(([key, value]: [string, any]) => {
+                                        const isRequired = selectedTool.inputSchema.required?.includes(key);
+                                        return (
+                                            <div key={key} className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg">
+                                                <div className="flex items-center gap-2 mb-1">
+                                                    <span className="text-sm font-medium text-gray-900">{key}</span>
+                                                    {isRequired && (
+                                                        <span className="text-xs text-red-600 bg-red-50 px-1.5 py-0.5 rounded">Required</span>
+                                                    )}
+                                                    <span className="text-xs text-gray-400 ml-auto">{value.type || "any"}</span>
+                                                </div>
+                                                {value.description && (
+                                                    <p className="text-xs text-gray-500">{value.description}</p>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* OAuth Connection Status */}
+                        {selectedTool.requiresOAuth && (
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">Authentication</label>
+                                <div className="px-3 py-3 bg-gray-50 border border-gray-200 rounded-lg">
+                                    <div className="flex items-center justify-between">
+                                        <div className="flex items-center gap-2">
+                                            {selectedTool.connected ? (
+                                                <>
+                                                    <CheckCircle2 size={16} className="text-green-600" />
+                                                    <span className="text-sm text-gray-700">Connected</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <XCircle size={16} className="text-gray-400" />
+                                                    <span className="text-sm text-gray-700">Not connected</span>
+                                                </>
+                                            )}
+                                        </div>
+                                        {!selectedTool.connected && selectedTool.oauthProvider && (
+                                            <button
+                                                onClick={async () => {
+                                                    if (!user?.id) return;
+                                                    setConnecting(true);
+                                                    try {
+                                                        const sessionResponse = await fetch("/api/nango/session", {
+                                                            method: "POST",
+                                                            headers: { "Content-Type": "application/json" },
+                                                            body: JSON.stringify({ 
+                                                                userId: user.id,
+                                                                provider: selectedTool.oauthProvider 
+                                                            }),
+                                                        });
+                                                        
+                                                        const sessionData = await sessionResponse.json();
+                                                        
+                                                        // Check if connection already exists
+                                                        if (sessionData.existing_connection) {
+                                                            // Connection already exists, just refresh the status
+                                                            console.log("Connection already exists for", selectedTool.oauthProvider);
+                                                            // Trigger a refresh of connection status
+                                                            window.location.reload(); // Simple refresh, or use query invalidation
+                                                            return;
+                                                        }
+                                                        
+                                                        if (!sessionResponse.ok) {
+                                                            // Handle resource_capped error
+                                                            if (sessionData.code === "resource_capped") {
+                                                                // Check if connection exists for this provider
+                                                                const connectionsResponse = await fetch(`/api/nango/connections?userId=${user.id}`);
+                                                                if (connectionsResponse.ok) {
+                                                                    const connectionsData = await connectionsResponse.json();
+                                                                    const existingConnection = connectionsData.connections?.find(
+                                                                        (c: any) => c.provider === selectedTool.oauthProvider
+                                                                    );
+                                                                    
+                                                                    if (existingConnection) {
+                                                                        // Connection exists, just refresh
+                                                                        console.log("Reusing existing connection");
+                                                                        window.location.reload();
+                                                                        return;
+                                                                    }
+                                                                }
+                                                                throw new Error(sessionData.message || "Connection limit reached. Please disconnect an existing connection first.");
+                                                            }
+                                                            throw new Error(sessionData.error || "Failed to create session");
+                                                        }
+                                                        
+                                                        const { token } = sessionData;
+                                                        if (!token) throw new Error("No session token received");
+                                                        const nango = new Nango({ connectSessionToken: token });
+                                                        await nango.auth(selectedTool.oauthProvider!);
+                                                        // Refresh will happen via query invalidation
+                                                    } catch (err: any) {
+                                                        console.error("OAuth error:", err);
+                                                        if (err.message !== "User cancelled") {
+                                                            alert(err.message || "Failed to connect");
+                                                        }
+                                                    } finally {
+                                                        setConnecting(false);
+                                                    }
+                                                }}
+                                                disabled={connecting}
+                                                className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+                                            >
+                                                {connecting ? (
+                                                    <>
+                                                        <RotateCw size={12} className="animate-spin" />
+                                                        Connecting...
+                                                    </>
+                                                ) : (
+                                    <>
+                                                        <LinkIcon size={12} />
+                                                        Connect
+                                                    </>
+                                                )}
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    // Show agent configuration (default view)
+    return (
+        <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
+            <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
+                <div className="flex items-center gap-2">
+                    <Settings size={18} className="text-indigo-600" />
+                    <span className="font-semibold text-gray-700 truncate">Agent Configuration</span>
+                </div>
+                <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                    <PanelRightClose size={18} />
+                </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 min-h-0">
+                <div className="space-y-6">
+                    {/* Agent Name */}
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">Agent Name</label>
+                        <input
+                            type="text"
+                            placeholder="My Agent"
+                            value={agentName}
+                            onChange={(e) => setAgentName(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                        />
+                    </div>
+
+                    {/* Description */}
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">Description</label>
+                        <textarea
+                            placeholder="What does this agent do?"
+                            value={agentDescription}
+                            onChange={(e) => setAgentDescription(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
+                            rows={3}
+                        />
+                    </div>
+
+                    {/* System Prompt */}
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">System Prompt</label>
+                        <textarea
+                            placeholder="You are a helpful assistant..."
+                            value={systemPrompt}
+                            onChange={(e) => setSystemPrompt(e.target.value)}
+                            className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none font-mono"
+                            rows={6}
+                        />
+                    </div>
+
+                    {/* LLM Configuration */}
+                    <div className="grid grid-cols-2 gap-4">
+                        {/* LLM Provider */}
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">LLM Provider</label>
+                            <select
+                                value={llmProvider}
+                                onChange={(e) => setLlmProvider(e.target.value as "openrouter" | "openai" | "anthropic")}
+                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                            >
+                                <option value="openrouter">OpenRouter</option>
+                                <option value="openai">OpenAI</option>
+                                <option value="anthropic">Anthropic</option>
+                            </select>
+                        </div>
+
+                        {/* Model */}
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">Model</label>
+                            <select
+                                value={llmModel}
+                                onChange={(e) => setLlmModel(e.target.value)}
+                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                            >
+                                {MODEL_OPTIONS[llmProvider].map((option) => (
+                                    <option key={option.value} value={option.value}>
+                                        {option.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+
+                    {/* Selected Tools Summary */}
+                    {selectedTools.length > 0 && (
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Selected Tools ({selectedTools.length})
+                            </label>
+                            <div className="space-y-2">
+                                {selectedTools.map((tool, index) => (
+                                    <div key={index} className="px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm">
+                                        <div className="flex items-center gap-2">
+                                            <Wrench size={14} className="text-indigo-500" />
+                                            <span className="font-medium text-gray-900">{tool.toolName}</span>
+                                            <span className="text-xs text-gray-400">from {tool.server.replace("-mcp", "")}</span>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Create Agent Button */}
+                    <div className="pt-4 border-t border-gray-200">
+                        <button
+                            onClick={async () => {
+                                if (!agentName.trim() || !agentDescription.trim() || selectedTools.length === 0) {
+                                    alert("Please fill in agent name, description, and select at least one tool");
+                                    return;
+                                }
+
+                                setIsCreating(true);
+                                try {
+                                    // Group selected tools by server
+                                    const toolsByServer = new Map<string, string[]>();
+                                    selectedTools.forEach(tool => {
+                                        if (!toolsByServer.has(tool.server)) {
+                                            toolsByServer.set(tool.server, []);
+                                        }
+                                        toolsByServer.get(tool.server)!.push(tool.toolName);
+                                    });
+
+                                    const selectedToolsFormat = Array.from(toolsByServer.entries()).map(([server, tools]) => ({
+                                        server,
+                                        tools,
+                                    }));
+
+                                    const response = await createAgentDirect(
+                                        {
+                                            name: agentName,
+                                            description: agentDescription,
+                                            system_prompt: systemPrompt || `You are ${agentName}. ${agentDescription}`,
+                                            llm_config: {
+                                                provider: llmProvider,
+                                                model: llmModel,
+                                                temperature: 0.7,
+                                                max_tokens: 4096,
+                                            },
+                                            selected_tools: selectedToolsFormat,
+                                            custom_tools: [],
+                                            memory: { enable_memory: false },
+                                            sub_agents: [],
+                                        },
+                                        user?.id
+                                    );
+
+                                    alert(`Agent "${agentName}" created successfully!`);
+                                    onAgentCreated?.(response.agent_id);
+                                    // Optionally switch to agents mode
+                                    // router.push(`/studio?agentId=${response.agent_id}`);
+                                } catch (error: any) {
+                                    console.error("Failed to create agent:", error);
+                                    alert(`Failed to create agent: ${error.response?.data?.detail || error.message}`);
+                                } finally {
+                                    setIsCreating(false);
+                                }
+                            }}
+                            disabled={isCreating || !agentName.trim() || !agentDescription.trim() || selectedTools.length === 0}
+                            className="w-full px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isCreating ? (
+                                <>
+                                    <RotateCw size={16} className="animate-spin" />
+                                    <span>Creating...</span>
+                                </>
+                            ) : (
+                                <>
+                                    <FileText size={16} />
+                                    <span>Create Agent</span>
+                                </>
+                            )}
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     );
 };

@@ -644,6 +644,282 @@ def get_current_user(
 
 
 # ============================================
+# New Chat-Based Agent Builder Endpoints
+# ============================================
+
+class SuggestToolsRequest(BaseModel):
+    """Request for tool suggestions based on agent description."""
+    description: str = Field(..., description="User's description of the agent they want to build")
+    conversation_history: Optional[List[Dict[str, str]]] = Field(
+        default=[],
+        description="Previous conversation messages for context"
+    )
+
+
+class SuggestedTool(BaseModel):
+    """A suggested tool with metadata."""
+    server: str
+    toolName: str
+    description: str
+    inputSchema: Dict[str, Any]
+    requiresOAuth: bool = False
+    oauthProvider: Optional[str] = None
+    connected: bool = False
+    justification: Optional[str] = None
+
+
+class SuggestToolsResponse(BaseModel):
+    """Response with suggested tools and agent configuration."""
+    suggested_tools: List[SuggestedTool]
+    agent_name: Optional[str] = None
+    agent_description: Optional[str] = None
+    system_prompt: Optional[str] = None
+    message: str
+
+
+@app.post("/api/agents/suggest-tools", response_model=SuggestToolsResponse)
+async def suggest_tools(
+    request: SuggestToolsRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Suggest tools and configuration for an agent based on user description.
+    Used by the chat interface in the agent builder.
+    """
+    try:
+        from .plan_generator import AgentPlanGenerator
+        from .tool_manager import ToolManager
+        from .tool_selector import group_tools_by_server
+        
+        plan_generator = AgentPlanGenerator()
+        tool_manager = ToolManager()
+        
+        # Generate plan using LLM
+        plan = await plan_generator.generate_plan(request.description, user_id)
+        plan_dict = plan.dict()
+        
+        # Get all available tools to map server names
+        available_tools = await tool_manager.get_available_tools()
+        tools_by_server = group_tools_by_server(available_tools)
+        
+        # Convert plan tools to SuggestedTool format
+        suggested_tools = []
+        logger.info(f"Processing {len(plan_dict.get('tools', []))} tools from plan")
+        for tool_info in plan_dict.get("tools", []):
+            tool_name = tool_info.get("name")
+            server = tool_info.get("server")
+            tool_type = tool_info.get("type", "custom")
+            
+            logger.debug(f"Processing tool: {tool_name}, server: {server}, type: {tool_type}")
+            
+            if not tool_name:
+                logger.warning(f"Skipping tool with no name: {tool_info}")
+                continue
+            
+            # For MCP tools, find in available tools by server
+            if server:
+                server_tools = tools_by_server.get(server, [])
+                tool_details = next(
+                    (t for t in server_tools if t.get("name") == tool_name),
+                    None
+                )
+                
+                if tool_details:
+                    # Check OAuth requirements
+                    requires_oauth = tool_details.get("metadata", {}).get("requires_auth", False)
+                    oauth_provider = tool_details.get("metadata", {}).get("oauth_provider")
+                    
+                    suggested_tools.append(SuggestedTool(
+                        server=server,
+                        toolName=tool_name,
+                        description=tool_info.get("description", tool_details.get("description", "")),
+                        inputSchema=tool_details.get("inputSchema", {}),
+                        requiresOAuth=requires_oauth,
+                        oauthProvider=oauth_provider,
+                        connected=False,  # Will be checked on frontend
+                        justification=tool_info.get("justification"),
+                    ))
+            else:
+                # For custom/filesystem tools (no server), find in all available tools
+                tool_details = next(
+                    (t for t in available_tools if t.get("name") == tool_name),
+                    None
+                )
+                
+                if tool_details:
+                    # Custom and filesystem tools don't have servers, use a special identifier
+                    suggested_tools.append(SuggestedTool(
+                        server="system",  # Use "system" as server name for custom/filesystem tools
+                        toolName=tool_name,
+                        description=tool_info.get("description", tool_details.get("description", "")),
+                        inputSchema=tool_details.get("inputSchema") or tool_details.get("input_schema") or {},
+                        requiresOAuth=False,
+                        oauthProvider=None,
+                        connected=True,  # System tools are always "connected"
+                        justification=tool_info.get("justification"),
+                    ))
+                else:
+                    # Tool not found in available tools - SKIP IT (don't include invalid tools)
+                    logger.warning(f"Tool {tool_name} (type: {tool_type}) not found in available tools. Skipping suggestion.")
+                    # Log available tool names for debugging
+                    available_names = [t.get("name") for t in available_tools[:10]]  # First 10 for brevity
+                    logger.debug(f"Available tool names (sample): {available_names}")
+        
+        # Generate response message
+        logger.info(f"Generated {len(suggested_tools)} suggested tools")
+        tool_names = [f"{t.toolName} ({t.server})" for t in suggested_tools]
+        message = f"I've analyzed your requirements and suggest the following tools for your agent:\n\n"
+        message += "\n".join([f"• {name}" for name in tool_names])
+        message += f"\n\nThese tools will enable your agent to: {plan_dict.get('description', 'accomplish its goals')}"
+        
+        if len(suggested_tools) == 0:
+            logger.warning("No suggested tools generated! Plan tools may not match available tools.")
+            message += "\n\nNote: No matching tools were found. Please check available tools or try a different description."
+        
+        return SuggestToolsResponse(
+            suggested_tools=suggested_tools,
+            agent_name=plan_dict.get("name"),
+            agent_description=plan_dict.get("description"),
+            system_prompt=plan_dict.get("system_prompt"),
+            message=message,
+        )
+    except Exception as e:
+        logger.error(f"Failed to suggest tools: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class CreateDirectAgentRequest(BaseModel):
+    """Direct agent creation request with selected tools."""
+    name: str
+    description: str
+    system_prompt: str
+    llm_config: Dict[str, Any] = Field(default_factory=lambda: {
+        "provider": "openrouter",
+        "model": "anthropic/claude-sonnet-4",
+        "temperature": 0.7,
+        "max_tokens": 4096,
+    })
+    selected_tools: List[Dict[str, Any]] = Field(
+        ...,
+        description="Selected tools in format: [{'server': 'gmail-mcp', 'tools': ['list_messages', ...]}]"
+    )
+    custom_tools: Optional[List[str]] = Field(default=[], description="Custom tool names like 'knowledge_search'")
+    memory: Optional[Dict[str, Any]] = Field(default_factory=lambda: {"enable_memory": False})
+    sub_agents: Optional[List[Dict[str, Any]]] = Field(default=[])
+
+
+@app.post("/api/agents/create-direct", response_model=CreateAgentResponse)
+async def create_agent_direct(
+    request: CreateDirectAgentRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Create an agent directly from configuration with selected MCP tools.
+    Bypasses the workflow system for direct creation.
+    """
+    try:
+        from .factory import DeepAgentFactory
+        from .tool_manager import ToolManager
+        from .tool_selector import filter_tools_by_selection, validate_selected_tools
+        from .storage import store_agent
+        
+        factory = DeepAgentFactory()
+        tool_manager = ToolManager()
+        
+        # Get all available tools
+        available_tools = await tool_manager.get_available_tools()
+        
+        # Validate selected tools
+        validation = validate_selected_tools(request.selected_tools, available_tools)
+        if not validation["valid"]:
+            invalid_msg = f"Invalid tools: {validation['invalid_tools']}"
+            if validation["missing_servers"]:
+                invalid_msg += f" Missing servers: {validation['missing_servers']}"
+            raise HTTPException(status_code=400, detail=invalid_msg)
+        
+        # Filter tools based on selection
+        filtered_tools = await filter_tools_by_selection(available_tools, request.selected_tools)
+        
+        # Convert filtered tools to the format expected by factory
+        tools_config = []
+        for tool in filtered_tools:
+            tools_config.append({
+                "name": tool.get("name"),
+                "type": tool.get("type", "mcp"),
+                "server": tool.get("server") or tool.get("serverName"),
+                "description": tool.get("description"),
+            })
+        
+        # Add custom tools
+        for custom_tool in request.custom_tools or []:
+            tools_config.append({
+                "name": custom_tool,
+                "type": "custom",
+            })
+        
+        # Build agent configuration
+        agent_id = str(uuid4())
+        agent_config = {
+            "agent_id": agent_id,
+            "name": request.name,
+            "description": request.description,
+            "system_prompt": request.system_prompt,
+            "llm_config": request.llm_config,
+            "tools": tools_config,
+            "sub_agents": request.sub_agents or [],
+            "memory": request.memory or {"enable_memory": False},
+        }
+        
+        # Create the agent
+        creation_result = await factory.create_agent(agent_config, user_id)
+        
+        # Store in database
+        await store_agent(
+            agent_id=agent_id,
+            user_id=user_id,
+            name=request.name,
+            description=request.description,
+            system_prompt=request.system_prompt,
+            llm_config=request.llm_config,
+            tools_config=tools_config,
+            sub_agents_config=request.sub_agents or [],
+            memory_config=request.memory or {},
+        )
+        
+        # Get agent summary
+        from .agent_loader import get_agent_summary
+        agent_summary = await get_agent_summary(agent_id)
+        agent_info = AgentInfo(
+            agent_id=agent_summary["agent_id"],
+            name=agent_summary["name"],
+            description=agent_summary["description"],
+            status=agent_summary["status"],
+            created_at=agent_summary["created_at"],
+            created_by=agent_summary["created_by"],
+            is_owner=True,
+            is_reused=False,
+            tools_count=agent_summary["tools_count"],
+            sub_agents_count=agent_summary["sub_agents_count"],
+            execution_count=agent_summary["execution_count"],
+        )
+        
+        return CreateAgentResponse(
+            agent_id=agent_id,
+            workflow_id=None,
+            state="created",
+            status="active",
+            reused_existing=False,
+            agent=agent_info,
+            message=f"Agent '{request.name}' created successfully with {len(filtered_tools)} tools",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to create agent directly: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================
 # Workflow API Endpoints
 # ============================================
 

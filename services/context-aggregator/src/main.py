@@ -158,7 +158,19 @@ async def call_mcp_tool(
         result = response.json()
 
         if result.get("success"):
-            return result.get("result")
+            # MCP returns content as array of {type, text} objects
+            # Parse the JSON from the text content
+            content = result.get("result", [])
+            if content and isinstance(content, list) and len(content) > 0:
+                first_content = content[0]
+                if isinstance(first_content, dict) and first_content.get("type") == "text":
+                    import json as json_module
+                    try:
+                        parsed = json_module.loads(first_content.get("text", "{}"))
+                        return parsed
+                    except json_module.JSONDecodeError:
+                        return first_content.get("text")
+            return content
         else:
             logger.warning(f"MCP call failed: {result.get('error')}")
             return None
@@ -180,25 +192,36 @@ async def get_emails(user_id: str, since: datetime) -> tuple[List[Email], Option
             "list_messages",
             {
                 "user_id": user_id,
-                "since": since.isoformat(),
-                "limit": 50,
+                "max_results": 50,
             },
         )
         if gmail_result:
-            for msg in gmail_result:
+            # Gmail MCP returns {"messages": [...], "total": N}
+            messages = gmail_result.get("messages", []) if isinstance(gmail_result, dict) else gmail_result
+            for msg in messages:
+                # Parse date - Gmail returns various formats
+                date_str = msg.get("date", "")
+                try:
+                    # Try to parse various date formats
+                    from email.utils import parsedate_to_datetime
+                    timestamp = parsedate_to_datetime(date_str) if date_str else datetime.utcnow()
+                except:
+                    timestamp = datetime.utcnow()
+
                 emails.append(Email(
                     id=msg.get("id", str(uuid4())),
                     source="gmail",
                     subject=msg.get("subject", "No Subject"),
                     sender=msg.get("from", "Unknown"),
-                    recipients=msg.get("to", []),
+                    recipients=msg.get("to", []) if isinstance(msg.get("to"), list) else [],
                     snippet=msg.get("snippet", ""),
-                    timestamp=datetime.fromisoformat(msg.get("date", datetime.utcnow().isoformat())),
+                    timestamp=timestamp,
                     is_read=msg.get("is_read", False),
                     has_attachments=msg.get("has_attachments", False),
                     labels=msg.get("labels", []),
                 ))
     except Exception as e:
+        logger.error(f"Gmail error: {e}")
         error = f"Gmail: {str(e)}"
 
     # Zoho Mail

@@ -28,7 +28,7 @@ const DatabaseConfigModal: FC<DatabaseConfigModalProps> = ({
     const defaultConfig: DatabaseConfig = {
         db_type: "postgresql",
         host: "localhost",
-        port: 5432,
+        port: 5433,
         database: "",
         user: "",
         password: "",

@@ -5,5 +5,5 @@ packages:
   - "apps/*"
   # Backend services (TypeScript ones)
   - "services/*"
-  # MCP servers
-  - "mcp-servers/*"
+  # Documentation
+  - "docs/*"

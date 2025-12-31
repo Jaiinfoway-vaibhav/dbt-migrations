@@ -19,6 +19,8 @@ import {
     Bot} from "lucide-react";
 import { ConversationalAgentCreation } from "./agent-creation/ConversationalAgentCreation";
 import AgentListPanel from "./AgentListPanel";
+import AgentBuilderExplorer, { SelectedTool, SelectedSubagent } from "./AgentBuilderExplorer";
+import AgentBuilderChat from "./AgentBuilderChat";
 
 interface UploadProgress {
     filename: string;
@@ -57,6 +59,23 @@ interface SidebarProps {
     onModeChange?: (mode: SidebarMode) => void;
     userId?: string;
     onAgentCreated?: (agentId: string) => void;
+    // Agent builder props
+    selectedTools?: SelectedTool[];
+    onToolsChange?: (tools: SelectedTool[]) => void;
+    selectedTool?: SelectedTool | null;
+    onToolSelect?: (tool: SelectedTool | null) => void;
+    suggestedTools?: SelectedTool[];
+    chatMessages?: Array<{
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        timestamp: Date;
+        suggestedTools?: SelectedTool[];
+    }>;
+    onSendChatMessage?: (message: string) => void;
+    isProcessingChat?: boolean;
+    selectedSubagents?: SelectedSubagent[];
+    onSubagentsChange?: (subagents: SelectedSubagent[]) => void;
 }
 
 const Sidebar: FC<SidebarProps> = ({
@@ -73,7 +92,17 @@ const Sidebar: FC<SidebarProps> = ({
     mode = "sources",
     onModeChange,
     userId,
-    onAgentCreated
+    onAgentCreated,
+    selectedTools = [],
+    onToolsChange,
+    selectedTool,
+    onToolSelect,
+    suggestedTools = [],
+    chatMessages = [],
+    onSendChatMessage,
+    isProcessingChat = false,
+    selectedSubagents = [],
+    onSubagentsChange,
 }) => {
     const [showClearKBConfirm, setShowClearKBConfirm] = useState(false);
     const [isClearingKB, setIsClearingKB] = useState(false);
@@ -247,14 +276,29 @@ const Sidebar: FC<SidebarProps> = ({
             <div className="flex-1 flex flex-col min-h-0">
                 {/* Render content based on mode */}
                 {mode === "create-agent" ? (
-                    <ConversationalAgentCreation
-                        onAgentCreated={(agentId) => {
-                            onAgentCreated?.(agentId);
-                            // Optionally switch to agents mode after creation
-                            onModeChange?.("agents");
-                        }}
-                        userId={userId}
-                    />
+                    <div className="flex-1 flex overflow-hidden">
+                        {/* Explorer - 35% width */}
+                        <div className="w-[35%] border-r border-gray-200 flex flex-col overflow-hidden">
+                            <AgentBuilderExplorer
+                                selectedTools={selectedTools}
+                                onToolsChange={onToolsChange || (() => {})}
+                                selectedTool={selectedTool}
+                                onToolSelect={onToolSelect}
+                                suggestedTools={suggestedTools}
+                                selectedSubagents={selectedSubagents}
+                                onSubagentsChange={onSubagentsChange}
+                            />
+                        </div>
+                        {/* Chat - 65% width */}
+                        <div className="flex-1 flex flex-col overflow-hidden">
+                            <AgentBuilderChat
+                                messages={chatMessages}
+                                onSendMessage={onSendChatMessage || (() => {})}
+                                isProcessing={isProcessingChat}
+                                onToolSuggestion={onToolsChange}
+                            />
+                        </div>
+                    </div>
                 ) : mode === "agents" ? (
                     <AgentListPanel
                         onAgentSelect={(agentId) => {

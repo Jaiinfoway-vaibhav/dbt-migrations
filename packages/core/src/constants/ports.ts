@@ -23,7 +23,6 @@ export const MCP_PORTS = portsConfig.mcp;
 // Individual service ports for convenience
 export const AGENTS_PORT = SERVICE_PORTS.agents;
 export const RAG_PORT = SERVICE_PORTS.rag;
-export const RBAC_PORT = SERVICE_PORTS.rbac;
 export const WEBSOCKET_PORT = SERVICE_PORTS.websocket;
 
 export const UI_PORT = APP_PORTS.ui;
