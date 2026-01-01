@@ -264,11 +264,12 @@ class ClickUpMCPServer(BaseMCPServer):
 
             lists = []
             for lst in result.get("lists", []):
+                status_obj = lst.get("status") or {}
                 lists.append({
                     "id": lst.get("id"),
                     "name": lst.get("name"),
                     "task_count": lst.get("task_count"),
-                    "status": lst.get("status", {}).get("status"),
+                    "status": status_obj.get("status") if isinstance(status_obj, dict) else None,
                 })
 
             return {"lists": lists, "count": len(lists)}
@@ -293,11 +294,13 @@ class ClickUpMCPServer(BaseMCPServer):
 
             tasks = []
             for task in result.get("tasks", []):
+                status_obj = task.get("status") or {}
+                priority_obj = task.get("priority") or {}
                 tasks.append({
                     "id": task.get("id"),
                     "name": task.get("name"),
-                    "status": task.get("status", {}).get("status"),
-                    "priority": task.get("priority", {}).get("priority"),
+                    "status": status_obj.get("status") if isinstance(status_obj, dict) else None,
+                    "priority": priority_obj.get("priority") if isinstance(priority_obj, dict) else None,
                     "assignees": [a.get("username") for a in task.get("assignees", [])],
                     "due_date": task.get("due_date"),
                     "url": task.get("url"),
@@ -318,21 +321,27 @@ class ClickUpMCPServer(BaseMCPServer):
 
             task = await self._clickup_api(token, "GET", f"task/{task_id}")
 
+            status_obj = task.get("status") or {}
+            priority_obj = task.get("priority") or {}
+            list_obj = task.get("list") or {}
+            folder_obj = task.get("folder") or {}
+            space_obj = task.get("space") or {}
+
             return {
                 "id": task.get("id"),
                 "name": task.get("name"),
                 "description": task.get("description"),
-                "status": task.get("status", {}).get("status"),
-                "priority": task.get("priority", {}).get("priority"),
+                "status": status_obj.get("status") if isinstance(status_obj, dict) else None,
+                "priority": priority_obj.get("priority") if isinstance(priority_obj, dict) else None,
                 "assignees": [a.get("username") for a in task.get("assignees", [])],
                 "due_date": task.get("due_date"),
                 "start_date": task.get("start_date"),
                 "time_estimate": task.get("time_estimate"),
                 "tags": [t.get("name") for t in task.get("tags", [])],
                 "url": task.get("url"),
-                "list": task.get("list", {}).get("name"),
-                "folder": task.get("folder", {}).get("name"),
-                "space": task.get("space", {}).get("name"),
+                "list": list_obj.get("name") if isinstance(list_obj, dict) else None,
+                "folder": folder_obj.get("name") if isinstance(folder_obj, dict) else None,
+                "space": space_obj.get("name") if isinstance(space_obj, dict) else None,
             }
 
         except Exception as e:

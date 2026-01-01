@@ -1123,20 +1123,24 @@ function KnowledgePageContent({
                 />
             )}
 
-            {/* Daily Briefing Modal */}
-            <DailyBriefing
-                isOpen={showDailyBriefing}
-                onClose={() => setShowDailyBriefing(false)}
-                userId={user?.id}
-                onStartConversation={(prompt) => {
-                    // Close the briefing modal
-                    setShowDailyBriefing(false);
-                    // Send the message through WebSocket
-                    if (wsContext.isConnected && currentSessionId) {
-                        wsContext.sendMessage(prompt, currentSessionId);
-                    }
-                }}
-            />
+            {/* Daily Briefing Sidebar */}
+            <AnimatePresence>
+                {showDailyBriefing && (
+                    <DailyBriefing
+                        isOpen={showDailyBriefing}
+                        onClose={() => setShowDailyBriefing(false)}
+                        userId={user?.id}
+                        onStartConversation={(prompt) => {
+                            // Close the briefing
+                            setShowDailyBriefing(false);
+                            // Send the message through WebSocket
+                            if (wsContext.isConnected && currentSessionId) {
+                                wsContext.sendMessage(prompt, currentSessionId);
+                            }
+                        }}
+                    />
+                )}
+            </AnimatePresence>
         </div>
     );
 }
