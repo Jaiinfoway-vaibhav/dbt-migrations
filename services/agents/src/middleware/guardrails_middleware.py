@@ -89,7 +89,8 @@ class GuardrailsMiddleware(AgentMiddleware):
             super().__init__()
         
         self.detect_pii = detect_pii
-        self.pii_types = pii_types or ["email", "credit_card", "ip", "api_key"]
+        # Commented out "email" to allow Gmail functionality
+        self.pii_types = pii_types or ["credit_card", "ip", "api_key"]  # Removed "email" from default
         self.pii_strategy = pii_strategy
         self.detect_prompt_injection = detect_prompt_injection
         self.detect_toxic_content = detect_toxic_content
@@ -102,7 +103,7 @@ class GuardrailsMiddleware(AgentMiddleware):
         
         # PII detection patterns
         self.pii_patterns = {
-            "email": r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b',
+            # "email": r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b',  # Commented out to allow Gmail functionality
             "credit_card": r'\b(?:\d{4}[-\s]?){3}\d{4}\b',  # Basic pattern (Luhn validation would be better)
             "ip": r'\b(?:\d{1,3}\.){3}\d{1,3}\b',
             "api_key": r'\b(sk-[a-zA-Z0-9]{32,}|AIza[0-9A-Za-z-_]{35})\b',  # OpenAI/Google API keys
@@ -167,13 +168,13 @@ class GuardrailsMiddleware(AgentMiddleware):
                 if pii_type == "credit_card":
                     # Mask all but last 4 digits
                     replacement = "****-****-****-" + match_text[-4:] if len(match_text) >= 4 else "****"
-                elif pii_type == "email":
-                    # Mask email domain
-                    parts = match_text.split("@")
-                    if len(parts) == 2:
-                        replacement = parts[0][:2] + "***@" + parts[1][:2] + "***"
-                    else:
-                        replacement = "***@***"
+                # elif pii_type == "email":  # Commented out to allow Gmail functionality
+                #     # Mask email domain
+                #     parts = match_text.split("@")
+                #     if len(parts) == 2:
+                #         replacement = parts[0][:2] + "***@" + parts[1][:2] + "***"
+                #     else:
+                #         replacement = "***@***"
                 else:
                     replacement = "***"
             elif self.pii_strategy == "hash":

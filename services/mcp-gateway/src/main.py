@@ -152,8 +152,66 @@ async def get_server(server_name: str):
 @app.get("/api/mcp/tools")
 async def list_all_tools():
     """List all available tools across all servers."""
-    tools = await registry.list_all_tools()
-    return {"tools": tools}
+    # Use registry first (fast), then try dynamic discovery in parallel for available servers
+    all_tools = []
+    
+    # Start with registry tools (fast, always available)
+    for server_name, server in registry.servers.items():
+        for tool in server.tools:
+            all_tools.append({
+                "server": server_name,
+                "server_status": server.status,
+                **tool,
+            })
+    
+    # Try to refresh with dynamic discovery for available servers (in parallel, with timeout)
+    available_servers = [
+        (name, srv) for name, srv in registry.servers.items() 
+        if srv.status == "available"
+    ]
+    
+    if available_servers:
+        async def discover_tools_for_server(server_name: str, _server):
+            """Discover tools from a single server with timeout."""
+            try:
+                discovered_tools = await asyncio.wait_for(
+                    router.list_tools(server_name),
+                    timeout=2.0  # 2 second timeout per server
+                )
+                return (server_name, discovered_tools, None)
+            except asyncio.TimeoutError:
+                logger.debug(f"Timeout discovering tools from {server_name}")
+                return (server_name, None, "timeout")
+            except Exception as e:
+                logger.debug(f"Error discovering tools from {server_name}: {e}")
+                return (server_name, None, str(e))
+        
+        # Discover tools in parallel
+        discovery_tasks = [
+            discover_tools_for_server(name, srv) 
+            for name, srv in available_servers
+        ]
+        results = await asyncio.gather(*discovery_tasks, return_exceptions=True)
+        
+        # Update tools with discovered ones (replace registry tools for servers that succeeded)
+        for result in results:
+            if isinstance(result, Exception):
+                continue
+            server_name, discovered_tools, _error = result
+            if discovered_tools:
+                # Remove registry tools for this server and add discovered ones
+                all_tools = [
+                    t for t in all_tools 
+                    if t.get("server") != server_name
+                ]
+                for tool in discovered_tools:
+                    all_tools.append({
+                        "server": server_name,
+                        "server_status": "available",
+                        **tool,
+                    })
+    
+    return {"tools": all_tools}
 
 
 @app.get("/api/mcp/tools/search")

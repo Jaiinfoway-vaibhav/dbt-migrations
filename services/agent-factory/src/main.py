@@ -1374,10 +1374,227 @@ async def pause_agent(agent_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.put("/api/agents/{agent_id}", response_model=CreateAgentResponse)
+async def update_agent(
+    agent_id: str,
+    request: CreateDirectAgentRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Update an existing agent's configuration.
+    Updates name, description, system_prompt, LLM config, tools, sub-agents, and connection mappings.
+    """
+    try:
+        from .factory import DeepAgentFactory
+        from .tool_manager import ToolManager
+        from .tool_selector import filter_tools_by_selection, validate_selected_tools
+        from .storage import store_agent, store_agent_tools
+        from .database import execute_sql, fetch_one
+        from .models import TrustLevel, AgentCapability
+        
+        # Verify agent exists and user owns it
+        agent = await fetch_one(
+            """
+            SELECT da.agent_id, da.created_by, da.status
+            FROM dynamic_agents da
+            LEFT JOIN user_agent_mappings uam ON da.agent_id = uam.agent_id AND uam.user_id = $2
+            WHERE da.agent_id = $1
+            AND COALESCE(da.status, 'active') != 'deleted'
+            AND (da.created_by = $2 OR uam.is_owner = true)
+            """,
+            agent_id,
+            user_id,
+        )
+        
+        if not agent:
+            raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found or access denied")
+        
+        factory = DeepAgentFactory()
+        tool_manager = ToolManager()
+        
+        # Get all available tools
+        available_tools = await tool_manager.get_available_tools()
+        
+        # Validate selected tools
+        validation = validate_selected_tools(request.selected_tools, available_tools)
+        if not validation["valid"]:
+            invalid_msg = f"Invalid tools: {validation['invalid_tools']}"
+            if validation["missing_servers"]:
+                invalid_msg += f" Missing servers: {validation['missing_servers']}"
+            raise HTTPException(status_code=400, detail=invalid_msg)
+        
+        # Filter tools based on selection
+        filtered_tools = await filter_tools_by_selection(available_tools, request.selected_tools)
+        
+        # Convert filtered tools to the format expected by factory
+        tools_config = []
+        for tool in filtered_tools:
+            tools_config.append({
+                "name": tool.get("name"),
+                "type": tool.get("type", "mcp"),
+                "server": tool.get("server") or tool.get("serverName"),
+                "description": tool.get("description"),
+            })
+        
+        # Add custom tools
+        for custom_tool in request.custom_tools or []:
+            tools_config.append({
+                "name": custom_tool,
+                "type": "custom",
+            })
+        
+        # Extract LLM config
+        llm_config = request.llm_config
+        llm_provider = llm_config.get("provider", "openrouter")
+        llm_model = llm_config.get("model", "anthropic/claude-sonnet-4")
+        llm_temperature = llm_config.get("temperature", 0.7)
+        llm_max_tokens = llm_config.get("max_tokens", 4096)
+        
+        # Extract memory config
+        memory_config = request.memory or {}
+        enable_memory = memory_config.get("enable_memory", False)
+        memory_backend_type = memory_config.get("backend_type")
+        
+        # Update agent in database
+        await execute_sql(
+            """
+            UPDATE dynamic_agents
+            SET name = $1,
+                description = $2,
+                system_prompt = $3,
+                llm_provider = $4,
+                llm_model = $5,
+                llm_temperature = $6,
+                llm_max_tokens = $7,
+                enable_memory = $8,
+                memory_backend_type = $9,
+                metadata = jsonb_set(
+                    COALESCE(metadata, '{}'::jsonb),
+                    '{tools_count}',
+                    to_jsonb($10::int)
+                ) || jsonb_build_object('sub_agents_count', $11::int),
+                updated_at = CURRENT_TIMESTAMP
+            WHERE agent_id = $12
+            """,
+            request.name,
+            request.description,
+            request.system_prompt,
+            llm_provider,
+            llm_model,
+            llm_temperature,
+            llm_max_tokens,
+            enable_memory,
+            memory_backend_type,
+            len(tools_config),
+            len(request.sub_agents or []),
+            agent_id,
+        )
+        
+        # Delete old tools
+        await execute_sql(
+            "DELETE FROM agent_tools WHERE agent_id = $1",
+            agent_id,
+        )
+        await execute_sql(
+            "DELETE FROM agent_tool_usage WHERE agent_id = $1",
+            agent_id,
+        )
+        
+        # Store new tools
+        await store_agent_tools(agent_id, tools_config, user_id)
+        
+        # Update sub-agents
+        if request.sub_agents:
+            from .subagent_manager import SubAgentManager
+            subagent_manager = SubAgentManager()
+            # Delete old sub-agents
+            await execute_sql(
+                "DELETE FROM agent_subagents WHERE agent_id = $1",
+                agent_id,
+            )
+            # Store new sub-agents
+            await subagent_manager.store_subagents(agent_id, request.sub_agents)
+        
+        # Update connection mappings
+        if request.connection_mappings is not None:
+            from .agent_connection_manager import AgentConnectionManager
+            connection_manager = AgentConnectionManager()
+            # Delete old mappings
+            await execute_sql(
+                "DELETE FROM agent_connections WHERE agent_id = $1",
+                agent_id,
+            )
+            # Store new mappings
+            for mapping in request.connection_mappings:
+                await connection_manager.map_agent_connection(
+                    agent_id=agent_id,
+                    user_id=user_id,
+                    mcp_server_name=mapping.mcp_server_name,
+                    nango_provider_key=mapping.nango_provider_key,
+                    nango_connection_id=mapping.nango_connection_id,
+                )
+            logger.info(f"Updated {len(request.connection_mappings)} connection mappings for agent {agent_id}")
+        
+        # Get updated agent summary
+        from .agent_loader import get_agent_summary
+        agent_summary = await get_agent_summary(agent_id)
+        agent_info = AgentInfo(
+            agent_id=agent_summary["agent_id"],
+            name=agent_summary["name"],
+            description=agent_summary["description"],
+            status=agent_summary["status"],
+            created_at=agent_summary["created_at"],
+            created_by=agent_summary["created_by"],
+            is_owner=True,
+            is_reused=False,
+            tools_count=agent_summary["tools_count"],
+            sub_agents_count=agent_summary["sub_agents_count"],
+            execution_count=agent_summary["execution_count"],
+        )
+        
+        from .models import AgentCreationState
+        return CreateAgentResponse(
+            agent_id=agent_id,
+            workflow_id="",
+            state=AgentCreationState.ACTIVE,
+            status="active",
+            reused_existing=False,
+            agent=agent_info,
+            message=f"Agent '{request.name}' updated successfully with {len(filtered_tools)} tools",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update agent: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.delete("/api/agents/{agent_id}")
-async def delete_agent(agent_id: str):
+async def delete_agent(
+    agent_id: str,
+    user_id: str = Depends(get_current_user),
+):
     """Delete agent and cleanup resources."""
     from .storage import update_agent_status
+    from .database import fetch_one
+    
+    # Verify agent exists and user owns it
+    agent = await fetch_one(
+        """
+        SELECT da.agent_id, da.created_by, da.status
+        FROM dynamic_agents da
+        LEFT JOIN user_agent_mappings uam ON da.agent_id = uam.agent_id AND uam.user_id = $2
+        WHERE da.agent_id = $1
+        AND COALESCE(da.status, 'active') != 'deleted'
+        AND (da.created_by = $2 OR uam.is_owner = true)
+        """,
+        agent_id,
+        user_id,
+    )
+    
+    if not agent:
+        raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found or access denied")
+    
     try:
         await update_agent_status(agent_id, "deleted")
         return {"success": True, "message": f"Agent {agent_id} deleted"}

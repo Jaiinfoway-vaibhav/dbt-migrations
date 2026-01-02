@@ -233,6 +233,22 @@ Examples:
                 tool_exists = False
                 matching_tool = None
                 
+                # Tool name aliases/mappings for common variations
+                # Maps LLM-suggested names to actual tool names
+                tool_name_aliases = {
+                    "get_tasks": ["list_tasks", "get_my_tasks"],
+                    "list_repositories": ["list_repos"],
+                    "send_message": ["send_email"],
+                    "get_messages": ["list_messages"],
+                    "list_pull_requests": ["list_pull_requests"],  # This one is correct
+                    "search_code": ["search_code"],  # This one is correct
+                }
+                
+                # Try exact match first, then try aliases
+                possible_tool_names = [tool_name]
+                if tool_name in tool_name_aliases:
+                    possible_tool_names.extend(tool_name_aliases[tool_name])
+                
                 # For MCP tools, check by server and name
                 if server and tool_type == "mcp":
                     # Normalize server names for comparison (handle gmail vs gmail-mcp)
@@ -244,32 +260,47 @@ Examples:
                         normalized_suggested_server_with_suffix = normalized_suggested_server
                     
                     # Find matching tool with flexible server name matching
-                    for at in available_tools:
-                        if at.get('name') == tool_name and at.get('server'):
-                            at_server = at.get('server', '').lower().strip()
-                            # Check exact match or normalized match (gmail vs gmail-mcp)
-                            if (at_server == normalized_suggested_server or 
-                                at_server == normalized_suggested_server_with_suffix or
-                                normalized_suggested_server == at_server.replace('-mcp', '')):
-                                matching_tool = at
-                                tool_exists = True
-                                break
+                    for possible_name in possible_tool_names:
+                        for at in available_tools:
+                            at_server = at.get('server')
+                            if at.get('name') == possible_name and at_server:  # Ensure server is not None
+                                at_server_lower = at_server.lower().strip()
+                                # Check exact match or normalized match (gmail vs gmail-mcp)
+                                if (at_server_lower == normalized_suggested_server or 
+                                    at_server_lower == normalized_suggested_server_with_suffix or
+                                    normalized_suggested_server == at_server_lower.replace('-mcp', '')):
+                                    matching_tool = at
+                                    tool_exists = True
+                                    # Use the actual tool name, not the alias
+                                    tool_name = possible_name
+                                    break
+                        if tool_exists:
+                            break
                 else:
                     # For custom/filesystem tools, check by name only
-                    matching_tool = next(
-                        (at for at in available_tools if at.get('name') == tool_name),
-                        None
-                    )
-                    if matching_tool:
-                        tool_exists = True
-                        # Ensure type matches
-                        if matching_tool.get('type') != tool_type:
-                            logger.warning(f"Tool {tool_name} type mismatch: suggested {tool_type}, actual {matching_tool.get('type')}")
+                    for possible_name in possible_tool_names:
+                        matching_tool = next(
+                            (at for at in available_tools if at.get('name') == possible_name),
+                            None
+                        )
+                        if matching_tool:
+                            tool_exists = True
+                            # Use the actual tool name, not the alias
+                            tool_name = possible_name
+                            # Ensure type matches
+                            if matching_tool.get('type') != tool_type:
+                                logger.warning(f"Tool {tool_name} type mismatch: suggested {tool_type}, actual {matching_tool.get('type')}")
+                            break
                 
                 if tool_exists:
+                    # Log if we used an alias
+                    original_name = t.get("name", "")
+                    if original_name != tool_name:
+                        logger.info(f"✅ Matched tool alias '{original_name}' -> '{tool_name}' (server: {server})")
+                    
                     validated_tools.append(
                         ToolInfo(
-                            name=tool_name,
+                            name=tool_name,  # Use the actual tool name, not the alias
                             description=t.get("description", matching_tool.get("description", "") if matching_tool else ""),
                             type=matching_tool.get("type", tool_type) if matching_tool else tool_type,
                             server=server if server else None,
@@ -277,7 +308,33 @@ Examples:
                         )
                     )
                 else:
-                    logger.warning(f"LLM suggested tool '{tool_name}' (type: {tool_type}, server: {server}) which is not in available tools. Skipping.")
+                    original_name = t.get("name", "")
+                    logger.warning(f"LLM suggested tool '{original_name}' (type: {tool_type}, server: {server}) which is not in available tools. Skipping.")
+                    # Log available tools for this server to help debug
+                    if server:
+                        server_tools = []
+                        for at in available_tools:
+                            at_server = at.get('server')
+                            if at_server:  # Only check if server is not None
+                                at_server_lower = at_server.lower()
+                                server_lower = server.lower()
+                                if (at_server_lower == server_lower or 
+                                    at_server_lower == f"{server_lower}-mcp" or
+                                    server_lower == at_server_lower.replace('-mcp', '')):
+                                    server_tools.append(at.get('name'))
+                        if server_tools:
+                            logger.info(f"   Available tools for {server}: {', '.join(server_tools)}")
+                        else:
+                            # Show all available MCP servers
+                            mcp_servers = set()
+                            for at in available_tools:
+                                at_server = at.get('server')
+                                if at_server:
+                                    mcp_servers.add(at_server)
+                            if mcp_servers:
+                                logger.info(f"   Available MCP servers: {', '.join(sorted(mcp_servers))}")
+                            else:
+                                logger.warning(f"   ⚠️  No MCP tools available! MCP Gateway might not be running.")
             
             tools = validated_tools
             

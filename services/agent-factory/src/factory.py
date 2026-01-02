@@ -120,7 +120,7 @@ class DeepAgentFactory:
                 # GuardrailsMiddleware doesn't accept trust_level - use default parameters
                 guardrails = GuardrailsMiddleware(
                     detect_pii=True,
-                    pii_types=["email", "credit_card", "ip", "api_key", "phone", "ssn"],
+                    pii_types=["credit_card", "ip", "api_key", "phone", "ssn"],  # Removed "email" to allow Gmail functionality
                     pii_strategy="redact",
                     detect_prompt_injection=True,
                     detect_toxic_content=True,

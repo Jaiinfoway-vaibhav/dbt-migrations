@@ -534,7 +534,7 @@ source attribution and executive-ready summaries."""
         # Create guardrails middleware
         guardrails_middleware = GuardrailsMiddleware(
             detect_pii=True,
-            pii_types=["email", "credit_card", "ip", "api_key", "phone", "ssn"],
+            pii_types=["credit_card", "ip", "api_key", "phone", "ssn"],  # Removed "email" to allow Gmail functionality
             pii_strategy="redact",
             detect_prompt_injection=True,
             detect_toxic_content=True,
@@ -771,7 +771,7 @@ SQL queries and analyze results. Always validate queries before execution.""",
             # Apply guardrails to input
             guardrails = GuardrailsMiddleware(
                 detect_pii=True,
-                pii_types=["email", "credit_card", "ip", "api_key", "phone", "ssn"],
+                pii_types=["credit_card", "ip", "api_key", "phone", "ssn"],  # Removed "email" to allow Gmail functionality
                 pii_strategy="redact",
                 detect_prompt_injection=True,
                 detect_toxic_content=True,

@@ -375,3 +375,42 @@ export async function getAgentDetails(agentId: string): Promise<AgentInfo> {
     return response.data;
 }
 
+/**
+ * Update an existing agent
+ */
+export async function updateAgent(
+    agentId: string,
+    request: CreateDirectAgentRequest,
+    userId?: string,
+): Promise<CreateAgentResponse> {
+    const config: any = {
+        headers: {
+            "Content-Type": "application/json",
+        },
+    };
+    
+    if (userId) {
+        config.headers["X-User-ID"] = userId;
+    }
+    
+    const response = await agentFactoryClient.put(`/api/agents/${agentId}`, request, config);
+    return response.data;
+}
+
+/**
+ * Delete an agent
+ */
+export async function deleteAgent(
+    agentId: string,
+    userId?: string,
+): Promise<{ success: boolean; message: string }> {
+    const config: any = {};
+    
+    if (userId) {
+        config.headers = { "X-User-ID": userId };
+    }
+    
+    const response = await agentFactoryClient.delete(`/api/agents/${agentId}`, config);
+    return response.data;
+}
+

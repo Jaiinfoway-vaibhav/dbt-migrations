@@ -56,10 +56,13 @@ class ToolManager:
         mcp_tools = []
         try:
             client = await self._get_client()
-            response = await client.get(f"{MCP_GATEWAY_URL}/api/mcp/tools", timeout=5.0)
+            logger.info(f"🔍 [ToolManager] Fetching MCP tools from {MCP_GATEWAY_URL}/api/mcp/tools")
+            response = await client.get(f"{MCP_GATEWAY_URL}/api/mcp/tools", timeout=15.0)
             response.raise_for_status()
             tools_data = response.json()
             raw_mcp_tools = tools_data.get("tools", [])
+            logger.info(f"   ✅ Received {len(raw_mcp_tools)} tools from MCP Gateway")
+            
             # Add type field to MCP tools and ensure server field is present
             mcp_tools = [
                 {
@@ -70,10 +73,17 @@ class ToolManager:
                 for tool in raw_mcp_tools
                 if tool.get("server")  # Only include tools with server field
             ]
+            logger.info(f"   ✅ Processed {len(mcp_tools)} MCP tools (filtered {len(raw_mcp_tools) - len(mcp_tools)} without server)")
+        except httpx.ConnectError as e:
+            logger.error(f"❌ [ToolManager] Cannot connect to MCP Gateway at {MCP_GATEWAY_URL}: {e}")
+            logger.error(f"   💡 Make sure MCP Gateway is running on port 8005")
+        except httpx.TimeoutException as e:
+            logger.error(f"❌ [ToolManager] Timeout connecting to MCP Gateway at {MCP_GATEWAY_URL}: {e}")
+            logger.error(f"   💡 MCP Gateway might be slow or overloaded")
         except Exception as e:
             # MCP Gateway not available - log warning but continue
             # Service can work with just filesystem and custom tools
-            logger.warning(f"MCP Gateway not available at {MCP_GATEWAY_URL}: {e}. Continuing with filesystem and custom tools only.")
+            logger.warning(f"⚠️  [ToolManager] MCP Gateway error at {MCP_GATEWAY_URL}: {e}. Continuing with filesystem and custom tools only.")
 
         try:
             # Add filesystem tools (always available with Deep Agents)

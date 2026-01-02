@@ -26,7 +26,7 @@ def get_guardrails_middleware():
     if _guardrails_middleware is None:
         _guardrails_middleware = GuardrailsMiddleware(
             detect_pii=True,
-            pii_types=["email", "credit_card", "ip", "api_key", "phone", "ssn"],
+            pii_types=["credit_card", "ip", "api_key", "phone", "ssn"],  # Removed "email" to allow Gmail functionality
             pii_strategy="redact",
             detect_prompt_injection=True,
             detect_toxic_content=True,

@@ -9,8 +9,10 @@ import {
     CheckCircle2,
     XCircle,
     Search,
+    Edit,
+    Trash2,
 } from "lucide-react";
-import { useAgents, useExecuteAgent } from "@/lib/hooks/use-agents";
+import { useAgents, useExecuteAgent, useUpdateAgent, useDeleteAgent } from "@/lib/hooks/use-agents";
 import { useUser } from "@clerk/nextjs";
 import type { AgentInfo } from "@/lib/api/agent-factory";
 import { useAgentConnections, useSetAgentConnection } from "@/lib/hooks/use-agent-connections";
@@ -20,9 +22,10 @@ import { Link2 } from "lucide-react";
 interface AgentListPanelProps {
     onAgentSelect?: (agentId: string) => void;
     onAgentExecute?: (agentId: string, result: string) => void;
+    onAgentEdit?: (agentId: string) => void;
 }
 
-const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute }) => {
+const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute, onAgentEdit }) => {
     const { user } = useUser();
     const userId = user?.id;
     const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -155,6 +158,7 @@ const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute
                             isSelected={selectedAgentId === agent.agent_id}
                             onSelect={() => handleSelectAgent(agent.agent_id)}
                             onExecute={(_task) => handleExecute(agent.agent_id)}
+                            onEdit={() => onAgentEdit?.(agent.agent_id)}
                             taskInput={taskInput}
                             setTaskInput={setTaskInput}
                             isExecuting={executeMutation.isPending && selectedAgentId === agent.agent_id}
@@ -176,6 +180,7 @@ interface AgentCardProps {
     isSelected: boolean;
     onSelect: () => void;
     onExecute: (task: string) => void;
+    onEdit: () => void;
     taskInput: string;
     setTaskInput: (value: string) => void;
     isExecuting: boolean;
@@ -187,6 +192,7 @@ const AgentCard: FC<AgentCardProps> = ({
     isSelected,
     onSelect,
     onExecute,
+    onEdit,
     taskInput,
     setTaskInput,
     isExecuting,
@@ -199,6 +205,25 @@ const AgentCard: FC<AgentCardProps> = ({
     const { data: agentConnections = [] } = useAgentConnections(agent.agent_id, userId);
     const { data: nangoConnections = [] } = useNangoConnections();
     const setConnectionMutation = useSetAgentConnection(agent.agent_id, userId);
+    const deleteMutation = useDeleteAgent();
+    
+    const handleDelete = async () => {
+        if (!confirm(`Are you sure you want to delete "${agent.name}"? This action cannot be undone.`)) {
+            return;
+        }
+        
+        deleteMutation.mutate(
+            { agentId: agent.agent_id, userId },
+            {
+                onSuccess: () => {
+                    // Agent list will automatically refresh via query invalidation
+                },
+                onError: (error: any) => {
+                    alert(`Failed to delete agent: ${error.message || "Unknown error"}`);
+                },
+            }
+        );
+    };
     
     return (
         <div
@@ -236,6 +261,36 @@ const AgentCard: FC<AgentCardProps> = ({
                         >
                             {agent.status}
                         </span>
+                        {/* Edit and Delete buttons - only show for owned agents */}
+                        {agent.is_owner && (
+                            <div className="flex items-center gap-1">
+                                <button
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onEdit();
+                                    }}
+                                    className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                                    title="Edit agent"
+                                >
+                                    <Edit size={14} />
+                                </button>
+                                <button
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDelete();
+                                    }}
+                                    disabled={deleteMutation.isPending}
+                                    className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                                    title="Delete agent"
+                                >
+                                    {deleteMutation.isPending ? (
+                                        <Loader2 size={14} className="animate-spin" />
+                                    ) : (
+                                        <Trash2 size={14} />
+                                    )}
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </div>
 

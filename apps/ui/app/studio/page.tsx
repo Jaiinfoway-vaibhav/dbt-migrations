@@ -1389,7 +1389,7 @@ function KnowledgePageContent({
                                                                 role: wsMsg.role,
                                                                 content: wsMsg.content,
                                                                 timestamp: wsMsg.timestamp,
-                                                                sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg.metadata.sources : [],
+                                                                sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg?.metadata?.sources : [],
                                                                 metadata: {
                                                                     ...wsMsg.metadata,
                                                                     // Preserve user_id to identify who sent the message

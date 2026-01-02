@@ -16,7 +16,10 @@ import {
     executeAgent,
     getAgentDetails,
     processComments,
+    updateAgent,
+    deleteAgent,
     type CredentialsRequest,
+    type CreateDirectAgentRequest,
 } from "@/lib/api/agent-factory";
 
 // Query Keys
@@ -244,6 +247,58 @@ export function useExecuteAgent() {
             // Invalidate agent details to refresh execution count
             queryClient.invalidateQueries({ queryKey: agentKeys.detail(data.agent_id) });
             // Invalidate agents list to update execution counts
+            queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+        },
+    });
+}
+
+/**
+ * Mutation to update an agent
+ */
+export function useUpdateAgent() {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: ({
+            agentId,
+            request,
+            userId,
+        }: {
+            agentId: string;
+            request: CreateDirectAgentRequest;
+            userId?: string;
+        }) => updateAgent(agentId, request, userId),
+        onSuccess: (data, variables) => {
+            // Invalidate agent details
+            queryClient.invalidateQueries({ queryKey: agentKeys.detail(variables.agentId) });
+            // Invalidate agents list
+            queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
+            // Update agent in cache
+            if (data.agent) {
+                queryClient.setQueryData(agentKeys.detail(variables.agentId), data.agent);
+            }
+        },
+    });
+}
+
+/**
+ * Mutation to delete an agent
+ */
+export function useDeleteAgent() {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: ({
+            agentId,
+            userId,
+        }: {
+            agentId: string;
+            userId?: string;
+        }) => deleteAgent(agentId, userId),
+        onSuccess: (data, variables) => {
+            // Remove agent from cache
+            queryClient.removeQueries({ queryKey: agentKeys.detail(variables.agentId) });
+            // Invalidate agents list
             queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
         },
     });

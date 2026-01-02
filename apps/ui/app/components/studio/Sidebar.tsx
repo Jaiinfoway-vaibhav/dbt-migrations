@@ -17,12 +17,11 @@ import {
     AlertTriangle,
     ServerCrash,
     Bot,
-    Sparkles,
     MessageSquare,
     Clock
 } from "lucide-react";
-import { ConversationalAgentCreation } from "./agent-creation/ConversationalAgentCreation";
 import AgentListPanel from "./AgentListPanel";
+import EditAgentModal from "./EditAgentModal";
 import AgentBuilderExplorer, { SelectedTool, SelectedSubagent } from "./AgentBuilderExplorer";
 import AgentBuilderChat from "./AgentBuilderChat";
 
@@ -105,7 +104,6 @@ const Sidebar: FC<SidebarProps> = ({
     mode = "sources",
     onModeChange,
     userId,
-    onAgentCreated,
     selectedTools = [],
     onToolsChange,
     selectedTool,
@@ -116,10 +114,14 @@ const Sidebar: FC<SidebarProps> = ({
     isProcessingChat = false,
     selectedSubagents = [],
     onSubagentsChange,
+    onConversationSelect,
 }) => {
     const [showClearKBConfirm, setShowClearKBConfirm] = useState(false);
     const [isClearingKB, setIsClearingKB] = useState(false);
     const [showModeDropdown, setShowModeDropdown] = useState(false);
+    const [isLoadingConversations, setIsLoadingConversations] = useState(false);
+    const [conversations, setConversations] = useState<Conversation[]>([]);
+    const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
     // Close dropdown when clicking outside
@@ -387,14 +389,29 @@ const Sidebar: FC<SidebarProps> = ({
                         </div>
                     </div>
                 ) : mode === "agents" ? (
-                    <AgentListPanel
-                        onAgentSelect={(agentId) => {
-                            console.log("Agent selected:", agentId);
-                        }}
-                        onAgentExecute={(agentId, result) => {
-                            console.log("Agent executed:", agentId, result);
-                        }}
-                    />
+                    <>
+                        <AgentListPanel
+                            onAgentSelect={(agentId) => {
+                                console.log("Agent selected:", agentId);
+                            }}
+                            onAgentExecute={(agentId, result) => {
+                                console.log("Agent executed:", agentId, result);
+                            }}
+                            onAgentEdit={(agentId) => {
+                                setEditingAgentId(agentId);
+                            }}
+                        />
+                        {editingAgentId && (
+                            <EditAgentModal
+                                agentId={editingAgentId}
+                                isOpen={!!editingAgentId}
+                                onClose={() => setEditingAgentId(null)}
+                                onSuccess={() => {
+                                    setEditingAgentId(null);
+                                }}
+                            />
+                        )}
+                    </>
                 ) : mode === "conversations" ? (
                     <div className="flex-1 overflow-y-auto p-3 md:p-4">
                         {isLoadingConversations ? (
@@ -409,7 +426,7 @@ const Sidebar: FC<SidebarProps> = ({
                             </div>
                         ) : (
                             <div className="space-y-1">
-                                {conversations.map((conv) => {
+                                {conversations.map((conv: Conversation) => {
                                     const lastMessage = conv.messages && conv.messages.length > 0 
                                         ? conv.messages[conv.messages.length - 1] 
                                         : null;
@@ -428,7 +445,7 @@ const Sidebar: FC<SidebarProps> = ({
                                             key={conv.id}
                                             onClick={() => {
                                                 onConversationSelect?.(conv.id);
-                                                onModeChange?.("sources"); // Switch back to sources to show chat
+                                                // Keep in conversations mode to show the selected conversation
                                             }}
                                             className="w-full flex items-start gap-3 p-3 rounded-lg hover:bg-gray-50 transition-colors text-left group border border-transparent hover:border-gray-200"
                                         >

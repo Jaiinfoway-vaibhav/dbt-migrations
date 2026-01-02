@@ -23,7 +23,8 @@
     "github-mcp": 8766,
     "slack-mcp": 8767,
     "teams-mcp": 8768,
-    "gmail-mcp": 8014
+    "gmail-mcp": 8014,
+    "clickup-mcp": 8016
   }
 }
 
