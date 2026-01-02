@@ -121,10 +121,16 @@ TOOLS = [
 ]
 
 
-async def get_gmail_client(user_id: str) -> httpx.AsyncClient | None:
-    """Get an authenticated httpx client for Gmail API."""
+async def get_gmail_client(user_id: str, connection_id: str | None = None) -> httpx.AsyncClient | None:
+    """
+    Get an authenticated httpx client for Gmail API.
+    
+    Args:
+        user_id: The user ID (required for backward compatibility)
+        connection_id: Optional specific Nango connection ID (for agent isolation)
+    """
     # Provider key in Nango is "google-mail" not "google"
-    credentials = await get_connection_credentials("google-mail", user_id)
+    credentials = await get_connection_credentials("google-mail", user_id, connection_id=connection_id)
     if not credentials or not credentials.get("access_token"):
         return None
 
@@ -140,9 +146,10 @@ async def list_messages(
     query: str | None = None,
     max_results: int = 10,
     label_ids: list[str] | None = None,
+    _connection_id: str | None = None,  # Extracted from _meta for agent isolation
 ) -> dict[str, Any]:
     """List Gmail messages."""
-    client = await get_gmail_client(user_id)
+    client = await get_gmail_client(user_id, connection_id=_connection_id)
     if not client:
         return {"error": "Not authenticated with Google. Please connect your Google account."}
 
@@ -195,9 +202,10 @@ async def get_message(
     user_id: str,
     message_id: str,
     format: str = "full",
+    _connection_id: str | None = None,  # Extracted from _meta for agent isolation
 ) -> dict[str, Any]:
     """Get a specific Gmail message."""
-    client = await get_gmail_client(user_id)
+    client = await get_gmail_client(user_id, connection_id=_connection_id)
     if not client:
         return {"error": "Not authenticated with Google. Please connect your Google account."}
 
@@ -248,9 +256,10 @@ async def search_emails(
     user_id: str,
     query: str,
     max_results: int = 20,
+    _connection_id: str | None = None,  # Extracted from _meta for agent isolation
 ) -> dict[str, Any]:
     """Search emails using Gmail query syntax."""
-    return await list_messages(user_id, query=query, max_results=max_results)
+    return await list_messages(user_id, query=query, max_results=max_results, _connection_id=_connection_id)
 
 
 async def send_email(
@@ -260,9 +269,10 @@ async def send_email(
     body: str,
     cc: str | None = None,
     bcc: str | None = None,
+    _connection_id: str | None = None,  # Extracted from _meta for agent isolation
 ) -> dict[str, Any]:
     """Send an email via Gmail."""
-    client = await get_gmail_client(user_id)
+    client = await get_gmail_client(user_id, connection_id=_connection_id)
     if not client:
         return {"error": "Not authenticated with Google. Please connect your Google account."}
 
@@ -301,9 +311,12 @@ async def send_email(
         return {"error": str(e)}
 
 
-async def get_labels(user_id: str) -> dict[str, Any]:
+async def get_labels(
+    user_id: str,
+    _connection_id: str | None = None,  # Extracted from _meta for agent isolation
+) -> dict[str, Any]:
     """Get all Gmail labels."""
-    client = await get_gmail_client(user_id)
+    client = await get_gmail_client(user_id, connection_id=_connection_id)
     if not client:
         return {"error": "Not authenticated with Google. Please connect your Google account."}
 
@@ -364,20 +377,65 @@ async def handle_mcp(request: MCPRequest) -> MCPResponse:
         elif request.method == "tools/call":
             tool_name = request.params.get("name")
             arguments = request.params.get("arguments", {})
+            meta = request.params.get("_meta", {})
+
+            logger.info(f"📧 [Gmail MCP] Received tool call: {tool_name}")
+            logger.info(f"   📋 Raw arguments from request: {arguments}")
+            logger.info(f"   🔍 Arguments type: {type(arguments)}")
+            logger.info(f"   🔍 Arguments keys: {list(arguments.keys()) if isinstance(arguments, dict) else 'Not a dict'}")
+            
+            # Extract connection_id from meta for agent isolation
+            connection_id = meta.get("connection_id")
+            if connection_id:
+                # Add connection_id to arguments so tool handlers can use it
+                arguments["_connection_id"] = connection_id
+                logger.info(f"   🔐 Added connection_id to arguments: {connection_id}")
+
+            # Clean arguments - remove any invalid keys
+            # Sometimes 'kwargs' might be passed as a key if there's confusion
+            if isinstance(arguments, dict):
+                cleaned_arguments = {k: v for k, v in arguments.items() if k != "kwargs"}
+                if "kwargs" in arguments:
+                    logger.warning(f"   ⚠️  Removed invalid 'kwargs' key from arguments")
+                    arguments = cleaned_arguments
+            else:
+                logger.error(f"   ❌ Arguments is not a dict! Type: {type(arguments)}, Value: {arguments}")
+                return MCPResponse(
+                    id=request.id,
+                    error={"code": -32602, "message": f"Invalid arguments type: {type(arguments)}"},
+                )
 
             if tool_name not in TOOL_HANDLERS:
+                logger.error(f"   ❌ Tool not found: {tool_name}")
+                logger.info(f"   📋 Available tools: {list(TOOL_HANDLERS.keys())}")
                 return MCPResponse(
                     id=request.id,
                     error={"code": -32601, "message": f"Tool not found: {tool_name}"},
                 )
 
             handler = TOOL_HANDLERS[tool_name]
-            result = await handler(**arguments)
-
-            return MCPResponse(
-                id=request.id,
-                result={"content": [{"type": "text", "text": json.dumps(result, indent=2)}]},
-            )
+            logger.info(f"   🔧 Calling handler: {handler.__name__}")
+            logger.info(f"   📦 Final arguments to pass: {arguments}")
+            
+            try:
+                result = await handler(**arguments)
+                logger.info(f"   ✅ Handler returned successfully")
+                return MCPResponse(
+                    id=request.id,
+                    result={"content": [{"type": "text", "text": json.dumps(result, indent=2)}]},
+                )
+            except TypeError as e:
+                logger.error(f"   ❌ TypeError calling handler: {e}")
+                logger.error(f"   📋 Handler signature: {handler.__name__}")
+                import inspect
+                sig = inspect.signature(handler)
+                logger.error(f"   📋 Handler parameters: {list(sig.parameters.keys())}")
+                logger.error(f"   📋 Arguments passed: {list(arguments.keys())}")
+                logger.error(f"   📋 Arguments values: {arguments}")
+                return MCPResponse(
+                    id=request.id,
+                    error={"code": -32602, "message": f"Invalid arguments: {str(e)}"},
+                )
 
         else:
             return MCPResponse(

@@ -1,6 +1,6 @@
 "use client";
 
-import { FC, useState, useEffect } from "react";
+import { FC, useState } from "react";
 import {
     Bot,
     Sparkles,
@@ -8,22 +8,16 @@ import {
     Loader2,
     AlertCircle,
     ChevronRight,
-    Settings,
     Key,
     Wrench,
     Users,
     Shield,
     Edit2,
     X,
-    Play,
-    Copy,
-    ExternalLink,
-    ArrowRight,
     Check,
-    XCircle
+    ExternalLink,
 } from "lucide-react";
 import {
-    type AgentPlan,
     type CredentialRequirement,
     type CredentialsRequest,
     type CreateAgentResponse
@@ -199,7 +193,7 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
                             </div>
                             <h3 className="text-xl font-semibold text-gray-900">Create Your AI Agent</h3>
                             <p className="text-sm text-gray-500">
-                                Describe what you want your agent to do. We'll analyze your request and create a custom agent with the right tools and capabilities.
+                                Describe what you want your agent to do. We&apos;ll analyze your request and create a custom agent with the right tools and capabilities.
                             </p>
                         </div>
 
@@ -454,14 +448,24 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
                                             )}
                                         </div>
                                         <input
-                                            type={req.input_type === "password" ? "password" : "text"}
+                                            type={req.input_type === "password" ? "password" : req.input_type === "url" ? "url" : "text"}
                                             placeholder={`Enter ${req.label.toLowerCase()}`}
-                                            value={credentials.api_key[req.name] || credentials.custom[req.name] || ""}
+                                            value={
+                                                credentials.api_key[req.name] || 
+                                                credentials.oauth[req.name] || 
+                                                credentials.custom[req.name] || 
+                                                ""
+                                            }
                                             onChange={(e) => {
                                                 if (req.type === "api_key") {
                                                     setCredentials({
                                                         ...credentials,
                                                         api_key: { ...credentials.api_key, [req.name]: e.target.value }
+                                                    });
+                                                } else if (req.type === "oauth") {
+                                                    setCredentials({
+                                                        ...credentials,
+                                                        oauth: { ...credentials.oauth, [req.name]: e.target.value }
                                                     });
                                                 } else {
                                                     setCredentials({

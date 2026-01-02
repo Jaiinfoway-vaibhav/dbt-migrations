@@ -2,7 +2,6 @@
 import { ReactElement } from 'react';
 
 declare module 'react-markdown' {
-    import { ComponentPropsWithoutRef } from 'react';
 
     interface ReactMarkdownProps {
         children: string;

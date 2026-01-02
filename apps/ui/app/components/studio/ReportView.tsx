@@ -7,7 +7,7 @@ interface ReportViewProps {
     isModal?: boolean;
 }
 
-const ReportView: React.FC<ReportViewProps> = ({ onClose, onExpand, isModal }) => {
+const ReportView: React.FC<ReportViewProps> = ({ onExpand, isModal }) => {
     return (
         <div className={`flex flex-col h-full bg-white transition-all duration-300 ${isModal ? 'p-8' : 'p-4'}`}>
             {/* Header / Breadcrumbs */}
@@ -56,7 +56,7 @@ const ReportView: React.FC<ReportViewProps> = ({ onClose, onExpand, isModal }) =
                         <div className="space-y-4">
                             <h3 className="font-bold text-gray-800">Executive Summary</h3>
                             <p className="text-gray-600 leading-relaxed font-medium">
-                                The jAI (Jai Infoway Artificial Intelligence Platform) framework outlines a comprehensive architecture for creating powerful, intelligent, and trustworthy enterprise AI agents. Built upon a DNA of 13 core characteristics, jAI agents are designed to deliver a quantum leap in performance for complex business processes, particularly in the insurance and banking sectors. The framework's key differentiators include true agentic AI capabilities, sophisticated multi-agent collaboration, and deep reasoning over enterprise knowledge graphs.
+                                The jAI (Jai Infoway Artificial Intelligence Platform) framework outlines a comprehensive architecture for creating powerful, intelligent, and trustworthy enterprise AI agents. Built upon a DNA of 13 core characteristics, jAI agents are designed to deliver a quantum leap in performance for complex business processes, particularly in the insurance and banking sectors. The framework&apos;s key differentiators include true agentic AI capabilities, sophisticated multi-agent collaboration, and deep reasoning over enterprise knowledge graphs.
                             </p>
                             <p className="text-gray-600 leading-relaxed font-medium">
                                 This briefing document explores the core pillars of the jAI framework, detailing how it addresses the challenges of scalability, security, and interpretability in large-scale AI deployments.

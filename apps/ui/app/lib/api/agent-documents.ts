@@ -1,0 +1,80 @@
+/**
+ * API client for agent-specific document operations.
+ * Handles uploading and managing documents for agent knowledge bases.
+ */
+
+const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+
+export interface AgentDocument {
+  document_id: string;
+  filename: string;
+  file_type: string;
+  file_size_bytes?: number;
+  chunks_count: number;
+  status: "processing" | "ready" | "error";
+  created_at: string | null;
+}
+
+/**
+ * Upload a document to an agent's knowledge base
+ */
+export async function uploadAgentDocument(
+  file: File,
+  agentId: string,
+  documentId?: string
+): Promise<{
+  success: boolean;
+  document_id: string;
+  filename: string;
+  chunks_created: number;
+  error?: string;
+}> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("agent_id", agentId);
+  if (documentId) {
+    formData.append("document_id", documentId);
+  }
+
+  const response = await fetch(`${RAG_API_URL}/api/rag/upload`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`Failed to upload document: ${errorText || response.statusText}`);
+  }
+
+  return response.json();
+}
+
+/**
+ * List documents for an agent's knowledge base
+ */
+export async function listAgentDocuments(agentId: string): Promise<AgentDocument[]> {
+  const response = await fetch(
+    `${RAG_API_URL}/api/rag/documents?agent_id=${encodeURIComponent(agentId)}`
+  );
+
+  if (!response.ok) {
+    throw new Error(`Failed to list agent documents: ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  return data.documents || [];
+}
+
+/**
+ * Delete a document from an agent's knowledge base
+ */
+export async function deleteAgentDocument(documentId: string): Promise<void> {
+  const response = await fetch(`${RAG_API_URL}/api/rag/document/${documentId}`, {
+    method: "DELETE",
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to delete document: ${response.statusText}`);
+  }
+}
+

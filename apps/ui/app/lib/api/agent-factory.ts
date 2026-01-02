@@ -16,15 +16,6 @@ export const agentFactoryClient: AxiosInstance = axios.create({
   },
 });
 
-// Helper to get user ID from Clerk
-function getUserId(): string | undefined {
-  if (typeof window !== "undefined") {
-    // Try to get from localStorage or sessionStorage if available
-    // Otherwise, it should be passed explicitly in API calls
-    return undefined;
-  }
-  return undefined;
-}
 
 export interface AgentPlan {
     name: string;
@@ -252,13 +243,113 @@ export async function listUserAgents(userId?: string): Promise<{ agents: AgentIn
 }
 
 /**
+ * Suggest tools for an agent based on description
+ */
+export interface SuggestToolsRequest {
+    description: string;
+    conversation_history?: Array<{ role: string; content: string }>;
+}
+
+export interface SuggestedTool {
+    server: string;
+    toolName: string;
+    description: string;
+    inputSchema: any;
+    requiresOAuth: boolean;
+    oauthProvider?: string;
+    connected: boolean;
+    justification?: string;
+}
+
+export interface SuggestToolsResponse {
+    suggested_tools: SuggestedTool[];
+    agent_name?: string;
+    agent_description?: string;
+    system_prompt?: string;
+    message: string;
+}
+
+export async function suggestTools(
+    request: SuggestToolsRequest,
+    userId?: string,
+): Promise<SuggestToolsResponse> {
+    const config: any = {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(request),
+    };
+    
+    if (userId) {
+        config.headers["X-User-ID"] = userId;
+    }
+    
+    const response = await agentFactoryClient.post("/api/agents/suggest-tools", request, config);
+    return response.data;
+}
+
+/**
+ * Create agent directly from configuration
+ */
+export interface CreateDirectAgentRequest {
+    name: string;
+    description: string;
+    system_prompt: string;
+    llm_config: {
+        provider: "openrouter" | "openai" | "anthropic";
+        model: string;
+        temperature: number;
+        max_tokens: number;
+    };
+    selected_tools: Array<{
+        server: string;
+        tools: string[];
+    }>;
+    custom_tools?: string[];
+    memory?: {
+        enable_memory: boolean;
+        backend_type?: string;
+    };
+    sub_agents?: Array<{
+        name: string;
+        description: string;
+        system_prompt: string;
+        tools: string[];
+    }>;
+    connection_mappings?: Array<{
+        mcp_server_name: string;
+        nango_provider_key: string;
+        nango_connection_id: string;
+    }>;
+}
+
+export async function createAgentDirect(
+    request: CreateDirectAgentRequest,
+    userId?: string,
+): Promise<CreateAgentResponse> {
+    const config: any = {
+        headers: {
+            "Content-Type": "application/json",
+        },
+    };
+    
+    if (userId) {
+        config.headers["X-User-ID"] = userId;
+    }
+    
+    const response = await agentFactoryClient.post("/api/agents/create-direct", request, config);
+    return response.data;
+}
+
+/**
  * Execute an agent
  */
 export async function executeAgent(
     agentId: string,
     task: string,
     context?: Record<string, any>,
-    userId?: string
+    userId?: string,
 ): Promise<{
     agent_id: string;
     task: string;
@@ -269,7 +360,10 @@ export async function executeAgent(
     execution_time_ms: number;
     trace_id: string;
 }> {
-    const response = await agentFactoryClient.post(`/api/agents/${agentId}/execute`, { task, context });
+    const config = userId ? {
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post(`/api/agents/${agentId}/execute`, { task, context }, config);
     return response.data;
 }
 

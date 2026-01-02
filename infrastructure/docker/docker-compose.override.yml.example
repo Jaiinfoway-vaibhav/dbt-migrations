@@ -1,0 +1,103 @@
+# Docker Compose Override File
+# ==============================
+# Copy this file to docker-compose.override.yml and customize for your local environment
+# docker-compose.override.yml is automatically loaded by docker-compose and is gitignored
+#
+# Usage:
+#   cp docker-compose.override.yml.example docker-compose.override.yml
+#   # Edit docker-compose.override.yml with your custom settings
+#   docker-compose up -d
+#
+# Important Notes:
+# - Port overrides only affect HOST machine access (e.g., localhost:5433)
+# - Services inside Docker network still use default ports (e.g., postgres:5432)
+# - Only override ports you actually need to change
+#
+# Example Scenario:
+#   You have PostgreSQL running locally on port 5432
+#   Solution: Override to use 5433 on host, container still uses 5432 internally
+
+version: '3.8'
+
+services:
+  # Override PostgreSQL port if you already have PostgreSQL running locally
+  # This only changes the HOST port mapping - services inside Docker still connect to postgres:5432
+  postgres:
+    ports:
+      - "5433:5432"  # Host:Container - Access from host via localhost:5433
+    # Uncomment to use a different volume name or path
+    # volumes:
+    #   - ./postgres-data:/var/lib/postgresql/data
+    #   - ./init-scripts:/docker-entrypoint-initdb.d
+
+  # Override Redis port if needed
+  redis:
+    ports:
+      - "6380:6379"  # Map container port 6379 to host port 6380
+
+  # Override ChromaDB port if needed
+  chroma:
+    ports:
+      - "8001:8000"  # Map container port 8000 to host port 8001
+
+  # Override RabbitMQ ports if needed
+  rabbitmq:
+    ports:
+      - "5673:5672"   # AMQP port
+      - "15673:15672" # Management UI port
+
+  # Override Neo4j ports if needed
+  neo4j:
+    ports:
+      - "7475:7474"  # HTTP port
+      - "7688:7687"  # Bolt port
+
+  # Override application service ports if needed
+  rag-service:
+    ports:
+      - "8003:8002"  # RAG service port
+
+  websocket-service:
+    ports:
+      - "8005:8004"  # WebSocket service port
+
+  mcp-gateway:
+    ports:
+      - "8006:8005"  # MCP Gateway port
+
+  context-aggregator:
+    ports:
+      - "8007:8006"  # Context Aggregator port
+
+  agent-factory:
+    ports:
+      - "8008:8007"  # Agent Factory port
+
+  ui:
+    ports:
+      - "3001:3000"  # UI port
+
+  # Example: Override environment variables for local development
+  # Note: Service-to-service communication uses service names (e.g., postgres:5432)
+  # Only external connections from your host machine need the overridden ports
+  # rag-service:
+  #   environment:
+  #     - OPENROUTER_API_KEY=your-custom-key
+  #     - DATABASE_URL=postgresql://admin:devpassword123@postgres:5432/intellibooks
+  #     # ^ Note: Still uses postgres:5432 (service name), not localhost:5433
+
+  # Example: Use bind mounts for development (faster file sync)
+  # agent-factory:
+  #   volumes:
+  #     - ../../services/agent-factory:/app
+  #     - /app/venv  # Exclude venv from bind mount
+
+  # Example: Override resource limits
+  # postgres:
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 2G
+  #       reservations:
+  #         memory: 1G
+

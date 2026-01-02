@@ -1,7 +1,6 @@
 "use client";
 
 import { FC, useState } from "react";
-import { X } from "lucide-react";
 
 interface CommentDialogProps {
     targetId: string;
@@ -12,7 +11,6 @@ interface CommentDialogProps {
 }
 
 export const CommentDialog: FC<CommentDialogProps> = ({
-    targetId,
     targetLabel,
     isOpen,
     onClose,

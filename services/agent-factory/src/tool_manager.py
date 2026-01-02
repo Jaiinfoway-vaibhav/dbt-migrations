@@ -59,7 +59,17 @@ class ToolManager:
             response = await client.get(f"{MCP_GATEWAY_URL}/api/mcp/tools", timeout=5.0)
             response.raise_for_status()
             tools_data = response.json()
-            mcp_tools = tools_data.get("tools", [])
+            raw_mcp_tools = tools_data.get("tools", [])
+            # Add type field to MCP tools and ensure server field is present
+            mcp_tools = [
+                {
+                    **tool,
+                    "type": "mcp",  # Ensure all MCP tools have type field
+                    "server": tool.get("server"),  # Ensure server field is present
+                }
+                for tool in raw_mcp_tools
+                if tool.get("server")  # Only include tools with server field
+            ]
         except Exception as e:
             # MCP Gateway not available - log warning but continue
             # Service can work with just filesystem and custom tools

@@ -2,7 +2,8 @@
  * Jest configuration for Next.js UI testing
  */
 
-import nextJest from 'next/jest';
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const nextJest = require('next/jest');
 
 const createJestConfig = nextJest({
   // Provide the path to your Next.js app
@@ -23,6 +24,10 @@ const customJestConfig = {
   testPathIgnorePatterns: [
     '<rootDir>/node_modules/',
     '<rootDir>/.next/',
+    '<rootDir>/e2e/',
+  ],
+  transformIgnorePatterns: [
+    'node_modules/(?!(react-markdown|remark-gfm|rehype-highlight|unified|bail|devlop|is-plain-obj|trough|vfile|vfile-message|unist-util-stringify-position|mdast-util-from-markdown|micromark|decode-named-character-reference|character-entities|mdast-util-to-string|unist-util-position|unist-util-visit|unist-util-is|hast-util-to-html|hastscript|property-information|space-separated-tokens|comma-separated-tokens|hast-util-parse-selector|web-namespaces|hast-util-whitespace|zwitch|longest-streak|escape-string-regexp|markdown-table|ccount|mdast-util-to-hast|mdast-util-definitions|unist-builder|hast-util-raw|hast|property-information|space-separated-tokens|comma-separated-tokens|hast-util-parse-selector|web-namespaces|hast-util-whitespace|zwitch|longest-streak|escape-string-regexp|markdown-table|ccount|mdast-util-to-hast|mdast-util-definitions|unist-builder|hast-util-raw|hast)/)',
   ],
   collectCoverageFrom: [
     'app/**/*.{js,jsx,ts,tsx}',
@@ -46,4 +51,4 @@ const customJestConfig = {
   ],
 };
 
-export default createJestConfig(customJestConfig);
+module.exports = createJestConfig(customJestConfig);

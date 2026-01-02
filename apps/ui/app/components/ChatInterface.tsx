@@ -65,7 +65,7 @@ export function ChatInterface() {
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
-    } catch (error) {
+    } catch (_) {
       const errorMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",

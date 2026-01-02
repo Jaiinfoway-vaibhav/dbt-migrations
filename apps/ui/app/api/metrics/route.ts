@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { NextResponse } from "next/server";
 
 const AGENT_SERVICE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
 const RAG_SERVICE_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";

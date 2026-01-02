@@ -59,31 +59,31 @@ export const MessageInput: FC<MessageInputProps> = ({
     console.log(`[MessageInput] isDisabled=${isDisabled}, isUploading=${isUploading}, readOnly=${readOnly}, isConnected=${isConnected}`);
 
     return (
-        <div className="p-4 bg-white shrink-0 border-t border-gray-100">
+        <div className="p-3 md:p-4 bg-white shrink-0 border-t border-gray-100">
             {/* Recording Indicator */}
             {isRecording && (
-                <div className="mb-3 flex items-center justify-between bg-red-50 border border-red-200 rounded-xl px-4 py-3">
-                    <div className="flex items-center gap-3">
-                        <div className="w-3 h-3 bg-red-500 rounded-full animate-pulse" />
-                        <div>
-                            <span className="text-sm font-medium text-red-700">
+                <div className="mb-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-0 bg-red-50 border border-red-200 rounded-lg md:rounded-xl px-3 md:px-4 py-2.5 md:py-3">
+                    <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
+                        <div className="w-2.5 h-2.5 md:w-3 md:h-3 bg-red-500 rounded-full animate-pulse shrink-0" />
+                        <div className="min-w-0 flex-1">
+                            <span className="text-xs md:text-sm font-medium text-red-700 block truncate">
                                 Recording... {formatDuration(duration)}
                             </span>
-                            <p className="text-xs text-gray-500">
+                            <p className="text-[10px] md:text-xs text-gray-500 line-clamp-1">
                                 {isTranscribing
                                     ? "Transcribing audio..."
                                     : "Audio will be transcribed when stopped"}
                             </p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
                         <button
                             onClick={cancelRecording}
                             disabled={isTranscribing}
-                            className="p-1.5 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors"
+                            className="p-1.5 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors touch-manipulation"
                             title="Cancel recording"
                         >
-                            <X className="w-4 h-4 text-red-600" />
+                            <X className="w-3.5 h-3.5 md:w-4 md:h-4 text-red-600" />
                         </button>
                         <button
                             onClick={async () => {
@@ -93,10 +93,10 @@ export const MessageInput: FC<MessageInputProps> = ({
                                 }
                             }}
                             disabled={isTranscribing}
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-red-400 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
+                            className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 bg-red-600 hover:bg-red-700 disabled:bg-red-400 disabled:cursor-not-allowed text-white text-xs md:text-sm font-medium rounded-lg transition-colors touch-manipulation"
                         >
-                            <Square className="w-3 h-3" />
-                            {isTranscribing ? "Transcribing..." : "Stop"}
+                            <Square className="w-3 h-3 shrink-0" />
+                            <span className="whitespace-nowrap">{isTranscribing ? "Transcribing..." : "Stop"}</span>
                         </button>
                     </div>
                 </div>
@@ -104,16 +104,16 @@ export const MessageInput: FC<MessageInputProps> = ({
 
             {/* Transcription Status */}
             {isTranscribing && !isRecording && (
-                <div className="mb-3 flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2">
-                    <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse" />
-                    <span className="text-sm text-blue-700">Transcribing audio...</span>
+                <div className="mb-3 flex items-center gap-2 bg-blue-50 border border-blue-200 rounded-lg md:rounded-xl px-3 md:px-4 py-2">
+                    <div className="w-2 h-2 bg-blue-500 rounded-full animate-pulse shrink-0" />
+                    <span className="text-xs md:text-sm text-blue-700 truncate">Transcribing audio...</span>
                 </div>
             )}
 
             {/* Audio Error */}
             {audioError && (
-                <div className="mb-3 px-4 py-2 bg-amber-50 border border-amber-200 rounded-xl">
-                    <p className="text-sm text-amber-700">{audioError}</p>
+                <div className="mb-3 px-3 md:px-4 py-2 bg-amber-50 border border-amber-200 rounded-lg md:rounded-xl">
+                    <p className="text-xs md:text-sm text-amber-700 break-words">{audioError}</p>
                 </div>
             )}
 
@@ -128,42 +128,42 @@ export const MessageInput: FC<MessageInputProps> = ({
                             ? "Processing documents..."
                             : "Ask anything..."
                     }
-                    className="w-full bg-[#f8fafc] border border-gray-200 rounded-2xl py-3 pl-4 pr-32 text-sm outline-none transition-all focus:bg-white focus:ring-4 focus:ring-purple-500/10 focus:border-purple-300 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
+                    className="w-full bg-[#f8fafc] border border-gray-200 rounded-xl md:rounded-2xl py-2.5 md:py-3 pl-3 md:pl-4 pr-24 md:pr-32 text-sm outline-none transition-all focus:bg-white focus:ring-2 md:focus:ring-4 focus:ring-purple-500/10 focus:border-purple-300 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
                     disabled={isDisabled}
                     rows={1}
                     style={{
-                        minHeight: "48px",
+                        minHeight: "44px",
                         maxHeight: "200px",
                     }}
                 />
-                <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-3">
+                <div className="absolute right-2 md:right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 md:gap-3">
                     {/* Microphone Button */}
                     <button
                         onClick={isRecording ? stopRecording : startRecording}
                         disabled={isDisabled}
-                        className={`p-2 rounded-xl transition-colors ${isRecording
+                        className={`p-1.5 md:p-2 rounded-lg md:rounded-xl transition-colors touch-manipulation shrink-0 ${isRecording
                             ? "bg-red-100 hover:bg-red-200 text-red-600"
                             : "hover:bg-gray-200 text-gray-500 hover:text-gray-700"
                             } disabled:opacity-50 disabled:cursor-not-allowed`}
                         title={isRecording ? "Stop recording" : "Start voice input"}
                     >
-                        {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                        {isRecording ? <MicOff className="w-3.5 h-3.5 md:w-4 md:h-4" /> : <Mic className="w-3.5 h-3.5 md:w-4 md:h-4" />}
                     </button>
                     {stats && (
-                        <span className="text-[11px] text-gray-400 bg-white border border-gray-100 px-2 py-0.5 rounded-full shadow-sm">
+                        <span className="hidden sm:inline text-[10px] md:text-[11px] text-gray-400 bg-white border border-gray-100 px-1.5 md:px-2 py-0.5 rounded-full shadow-sm whitespace-nowrap">
                             {stats.total_chunks || 0} chunks
                         </span>
                     )}
                     <button
                         onClick={onSend}
                         disabled={!input.trim() || isQuerying || isDisabled}
-                        className="w-8 h-8 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-full flex items-center justify-center transition-colors"
+                        className="w-7 h-7 md:w-8 md:h-8 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-full flex items-center justify-center transition-colors touch-manipulation shrink-0"
                     >
-                        {isQuerying ? <Loader2 size={16} className="animate-spin" /> : <ArrowUpRight size={18} />}
+                        {isQuerying ? <Loader2 size={14} className="md:w-4 md:h-4 animate-spin" /> : <ArrowUpRight size={16} className="md:w-[18px] md:h-[18px]" />}
                     </button>
                 </div>
             </div>
-            <p className="text-[10px] text-gray-400 text-center mt-2 font-medium">
+            <p className="text-[10px] md:text-[11px] text-gray-400 text-center mt-1.5 md:mt-2 font-medium px-2 line-clamp-1">
                 Smart chat auto-detects when to search your knowledge base
             </p>
         </div>

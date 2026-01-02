@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { UserButton } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
-import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Sparkles } from "lucide-react";
+import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Menu, PanelRight, Users, Sparkles } from "lucide-react";
 import NotificationCenter from "./NotificationCenter";
 import IntegrationsPanel from "./IntegrationsPanel";
 
@@ -12,8 +12,13 @@ interface HeaderProps {
     onCreateNotebook?: () => void;
     onShare?: () => void;
     onOpenBriefing?: () => void;
+    onMeetings?: () => void;
     currentUserId?: string;
     onConversationSelect?: (conversationId: string) => void;
+    onMobileSidebarToggle?: () => void;
+    onMobileStudioToggle?: () => void;
+    showMobileSidebar?: boolean;
+    showMobileStudio?: boolean;
 }
 
 const Header = ({
@@ -21,32 +26,47 @@ const Header = ({
     onCreateNotebook,
     onShare,
     onOpenBriefing,
+    onMeetings,
     currentUserId,
-    onConversationSelect
+    onConversationSelect,
+    onMobileSidebarToggle,
+    onMobileStudioToggle,
+    showMobileSidebar,
+    showMobileStudio
 }: HeaderProps) => {
     const [showIntegrations, setShowIntegrations] = useState(false);
     const router = useRouter();
 
     return (
         <>
-            <header className="flex items-center justify-between px-6 py-3 bg-white/80 backdrop-blur-xl border-b border-gray-200/50 shrink-0 relative z-40">
-                <div className="flex items-center gap-4">
+            <header className="flex items-center justify-between px-3 md:px-6 py-3 bg-white/80 backdrop-blur-xl border-b border-gray-200/50 shrink-0 relative z-40">
+                <div className="flex items-center gap-2 md:gap-4 flex-1 min-w-0">
+                    {/* Mobile menu button */}
+                    {onMobileSidebarToggle && (
+                        <button
+                            onClick={onMobileSidebarToggle}
+                            className="md:hidden p-2 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
+                            aria-label="Toggle sidebar"
+                        >
+                            <Menu className="w-5 h-5 text-gray-600" />
+                        </button>
+                    )}
                     <button
                         onClick={() => router.push("/dashboard")}
-                        className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+                        className="hidden md:flex p-2 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
                     >
                         <ChevronLeft className="w-5 h-5 text-gray-600" />
                     </button>
-                    <div className="w-10 h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-500/20">
-                        <span className="text-white font-bold text-lg leading-none">IB</span>
+                    <div className="w-8 h-8 md:w-10 md:h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
+                        <span className="text-white font-bold text-sm md:text-lg leading-none">IB</span>
                     </div>
-                    <h1 className="text-xl font-semibold text-gray-900 truncate max-w-[500px]">{title}</h1>
+                    <h1 className="text-base md:text-xl font-semibold text-gray-900 truncate max-w-[150px] sm:max-w-[200px] md:max-w-[500px]">{title}</h1>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-1 md:gap-3">
                     <button
                         onClick={onCreateNotebook}
-                        className="flex items-center gap-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white px-4 py-2 rounded-xl font-medium hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20"
+                        className="hidden md:flex items-center gap-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white px-3 md:px-4 py-2 rounded-xl font-medium hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20"
                     >
                         <Plus size={18} />
                         Create notebook
@@ -63,20 +83,41 @@ const Header = ({
 
                     <button
                         onClick={() => setShowIntegrations(true)}
-                        className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1"
+                        className="hidden md:flex p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors items-center gap-1"
                         title="Connect integrations"
                     >
                         <Plug size={18} />
-                        <span className="text-sm font-medium">Integrations</span>
+                        <span className="hidden lg:inline text-sm font-medium">Integrations</span>
                     </button>
 
                     <button
                         onClick={onShare}
                         className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1"
+                        title="Share"
                     >
                         <Share2 size={18} />
-                        <span className="text-sm font-medium">Share</span>
+                        <span className="hidden lg:inline text-sm font-medium">Share</span>
                     </button>
+
+                    <button
+                        onClick={onMeetings}
+                        className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1"
+                        title="Meetings"
+                    >
+                        <Users size={18} />
+                        <span className="hidden lg:inline text-sm font-medium">Meetings</span>
+                    </button>
+                    
+                    {/* Mobile Studio toggle */}
+                    {onMobileStudioToggle && (
+                        <button
+                            onClick={onMobileStudioToggle}
+                            className="md:hidden p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                            aria-label="Toggle studio"
+                        >
+                            <PanelRight className="w-5 h-5" />
+                        </button>
+                    )}
 
                     <NotificationCenter 
                         currentUserId={currentUserId || ""} 
@@ -85,15 +126,17 @@ const Header = ({
 
                     <button
                         onClick={() => router.push("/settings")}
-                        className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1"
+                        className="hidden md:flex p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors items-center gap-1"
+                        title="Settings"
                     >
                         <Settings size={18} />
-                        <span className="text-sm font-medium">Settings</span>
+                        <span className="hidden lg:inline text-sm font-medium">Settings</span>
                     </button>
 
                     <button
                         onClick={() => router.push("/dashboard")}
-                        className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                        className="hidden md:flex p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+                        title="Dashboard"
                     >
                         <Grid3X3 size={18} />
                     </button>

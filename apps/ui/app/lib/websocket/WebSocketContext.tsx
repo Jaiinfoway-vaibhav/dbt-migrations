@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useCallback, useState, useEffect } from "react";
 import { useWebSocket } from "./useWebSocket";
-import { WebSocketMessage, WebSocketStatus } from "./types";
+import { WebSocketMessage, WebSocketStatus, WebSocketMessageType, WebSocketMessageRole } from "./types";
 import { Message } from "@/lib/chat/types";
 
 // Processing status for showing what the system is doing
@@ -76,7 +76,7 @@ export function WebSocketProvider({
   const handleMessage = useCallback((wsMessage: WebSocketMessage) => {
     // CRITICAL: Ignore notification messages - they should only be handled by NotificationCenter
     // Notification messages are sent to all user connections, but should not trigger any session changes
-    if (wsMessage.type === "notification") {
+    if (wsMessage.type === WebSocketMessageType.NOTIFICATION) {
       console.log(`[WebSocketContext] Ignoring notification message - should be handled by NotificationCenter only`);
       return;
     }
@@ -92,16 +92,16 @@ export function WebSocketProvider({
     }
 
     // Handle status updates (shows what the system is doing)
-    if (wsMessage.type === "status") {
+    if (wsMessage.type === WebSocketMessageType.STATUS) {
       setProcessingStatus({
         intent: (wsMessage.intent as ProcessingStatus["intent"]) || "general_chat",
         description: wsMessage.description || "Processing...",
       });
       return;
     }
-
+    console.warn("wsMessage", wsMessage);
     // Handle system messages
-    if (wsMessage.type === "system") {
+    if (wsMessage.type === WebSocketMessageType.SYSTEM) {
       setMessages((prev) => {
         // Check if this system message already exists to prevent duplicates
         const exists = prev.some(
@@ -125,7 +125,7 @@ export function WebSocketProvider({
     }
 
     // Handle error messages
-    if (wsMessage.type === "error") {
+    if (wsMessage.type === WebSocketMessageType.ERROR) {
       setProcessingStatus(null); // Clear processing status
       setMessages((prev) => {
         const errorMessage: Message = {
@@ -141,27 +141,93 @@ export function WebSocketProvider({
     }
 
     // Handle regular chat messages and research messages
-    if ((wsMessage.type === "message" || wsMessage.type === "research") && wsMessage.content) {
+    if ((wsMessage.type === WebSocketMessageType.MESSAGE || wsMessage.type === WebSocketMessageType.RESEARCH) && wsMessage.content) {
       setProcessingStatus(null); // Clear processing status when response arrives
       setMessages((prev) => {
         // Check if message already exists to prevent duplicates
         const messageId = wsMessage.message_id || `msg-${Date.now()}`;
-        const exists = prev.some((msg) => msg.id === messageId);
-        if (exists) return prev;
+        
+        // Improved duplicate detection: check by ID first, then by content + role + timestamp
+        const exists = prev.some((msg) => {
+          // Exact ID match
+          if (msg.id === messageId) return true;
+          // For user messages from other users, be more lenient - only check ID
+          // This allows multiple users to send similar messages
+          if (wsMessage.role === "user" && wsMessage.metadata?.user_id) {
+            // Only check ID for user messages to avoid filtering out messages from different users
+            return false;
+          }
+          // For assistant messages, check content + role + timestamp (within 1 second)
+          if (msg.content === wsMessage.content && 
+              msg.role === wsMessage.role && 
+              wsMessage.timestamp) {
+            const timeDiff = Math.abs(msg.timestamp.getTime() - new Date(wsMessage.timestamp).getTime());
+            if (timeDiff < 1000) return true;
+          }
+          return false;
+        });
+        
+        if (exists) {
+          console.log(`[WebSocketContext] Duplicate message ignored: ${messageId}, role: ${wsMessage.role}`);
+          return prev;
+        }
+
+        // Get the timestamp from WebSocket message
+        let messageTimestamp = wsMessage.timestamp ? new Date(wsMessage.timestamp) : new Date();
+        
+        // CRITICAL: For assistant messages, ensure timestamp is after the most recent user message
+        // This fixes the issue where AI response appears before the user's message
+        if (wsMessage.role === "assistant") {
+          const lastUserMessage = prev
+            .filter(msg => msg.role === "user")
+            .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime())[0];
+          
+          if (lastUserMessage) {
+            // Ensure assistant message timestamp is at least 50ms after the last user message
+            const minTimestamp = lastUserMessage.timestamp.getTime() + 50;
+            if (messageTimestamp.getTime() < minTimestamp) {
+              console.log(`[WebSocketContext] ⚠️ Adjusting assistant message timestamp from ${messageTimestamp.toISOString()} to ${new Date(minTimestamp).toISOString()} to maintain order`);
+              messageTimestamp = new Date(minTimestamp);
+            }
+          }
+        }
 
         const message: Message = {
           id: messageId,
-          role: (wsMessage.role === "user" || wsMessage.role === "assistant" || wsMessage.role === "system")
+          role: (wsMessage.role === WebSocketMessageRole.USER || wsMessage.role === WebSocketMessageRole.ASSISTANT || wsMessage.role === WebSocketMessageRole.SYSTEM)
             ? wsMessage.role
-            : "assistant",
+            : WebSocketMessageRole.ASSISTANT,
           content: wsMessage.content || "",
-          timestamp: wsMessage.timestamp ? new Date(wsMessage.timestamp) : new Date(),
+          timestamp: messageTimestamp,
           metadata: {
             ...wsMessage.metadata,
             messageType: wsMessage.type, // Track if it's a research or regular message
+            user_id: wsMessage.metadata?.user_id, // Preserve user_id to identify sender
           },
         };
-        return [...prev, message];
+        
+        console.log(`[WebSocketContext] ✅ Added ${wsMessage.role} message from ${wsMessage.metadata?.user_id || 'unknown'} at ${messageTimestamp.toISOString()}: ${message.content.substring(0, 50)}...`);
+        
+        // Add message and sort by timestamp to maintain chronological order
+        const updated = [...prev, message];
+        updated.sort((a, b) => {
+          const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+          // If timestamps are identical (within 1ms), maintain insertion order for user messages, assistant after user
+          if (Math.abs(timeDiff) < 1) {
+            // User messages should come before assistant messages if timestamps are the same
+            if (a.role === "user" && b.role === "assistant") return -1;
+            if (a.role === "assistant" && b.role === "user") return 1;
+          }
+          return timeDiff;
+        });
+        
+        console.log(`[WebSocketContext] 📊 Messages after sort:`, updated.map(m => ({
+          role: m.role,
+          timestamp: m.timestamp.toISOString(),
+          content: m.content.substring(0, 30)
+        })));
+        
+        return updated;
       });
     }
   }, [sessionId]);
@@ -198,26 +264,51 @@ export function WebSocketProvider({
 
       // Check if message was already sent (prevent duplicates)
       const messageId = `user-${Date.now()}-${Math.random()}`;
+      // Use a timestamp slightly in the past to ensure AI response (which comes later) 
+      // will always have a timestamp after this user message
+      const userMessageTimestamp = new Date(Date.now() - 100); // 100ms in the past
       const userMessage: Message = {
         id: messageId,
         role: "user",
         content,
-        timestamp: new Date(),
+        timestamp: userMessageTimestamp,
+        metadata: {
+          localMessage: true, // Mark as locally added message
+        },
       };
+
+      // Set processing status to show loading
+      setProcessingStatus({
+        intent: "general_chat",
+        description: "Sending message...",
+      });
 
       // Add user message to local state immediately
       setMessages((prev) => {
         // Prevent duplicate messages
         const exists = prev.some((msg) => msg.id === messageId || (msg.content === content && msg.role === "user" && Date.now() - msg.timestamp.getTime() < 1000));
         if (exists) return prev;
-        return [...prev, userMessage];
+        
+        // Add message and sort by timestamp to maintain chronological order
+        const updated = [...prev, userMessage];
+        updated.sort((a, b) => {
+          const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+          // Tie-breaker: user before assistant if timestamps are identical
+          if (Math.abs(timeDiff) < 1) {
+            if (a.role === "user" && b.role === "assistant") return -1;
+            if (a.role === "assistant" && b.role === "user") return 1;
+          }
+          return timeDiff;
+        });
+        return updated;
       });
 
       // Send via WebSocket
       const success = wsSendMessage({
-        type: "message",
+        type: WebSocketMessageType.MESSAGE,
         content,
         session_id: targetId,
+        message_id: messageId, // Include message_id so backend can use it
       });
 
       return success;
@@ -261,7 +352,9 @@ export function WebSocketProvider({
   useEffect(() => {
     if (initialSessionId && initialSessionId !== sessionId) {
       console.log(`[WebSocketContext] Updating sessionId from prop: ${initialSessionId}`);
-      setSessionIdState(initialSessionId);
+      queueMicrotask(() => {
+        setSessionIdState(initialSessionId);
+      });
     }
   }, [initialSessionId]);
 

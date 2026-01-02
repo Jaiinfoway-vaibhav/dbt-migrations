@@ -23,7 +23,12 @@ import InfographicView from "@/components/studio/InfographicView";
 import SlideDeckView from "@/components/studio/SlideDeckView";
 import ShareModal from "@/components/studio/ShareModal";
 import DailyBriefing from "@/components/studio/DailyBriefing";
+import { MeetingsModal } from "@/components/chat/MeetingsModal";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
+import { SelectedTool, SelectedSubagent } from "@/components/studio/AgentBuilderExplorer";
+import { suggestTools, createAgentDirect } from "@/lib/api/agent-factory";
+import { useMCPServers } from "@/lib/hooks/use-mcp";
+import { getNangoProviderKey, useNangoConnections } from "@/lib/hooks/use-nango-connections";
 import {
     listSessions,
     createSession,
@@ -71,13 +76,75 @@ function KnowledgePageContent({
     const { isSignedIn, isLoaded, user } = useUser();
     const router = useRouter();
     const queryClient = useQueryClient();
+    const { data: mcpServers = [] } = useMCPServers();
+    const { data: nangoConnections = [] } = useNangoConnections();
 
+    // Mobile responsive state
+    const [isMobile, setIsMobile] = useState(false);
+    const [isTablet, setIsTablet] = useState(false);
+    const [showMobileSidebar, setShowMobileSidebar] = useState(false);
+    const [showMobileStudio, setShowMobileStudio] = useState(false);
+    
+    // Initialize widths based on screen size
+    const getInitialWidths = () => {
+        if (typeof window === 'undefined') return { sidebar: 320, studio: 384 };
+        const width = window.innerWidth;
+        const tablet = width >= 768 && width < 1024;
+        return tablet ? { sidebar: 240, studio: 290 } : { sidebar: 320, studio: 384 };
+    };
+    
     // Panel state
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
     const [isStudioCollapsed, setIsStudioCollapsed] = useState(false);
-    const [sidebarWidth, setSidebarWidth] = useState(320);
-    const [studioWidth, setStudioWidth] = useState(384);
-    const [sidebarMode, setSidebarMode] = useState<"sources" | "create-agent" | "agents">("sources");
+    const [sidebarWidth, setSidebarWidth] = useState(() => getInitialWidths().sidebar);
+    const [studioWidth, setStudioWidth] = useState(() => getInitialWidths().studio);
+    const [sidebarMode, setSidebarMode] = useState<"sources" | "create-agent" | "agents" | "conversations">("sources");
+    
+    // Detect screen size on mount and resize
+    useEffect(() => {
+        const checkScreenSize = () => {
+            const width = window.innerWidth;
+            const mobile = width < 768; // md breakpoint
+            const tablet = width >= 768 && width < 1024; // lg breakpoint
+            setIsMobile(mobile);
+            setIsTablet(tablet);
+            
+            // Adjust default widths for tablet sizes
+            if (tablet && !isResizingRef.current) {
+                // For tablet, use smaller default widths to ensure chat panel has space
+                // At 878px: 878 - 32 (padding) - 16 (gaps) = 830px available
+                // Target: sidebar 240px, chat 300px, studio 290px = 830px
+                if (sidebarMode === "sources") {
+                    if (sidebarWidth > 300) {
+                        setSidebarWidth(240);
+                    }
+                }
+                if (studioWidth > 320) {
+                    setStudioWidth(290);
+                }
+            } else if (!tablet && !mobile && !isResizingRef.current) {
+                // Reset to defaults on desktop
+                if (sidebarMode === "sources" && sidebarWidth < 280) {
+                    setSidebarWidth(320);
+                }
+                if (studioWidth < 320) {
+                    setStudioWidth(384);
+                }
+            }
+        };
+        
+        checkScreenSize();
+        window.addEventListener('resize', checkScreenSize);
+        return () => window.removeEventListener('resize', checkScreenSize);
+    }, [sidebarMode, sidebarWidth, studioWidth]);
+    
+    // Close mobile panels when switching modes
+    useEffect(() => {
+        if (isMobile) {
+            setShowMobileSidebar(false);
+            setShowMobileStudio(false);
+        }
+    }, [sidebarMode, isMobile]);
 
     // Modal view states
     const [showArchitecture, setShowArchitecture] = useState(false);
@@ -91,6 +158,7 @@ function KnowledgePageContent({
     const [showSlideDeck, setShowSlideDeck] = useState(false);
     const [showShareModal, setShowShareModal] = useState(false);
     const [showDailyBriefing, setShowDailyBriefing] = useState(false);
+    const [showMeetingsModal, setShowMeetingsModal] = useState(false);
 
     // Customization Modal
     const [showCustomization, setShowCustomization] = useState(false);
@@ -113,6 +181,31 @@ function KnowledgePageContent({
     const [uploadProgress, setUploadProgress] = useState<UploadProgress[]>([]);
     const [notebookTitle, setNotebookTitle] = useState("Knowledge Base");
 
+    // Agent Builder State
+    const [selectedTools, setSelectedTools] = useState<SelectedTool[]>([]);
+    const [selectedTool, setSelectedTool] = useState<SelectedTool | null>(null);
+    const [suggestedTools, setSuggestedTools] = useState<SelectedTool[]>([]);
+    const [selectedSubagents, setSelectedSubagents] = useState<Array<{
+        id: string;
+        name: string;
+        description: string;
+        system_prompt: string;
+        tools: SelectedTool[];
+    }>>([]);
+    const [chatMessages, setChatMessages] = useState<Array<{
+        id: string;
+        role: "user" | "assistant";
+        content: string;
+        timestamp: Date;
+        suggestedTools?: SelectedTool[];
+    }>>([]);
+    const [isProcessingChat, setIsProcessingChat] = useState(false);
+    const [suggestedAgentConfig, setSuggestedAgentConfig] = useState<{
+        agent_name?: string;
+        agent_description?: string;
+        system_prompt?: string;
+    } | null>(null);
+
     // Reset role and messages when switching to a normal session (not UUID)
     useEffect(() => {
         if (!currentSessionId) return;
@@ -131,6 +224,10 @@ function KnowledgePageContent({
         const loadConversation = async () => {
             if (!currentSessionId || !user?.id) {
                 console.log(`[loadConversation] Skipping: currentSessionId=${currentSessionId}, user.id=${user?.id}`);
+                // Clear messages if no session ID
+                if (!currentSessionId) {
+                    setConversationMessages([]);
+                }
                 return;
             }
             
@@ -138,11 +235,15 @@ function KnowledgePageContent({
             const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId);
             if (!isUUID) {
                 console.log(`[loadConversation] Not a UUID, skipping: ${currentSessionId}`);
+                // Clear conversation messages for non-UUID session IDs
+                setConversationMessages([]);
                 return; // Not a conversation ID, skip
             }
             
             console.log(`[loadConversation] 🔄 Loading conversation: ${currentSessionId} for user: ${user.id}`);
             setIsLoadingConversation(true);
+            // Clear previous messages while loading
+            setConversationMessages([]);
             try {
                 const res = await fetch(`http://localhost:8004/api/conversations/${currentSessionId}`, {
                     headers: { "X-User-Id": user.id }
@@ -603,13 +704,19 @@ function KnowledgePageContent({
             setSidebarWidth(expandedWidth);
         } else if (modeChanged && sidebarMode === "sources") {
             // When switching back to sources mode, restore the saved width or use default
+            // Adjust default based on screen size
+            const containerWidth = containerRef.current?.clientWidth || 1200;
+            const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
+            const defaultWidth = isTabletSize ? 240 : 320;
+            const maxWidth = isTabletSize ? 300 : 450;
+            
             if (savedSourcesWidthRef.current !== null && 
                 savedSourcesWidthRef.current >= 200 && 
-                savedSourcesWidthRef.current <= 450) {
+                savedSourcesWidthRef.current <= maxWidth) {
                 setSidebarWidth(savedSourcesWidthRef.current);
             } else {
-                // No saved width or invalid, use default
-                setSidebarWidth(320);
+                // No saved width or invalid, use default based on screen size
+                setSidebarWidth(defaultWidth);
             }
         }
     }, [sidebarMode, isStudioCollapsed, studioWidth]);
@@ -658,8 +765,11 @@ function KnowledgePageContent({
                 }
             } else {
                 // In sources mode, normal sidebar constraints
-                const minWidth = 200;
-                const maxWidth = 450;
+                // Adjust constraints based on screen size
+                const containerWidth = containerRef.current?.clientWidth || 1200;
+                const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
+                const minWidth = isTabletSize ? 200 : 200;
+                const maxWidth = isTabletSize ? 300 : 450; // Smaller max on tablet to leave room for chat
                 if (newWidth >= minWidth && newWidth <= maxWidth) {
                     setSidebarWidth(newWidth);
                 }
@@ -740,8 +850,12 @@ function KnowledgePageContent({
                 }
             } else {
                 // In sources mode, only resize studio panel
+                // Adjust constraints based on screen size
+                const isTabletSize = containerRect.width >= 768 && containerRect.width < 1024;
                 const newWidth = containerRect.right - mouseMoveEvent.clientX;
-                if (newWidth >= 250 && newWidth <= 500) {
+                const minWidth = isTabletSize ? 250 : 250;
+                const maxWidth = isTabletSize ? 320 : 500; // Smaller max on tablet to leave room for chat
+                if (newWidth >= minWidth && newWidth <= maxWidth) {
                     setStudioWidth(newWidth);
                 }
             }
@@ -809,56 +923,105 @@ function KnowledgePageContent({
                 onCreateNotebook={handleCreateNotebook}
                 onShare={() => setShowShareModal(true)}
                 onOpenBriefing={() => setShowDailyBriefing(true)}
+                onMeetings={() => setShowMeetingsModal(true)}
                 currentUserId={user?.id}
+                onMobileSidebarToggle={() => setShowMobileSidebar(!showMobileSidebar)}
+                onMobileStudioToggle={() => setShowMobileStudio(!showMobileStudio)}
+                showMobileSidebar={showMobileSidebar}
+                showMobileStudio={showMobileStudio}
                 onConversationSelect={async (conversationId) => {
                     console.log(`[Studio] Conversation selected from notification: ${conversationId}`);
                     // Verify access before switching
                     if (user?.id) {
                         try {
+                            console.log(`[Studio] 🔍 Verifying access for conversation: ${conversationId}, userId: ${user.id}`);
                             const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
                                 headers: { "X-User-Id": user.id }
                             });
+                            
+                            console.log(`[Studio] Access check response status: ${accessCheck.status}`);
+                            
                             if (accessCheck.ok) {
-                                console.log(`[Studio] Access verified, switching to conversation: ${conversationId}`);
+                                const conversationData = await accessCheck.json();
+                                console.log(`[Studio] ✅ Access verified, conversation data:`, {
+                                    id: conversationData.id,
+                                    title: conversationData.title,
+                                    messageCount: conversationData.messages?.length || 0
+                                });
+                                
+                                // Clear previous conversation messages and state
+                                setConversationMessages([]);
+                                setUserConversationRole(null);
+                                setIsLoadingConversation(true);
+                                
+                                // Set the new conversation ID - this will trigger loadConversation useEffect
+                                console.log(`[Studio] Setting currentSessionId to: ${conversationId}`);
                                 setCurrentSessionId(conversationId);
-                                // Update URL without reload
+                                
+                                // Call onSessionChange to ensure WebSocket connects
+                                console.log(`[Studio] Calling onSessionChange with: ${conversationId}`);
+                                onSessionChange(conversationId);
+                                
+                                // Update URL without reload to reflect the conversation
                                 router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
+                                
+                                console.log(`[Studio] ✅ Conversation switch initiated for: ${conversationId}`);
                             } else {
-                                console.warn(`[Studio] Access denied for conversation: ${conversationId}`);
+                                const errorText = await accessCheck.text();
+                                console.warn(`[Studio] ❌ Access denied for conversation ${conversationId}: ${accessCheck.status} - ${errorText}`);
+                                alert(`You don't have access to this conversation. ${errorText}`);
                             }
                         } catch (err) {
-                            console.error(`[Studio] Error verifying access:`, err);
+                            console.error(`[Studio] ❌ Error verifying access:`, err);
+                            alert(`Failed to load conversation. Please try again.`);
                         }
+                    } else {
+                        console.warn(`[Studio] ❌ No user ID available`);
                     }
                 }}
             />
 
-            <main className="flex-1 flex overflow-hidden p-4 gap-2 relative">
+            <main className="flex-1 flex flex-col md:flex-row overflow-hidden p-2 md:p-4 gap-2 relative">
+                {/* Mobile overlay for sidebar */}
+                {isMobile && showMobileSidebar && (
+                    <div 
+                        className="fixed inset-0 bg-black/50 z-40 md:hidden"
+                        onClick={() => setShowMobileSidebar(false)}
+                    />
+                )}
+
                 {/* Left Section - Sidebar + Chat (when visible) */}
-                <div className="flex-1 flex overflow-hidden min-w-0">
+                <div className={`flex-1 flex flex-col md:flex-row overflow-hidden min-w-0 ${isMobile && showMobileSidebar ? 'pointer-events-none' : ''}`}>
                     {/* Sidebar Section */}
                     {sidebarMode === "create-agent" || sidebarMode === "agents" ? (
                         // In create-agent/agents mode, sidebar takes 100% of parent width (flex: 1)
                         <motion.div
                             initial={{ flex: 0, width: sidebarWidth }}
                             animate={{
-                                flex: isSidebarCollapsed ? 0 : 1,
-                                width: isSidebarCollapsed ? 48 : "100%",
+                                flex: isMobile ? (showMobileSidebar ? 1 : 0) : (isSidebarCollapsed ? 0 : 1),
+                                width: isMobile 
+                                    ? (showMobileSidebar ? "100%" : "0") 
+                                    : (isSidebarCollapsed ? 48 : "100%"),
                             }}
                             transition={{
                                 duration: 0.3,
                                 ease: [0.4, 0, 0.2, 1],
                             }}
-                            className="flex items-stretch"
+                            className={`flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
                             style={{ 
-                                // flex: isSidebarCollapsed ? "0 0 48px" : "1 1 0%",
-                                minWidth: isSidebarCollapsed ? "48px" : "0",
+                                minWidth: isMobile ? (showMobileSidebar ? "100%" : "0") : (isSidebarCollapsed ? "48px" : "0"),
                             }}
                         >
                             <div className="flex-1 flex overflow-hidden">
                                 <Sidebar
-                                    isCollapsed={isSidebarCollapsed}
-                                    onToggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                                    isCollapsed={isMobile ? false : isSidebarCollapsed}
+                                    onToggle={() => {
+                                        if (isMobile) {
+                                            setShowMobileSidebar(false);
+                                        } else {
+                                            setIsSidebarCollapsed(!isSidebarCollapsed);
+                                        }
+                                    }}
                                     sources={sourcesForSidebar}
                                     isUploading={isUploading}
                                     onAddSource={() => setShowUploadModal(true)}
@@ -872,8 +1035,149 @@ function KnowledgePageContent({
                                     userId={user?.id || "user-123"}
                                     onAgentCreated={(agentId) => {
                                         console.log("Agent created:", agentId);
-                                        // Switch to agents mode after creation
-                                        setSidebarMode("agents");
+                                        // Keep in create-agent mode so user can configure knowledge base
+                                        // User can manually switch to agents mode when done
+                                        // setSidebarMode("agents");
+                                    }}
+                                    selectedTools={selectedTools}
+                                    onToolsChange={setSelectedTools}
+                                    selectedTool={selectedTool}
+                                    onToolSelect={setSelectedTool}
+                                    suggestedTools={suggestedTools}
+                                    selectedSubagents={selectedSubagents}
+                                    onSubagentsChange={setSelectedSubagents}
+                                    chatMessages={chatMessages}
+                                    onSendChatMessage={async (message: string) => {
+                                        // Add user message
+                                        const userMessage = {
+                                            id: Date.now().toString(),
+                                            role: "user" as const,
+                                            content: message,
+                                            timestamp: new Date(),
+                                        };
+                                        setChatMessages(prev => [...prev, userMessage]);
+                                        setIsProcessingChat(true);
+
+                                        try {
+                                            // Call backend API to get suggestions
+                                            const response = await suggestTools(
+                                                {
+                                                    description: message,
+                                                    conversation_history: chatMessages.map(m => ({
+                                                        role: m.role,
+                                                        content: m.content,
+                                                    })),
+                                                },
+                                                user?.id
+                                            );
+
+                                            // Log the response structure
+                                            console.log("🔧 [AgentBuilder] API Response Structure:", {
+                                                response: response,
+                                                suggested_tools_count: response.suggested_tools?.length || 0,
+                                                suggested_tools: response.suggested_tools,
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                            });
+
+                                            // Convert suggested tools to SelectedTool format
+                                            // Enrich with OAuth requirement from server metadata
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => {
+                                                // Find the server metadata to check if it requires OAuth
+                                                const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                
+                                                // Get OAuth provider key from server name
+                                                const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                
+                                                // Check actual connection status
+                                                const providerKey = getNangoProviderKey(tool.server);
+                                                const isConnected = providerKey ? nangoConnections.some(
+                                                    (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                ) : false;
+                                                
+                                                return {
+                                                    server: tool.server,
+                                                    toolName: tool.toolName,
+                                                    description: tool.description,
+                                                    inputSchema: tool.inputSchema,
+                                                    requiresOAuth: requiresOAuth,
+                                                    oauthProvider: oauthProvider,
+                                                    connected: isConnected,
+                                                };
+                                            });
+
+                                            console.log("🔧 [AgentBuilder] Converted Suggested Tools:", {
+                                                count: suggestedToolsList.length,
+                                                tools: suggestedToolsList.map(t => ({
+                                                    server: t.server,
+                                                    toolName: t.toolName,
+                                                    connected: t.connected,
+                                                })),
+                                            });
+
+                                            // Update suggested agent config
+                                            console.log("🔍 [Page] Setting suggestedAgentConfig:", {
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            setSuggestedAgentConfig({
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            
+                                            // Update suggested tools
+                                            setSuggestedTools(suggestedToolsList);
+                                            // Also add to selected tools
+                                            setSelectedTools(suggestedToolsList);
+
+                                            // Add assistant message
+                                            const assistantMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: response.message,
+                                                timestamp: new Date(),
+                                                suggestedTools: suggestedToolsList,
+                                            };
+                                            setChatMessages(prev => [...prev, assistantMessage]);
+                                        } catch (error) {
+                                            console.error("Failed to get suggestions:", error);
+                                            const errorMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: "Sorry, I couldn't generate suggestions. Please try again.",
+                                                timestamp: new Date(),
+                                            };
+                                            setChatMessages(prev => [...prev, errorMessage]);
+                                        } finally {
+                                            setIsProcessingChat(false);
+                                        }
+                                    }}
+                                    isProcessingChat={isProcessingChat}
+                                    onConversationSelect={async (conversationId) => {
+                                        console.log(`[Studio] Conversation selected from sidebar: ${conversationId}`);
+                                        if (user?.id) {
+                                            try {
+                                                const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                                                    headers: { "X-User-Id": user.id }
+                                                });
+                                                if (accessCheck.ok) {
+                                                    setConversationMessages([]);
+                                                    setUserConversationRole(null);
+                                                    setIsLoadingConversation(true);
+                                                    setCurrentSessionId(conversationId);
+                                                    onSessionChange(conversationId);
+                                                    router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
+                                                } else {
+                                                    alert("You don't have access to this conversation.");
+                                                }
+                                            } catch (err) {
+                                                console.error(`[Studio] Error loading conversation:`, err);
+                                                alert("Failed to load conversation. Please try again.");
+                                            }
+                                        }
                                     }}
                                 />
                             </div>
@@ -882,18 +1186,27 @@ function KnowledgePageContent({
                         // In sources mode, use fixed width
                         <motion.div
                             animate={{
-                                width: isSidebarCollapsed ? 48 : sidebarWidth,
+                                width: isMobile 
+                                    ? (showMobileSidebar ? "100%" : "0") 
+                                    : (isSidebarCollapsed ? 48 : Math.min(sidebarWidth, isTablet ? 300 : 450)),
                             }}
                             transition={{
                                 duration: 0.3,
                                 ease: [0.4, 0, 0.2, 1], // Custom easing for smooth animation
                             }}
-                            className="shrink-0 flex items-stretch"
+                            className={`shrink-0 flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
+                            style={{ maxWidth: isTablet && !isSidebarCollapsed ? '300px' : 'none' }}
                         >
                             <div className="flex-1 flex overflow-hidden">
                                 <Sidebar
-                                    isCollapsed={isSidebarCollapsed}
-                                    onToggle={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                                    isCollapsed={isMobile ? false : isSidebarCollapsed}
+                                    onToggle={() => {
+                                        if (isMobile) {
+                                            setShowMobileSidebar(false);
+                                        } else {
+                                            setIsSidebarCollapsed(!isSidebarCollapsed);
+                                        }
+                                    }}
                                     sources={sourcesForSidebar}
                                     isUploading={isUploading}
                                     onAddSource={() => setShowUploadModal(true)}
@@ -910,14 +1223,93 @@ function KnowledgePageContent({
                                         // Optionally switch back to sources mode or show agent details
                                         // setSidebarMode("sources");
                                     }}
+                                    selectedTools={selectedTools}
+                                    onToolsChange={setSelectedTools}
+                                    selectedTool={selectedTool}
+                                    onToolSelect={setSelectedTool}
+                                    suggestedTools={suggestedTools}
+                                    selectedSubagents={selectedSubagents}
+                                    onSubagentsChange={setSelectedSubagents}
+                                    chatMessages={chatMessages}
+                                    onSendChatMessage={async (message: string) => {
+                                        // Add user message
+                                        const userMessage = {
+                                            id: Date.now().toString(),
+                                            role: "user" as const,
+                                            content: message,
+                                            timestamp: new Date(),
+                                        };
+                                        setChatMessages((prev) => [...prev, userMessage]);
+                                        setIsProcessingChat(true);
+                                        try {
+                                            const response = await suggestTools(
+                                                { description: message, conversation_history: chatMessages.map(m => ({ role: m.role, content: m.content })) },
+                                                user?.id || "user-123"
+                                            );
+                                            console.log("🔍 [Page] Setting suggestedAgentConfig:", {
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            setSuggestedAgentConfig({
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            // Convert suggested tools to SelectedTool format
+                                            // Enrich with OAuth requirement from server metadata
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => {
+                                                // Find the server metadata to check if it requires OAuth
+                                                const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                
+                                                // Get OAuth provider key from server name
+                                                const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                
+                                                // Check actual connection status
+                                                const providerKey = getNangoProviderKey(tool.server);
+                                                const isConnected = providerKey ? nangoConnections.some(
+                                                    (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                ) : false;
+                                                
+                                                return {
+                                                    server: tool.server,
+                                                    toolName: tool.toolName,
+                                                    description: tool.description,
+                                                    inputSchema: tool.inputSchema,
+                                                    requiresOAuth: requiresOAuth,
+                                                    oauthProvider: oauthProvider,
+                                                    connected: isConnected,
+                                                };
+                                            });
+                                            setSuggestedTools(suggestedToolsList);
+                                            setSelectedTools(suggestedToolsList);
+                                            setChatMessages((prev) => [
+                                                ...prev,
+                                                {
+                                                    id: (Date.now() + 1).toString(),
+                                                    role: "assistant" as const,
+                                                    content: response.message || "I've analyzed your requirements and suggest the following tools for your agent:",
+                                                    timestamp: new Date(),
+                                                    suggestedTools: suggestedToolsList,
+                                                },
+                                            ]);
+                                        } catch (error) {
+                                            console.error("Failed to suggest tools:", error);
+                                            setChatMessages((prev) => [...prev, { id: (Date.now() + 1).toString(), role: "assistant" as const, content: "Sorry, I couldn't suggest tools at this moment.", timestamp: new Date() }]);
+                                        } finally {
+                                            setIsProcessingChat(false);
+                                        }
+                                    }}
+                                    isProcessingChat={isProcessingChat}
                                 />
                             </div>
                         </motion.div>
                     )}
 
                     {/* Resize handle between sidebar and chat (only in sources mode) - centered in gap */}
-                    {!isSidebarCollapsed && sidebarMode === "sources" && (
-                        <div className="flex items-center justify-center shrink-0 w-4">
+                    {!isSidebarCollapsed && sidebarMode === "sources" && !isMobile && (
+                        <div className="hidden md:flex items-center justify-center shrink-0 w-4">
                             <ResizeHandle onMouseDown={startResizingSidebar} />
                         </div>
                     )}
@@ -933,46 +1325,99 @@ function KnowledgePageContent({
                                     duration: 0.3,
                                     ease: [0.4, 0, 0.2, 1],
                                 }}
-                                className="flex flex-col min-w-0"
+                                className={`flex flex-col min-w-0 ${isMobile && showMobileSidebar ? 'hidden' : ''}`}
+                                style={{ 
+                                    minWidth: isTablet ? '280px' : '300px',
+                                    flex: '1 1 0%',
+                                    maxWidth: isTablet ? 'none' : 'none'
+                                }}
                             >
                                 <div className="flex-1 bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col">
-                                    <ChatPanel
-                                        hasSources={hasSources}
-                                        onUploadClick={() => setShowUploadModal(true)}
-                                        onShareClick={() => setShowShareModal(true)}
-                                        isUploading={isUploading}
-                                        stats={stats}
-                                        messages={
+                                    {isLoadingConversation ? (
+                                        <div className="flex-1 flex items-center justify-center p-8">
+                                            <div className="text-center space-y-4">
+                                                <div className="w-12 h-12 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin mx-auto"></div>
+                                                <div>
+                                                    <p className="text-sm font-medium text-gray-700">Loading conversation...</p>
+                                                    <p className="text-xs text-gray-500 mt-1">Please wait while we fetch the messages</p>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <ChatPanel
+                                            hasSources={hasSources}
+                                            onUploadClick={() => setShowUploadModal(true)}
+                                            onShareClick={() => setShowShareModal(true)}
+                                            isUploading={isUploading}
+                                            stats={stats}
+                                            sessionId={currentSessionId || undefined}
+                                            messages={
                                             // For shared conversations (UUID), merge conversation messages with WebSocket messages
                                             // For regular sessions, let WebSocket handle messages
                                             (() => {
                                                 const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId || "");
-                                                console.log(`[ChatPanel messages] isUUID=${isUUID}, conversationMessages.length=${conversationMessages.length}, wsMessages.length=${wsContext?.messages?.length || 0}`);
+                                                const wsMessages = wsContext?.messages || [];
+                                                console.log(`[ChatPanel messages] currentSessionId=${currentSessionId}, isUUID=${isUUID}, conversationMessages.length=${conversationMessages.length}, wsMessages.length=${wsMessages.length}, isLoadingConversation=${isLoadingConversation}`);
                                                 
-                                                if (isUUID && conversationMessages.length > 0) {
-                                                    // Merge: use conversation messages as base, then add any new WebSocket messages
-                                                    const wsMessages = wsContext?.messages || [];
+                                                // For UUID conversations (shared), always merge conversation messages with WebSocket messages
+                                                if (isUUID) {
+                                                    // Start with conversation messages (loaded from API)
                                                     const merged = [...conversationMessages];
                                                     
                                                     console.log(`[ChatPanel messages] Merging ${conversationMessages.length} conversation messages with ${wsMessages.length} WebSocket messages`);
                                                     
                                                     // Add WebSocket messages that aren't already in conversation messages
+                                                    // This includes messages from other users in real-time
                                                     wsMessages.forEach((wsMsg) => {
-                                                        if (!merged.find((m) => m.id === wsMsg.id)) {
+                                                        // Check if message already exists by ID or by content + timestamp (for deduplication)
+                                                        const exists = merged.find((m) => {
+                                                            // Exact ID match
+                                                            if (m.id === wsMsg.id) return true;
+                                                            // Content + role + timestamp match (within 1 second) for deduplication
+                                                            if (m.content === wsMsg.content && 
+                                                                m.role === wsMsg.role && 
+                                                                wsMsg.timestamp) {
+                                                                const timeDiff = Math.abs(m.timestamp.getTime() - wsMsg.timestamp.getTime());
+                                                                if (timeDiff < 1000) return true;
+                                                            }
+                                                            return false;
+                                                        });
+                                                        
+                                                        if (!exists) {
                                                             merged.push({
                                                                 id: wsMsg.id,
                                                                 role: wsMsg.role,
                                                                 content: wsMsg.content,
                                                                 timestamp: wsMsg.timestamp,
                                                                 sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg.metadata.sources : [],
-                                                                metadata: wsMsg.metadata || {}
+                                                                metadata: {
+                                                                    ...wsMsg.metadata,
+                                                                    // Preserve user_id to identify who sent the message
+                                                                    userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId,
+                                                                }
                                                             });
+                                                            console.log(`[ChatPanel messages] Added WebSocket message from ${wsMsg.role}: ${wsMsg.content.substring(0, 50)}...`);
                                                         }
                                                     });
                                                     
-                                                    // Sort by timestamp
-                                                    merged.sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
-                                                    console.log(`[ChatPanel messages] ✅ Returning ${merged.length} merged messages`);
+                                                    // Sort by timestamp to maintain chronological order
+                                                    // If timestamps are identical, ensure user messages come before assistant responses
+                                                    merged.sort((a, b) => {
+                                                        const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+                                                        // If timestamps are identical (within 1ms), maintain logical order: user before assistant
+                                                        if (Math.abs(timeDiff) < 1) {
+                                                            if (a.role === "user" && b.role === "assistant") return -1;
+                                                            if (a.role === "assistant" && b.role === "user") return 1;
+                                                        }
+                                                        return timeDiff;
+                                                    });
+                                                    console.log(`[ChatPanel messages] ✅ Returning ${merged.length} merged messages (sorted by timestamp)`);
+                                                    console.log(`[ChatPanel messages] Message order:`, merged.map(m => ({
+                                                        role: m.role,
+                                                        timestamp: m.timestamp.toISOString(),
+                                                        content: m.content.substring(0, 30)
+                                                    })));
+                                                    // Always return the merged array, even if empty - this ensures ChatPanel displays
                                                     return merged;
                                                 }
                                                 // For regular sessions, let WebSocket handle it (undefined = use WebSocket)
@@ -980,12 +1425,13 @@ function KnowledgePageContent({
                                                 return undefined;
                                             })()
                                         }
-                                        readOnly={(() => {
-                                            const readOnlyValue = userConversationRole === "viewer";
-                                            console.log(`[ChatPanel readOnly] userConversationRole=${userConversationRole}, readOnly=${readOnlyValue}`);
-                                            return readOnlyValue;
-                                        })()}
-                                    />
+                                            readOnly={(() => {
+                                                const readOnlyValue = userConversationRole === "viewer";
+                                                console.log(`[ChatPanel readOnly] userConversationRole=${userConversationRole}, readOnly=${readOnlyValue}`);
+                                                return readOnlyValue;
+                                            })()}
+                                        />
+                                    )}
                                 </div>
                             </motion.div>
                         )}
@@ -993,23 +1439,40 @@ function KnowledgePageContent({
                 </div>
 
                 {/* Resize handle between left section and studio (centered in gap) */}
-                {!isStudioCollapsed && (
-                    <div className="flex items-center justify-center shrink-0 w-0">
+                {!isStudioCollapsed && !isMobile && (
+                    <div className="hidden md:flex items-center justify-center shrink-0 w-0">
                         <ResizeHandle onMouseDown={startResizingStudio} />
                     </div>
+                )}
+
+                {/* Mobile overlay for studio */}
+                {isMobile && showMobileStudio && (
+                    <div 
+                        className="fixed inset-0 bg-black/50 z-40 md:hidden"
+                        onClick={() => setShowMobileStudio(false)}
+                    />
                 )}
 
                 {/* Studio Section - Fixed on the right, doesn't move during animation */}
                 <div
                     style={{ 
-                        width: isStudioCollapsed ? "48px" : `${studioWidth}px`,
+                        width: isMobile 
+                            ? (showMobileStudio ? "100%" : "0") 
+                            : (isStudioCollapsed ? "48px" : `${Math.min(studioWidth, isTablet ? 320 : 500)}px`),
+                        maxWidth: isTablet && !isStudioCollapsed ? '320px' : 'none'
                     }}
-                    className="shrink-0 flex items-stretch transition-all duration-75"
+                    className={`shrink-0 flex items-stretch transition-all duration-75 ${isMobile ? (showMobileStudio ? 'fixed inset-y-0 right-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
                 >
                     <div className="flex-1 flex overflow-hidden">
                         <StudioPanel
-                            isCollapsed={isStudioCollapsed}
-                            onToggle={() => setIsStudioCollapsed(!isStudioCollapsed)}
+                            isCollapsed={isMobile ? false : isStudioCollapsed}
+                            onToggle={() => {
+                                if (isMobile) {
+                                    setShowMobileStudio(false);
+                                } else {
+                                    setIsStudioCollapsed(!isStudioCollapsed);
+                                }
+                            }}
                             onNoteClick={(viewName: string) => {
                                 if (viewName === 'Architecture') setShowArchitecture(true);
                                 if (viewName === 'Flashcards') setShowFlashcards(true);
@@ -1028,6 +1491,18 @@ function KnowledgePageContent({
                                 const rootContext = nodeData?.rootLabel || 'the knowledge base';
                                 const query = `Discuss what these sources say about ${nodeLabel}, in the larger context of ${rootContext}.`;
                                 handleQuery(query);
+                            }}
+                            sidebarMode={sidebarMode}
+                            selectedTool={selectedTool}
+                            selectedTools={selectedTools}
+                            selectedSubagents={selectedSubagents}
+                            onToolSelect={setSelectedTool}
+                            suggestedAgentConfig={suggestedAgentConfig}
+                            onAgentCreated={(agentId) => {
+                                console.log("Agent created:", agentId);
+                                // Keep in create-agent mode so user can configure knowledge base
+                                // User can manually switch to agents mode when done
+                                // setSidebarMode("agents");
                             }}
                         />
                     </div>
@@ -1050,35 +1525,41 @@ function KnowledgePageContent({
             )}
 
             {showFlashcards && (
-                <div className="fixed inset-0 z-[300] bg-white animate-in zoom-in-95 duration-300">
-                    <div className="absolute top-6 right-6 z-[310]">
-                        <button onClick={() => setShowFlashcards(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors">
-                            <Icons.Minimize2 size={24} />
+                <div className="fixed inset-0 z-[300] bg-white animate-in zoom-in-95 duration-300 overflow-y-auto">
+                    <div className="absolute top-4 right-4 md:top-6 md:right-6 z-[310]">
+                        <button onClick={() => setShowFlashcards(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors touch-manipulation">
+                            <Icons.Minimize2 size={20} className="md:w-6 md:h-6" />
                         </button>
                     </div>
-                    <FlashcardsView isModal={true} />
+                    <div className="p-4 md:p-6">
+                        <FlashcardsView isModal={true} />
+                    </div>
                 </div>
             )}
 
             {showReport && (
-                <div className="fixed inset-0 z-[300] bg-white animate-in zoom-in-95 duration-300">
-                    <div className="absolute top-6 right-6 z-[310]">
-                        <button onClick={() => setShowReport(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors">
-                            <Icons.Minimize2 size={24} />
+                <div className="fixed inset-0 z-[300] bg-white animate-in zoom-in-95 duration-300 overflow-y-auto">
+                    <div className="absolute top-4 right-4 md:top-6 md:right-6 z-[310]">
+                        <button onClick={() => setShowReport(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors touch-manipulation">
+                            <Icons.Minimize2 size={20} className="md:w-6 md:h-6" />
                         </button>
                     </div>
-                    <ReportView isModal={true} />
+                    <div className="p-4 md:p-6">
+                        <ReportView isModal={true} />
+                    </div>
                 </div>
             )}
 
             {showQuiz && (
-                <div className="fixed inset-0 z-[300] bg-white animate-in zoom-in-95 duration-300">
-                    <div className="absolute top-6 right-6 z-[310]">
-                        <button onClick={() => setShowQuiz(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors">
-                            <Icons.Minimize2 size={24} />
+                <div className="fixed inset-0 z-[300] bg-white animate-in zoom-in-95 duration-300 overflow-y-auto">
+                    <div className="absolute top-4 right-4 md:top-6 md:right-6 z-[310]">
+                        <button onClick={() => setShowQuiz(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-full transition-colors touch-manipulation">
+                            <Icons.Minimize2 size={20} className="md:w-6 md:h-6" />
                         </button>
                     </div>
-                    <QuizView isModal={true} />
+                    <div className="p-4 md:p-6">
+                        <QuizView isModal={true} />
+                    </div>
                 </div>
             )}
 
@@ -1120,6 +1601,19 @@ function KnowledgePageContent({
                     onClose={() => setShowShareModal(false)}
                     conversationId={currentSessionId || wsContext.sessionId || undefined}
                     currentUserId={user?.id}
+                    onConversationCreated={(newConversationId) => {
+                        console.log(`[Studio] ShareModal created conversation: ${newConversationId}, switching session`);
+                        // Switch User A to the new UUID conversation when sharing
+                        setCurrentSessionId(newConversationId);
+                        onSessionChange(newConversationId);
+                    }}
+                />
+            )}
+
+            {showMeetingsModal && (
+                <MeetingsModal
+                    isOpen={showMeetingsModal}
+                    onClose={() => setShowMeetingsModal(false)}
                 />
             )}
 
@@ -1157,93 +1651,109 @@ export default function KnowledgePage() {
     useEffect(() => {
         if (!isLoaded || !isSignedIn || !user) return;
         
-        let lastUrl = window.location.href;
+        let lastConversationId: string | null = null;
         
         const checkUrlParams = () => {
-            const currentUrl = window.location.href;
-            if (currentUrl === lastUrl) return; // No change
-            lastUrl = currentUrl;
-            
             const urlParams = new URLSearchParams(window.location.search);
             const conversationId = urlParams.get('conversationId');
             
             // Only update if conversationId changed and is different from current
-            if (conversationId && conversationId !== currentSessionId) {
-                console.log(`[Studio] 🔄 URL changed, loading conversation: ${conversationId}`);
+            if (conversationId && conversationId !== lastConversationId && conversationId !== currentSessionId) {
+                lastConversationId = conversationId;
+                console.log(`[Studio] 🔄 URL conversationId detected: ${conversationId}, currentSessionId: ${currentSessionId}`);
                 const loadFromUrl = async () => {
                     try {
+                        console.log(`[Studio] 🔍 Checking access for conversation from URL: ${conversationId}, userId: ${user.id}`);
                         const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
                             headers: { "X-User-Id": user.id }
                         });
                         if (accessCheck.ok) {
-                            console.log(`[Studio] ✅ Access granted, switching to conversation: ${conversationId}`);
+                            const conversationData = await accessCheck.json();
+                            console.log(`[Studio] ✅ Access granted, loading conversation from URL: ${conversationId}`, {
+                                id: conversationData.id,
+                                title: conversationData.title,
+                                messageCount: conversationData.messages?.length || 0
+                            });
+                            // Set the conversation ID - inner component will handle loading messages
                             setCurrentSessionId(conversationId);
                         } else {
-                            console.warn(`[Studio] ❌ Access denied for conversation ${conversationId}`);
+                            const errorText = await accessCheck.text();
+                            console.warn(`[Studio] ❌ Access denied for conversation ${conversationId}: ${accessCheck.status} - ${errorText}`);
                         }
                     } catch (err) {
                         console.error(`[Studio] ❌ Error checking conversation access:`, err);
                     }
                 };
                 loadFromUrl();
+            } else if (!conversationId && lastConversationId) {
+                // ConversationId was removed from URL - reset
+                lastConversationId = null;
+                console.log(`[Studio] ConversationId removed from URL, resetting session`);
             }
         };
         
         // Check immediately
         checkUrlParams();
         
-        // Poll for URL changes every 500ms (only when on /studio page)
+        // Poll for URL changes every 300ms (only when on /studio page)
         const interval = setInterval(() => {
             if (window.location.pathname === '/studio') {
                 checkUrlParams();
             }
-        }, 500);
+        }, 300);
         
-        // Also listen for popstate (back/forward)
+        // Also listen for popstate (back/forward) and pushstate (programmatic navigation)
         window.addEventListener('popstate', checkUrlParams);
+        
+        // Override pushState to detect programmatic navigation
+        const originalPushState = history.pushState;
+        history.pushState = function(...args) {
+            originalPushState.apply(history, args);
+            setTimeout(checkUrlParams, 100);
+        };
         
         return () => {
             clearInterval(interval);
             window.removeEventListener('popstate', checkUrlParams);
+            history.pushState = originalPushState;
         };
     }, [isLoaded, isSignedIn, user, currentSessionId]);
 
     // Initialize session from database or generate new one
     useEffect(() => {
         const initSession = async () => {
-            if (!isLoaded || !isSignedIn || !user) return;
+            if (!isLoaded || !isSignedIn || !user || isInitialized) return;
 
             const userId = user.id;
 
             try {
-                // Check if conversationId is in URL params (ONLY from explicit notification click)
-                // This is the ONLY way conversations should be loaded - never auto-load from WebSocket
+                // Check if conversationId is in URL params (from notification click)
                 const urlParams = new URLSearchParams(window.location.search);
                 const conversationId = urlParams.get('conversationId');
                 
-                console.log(`[Studio] Initializing session. URL conversationId: ${conversationId}, currentSessionId: ${currentSessionId}`);
+                console.log(`[Studio] Initializing session. URL conversationId: ${conversationId}`);
                 
                 if (conversationId) {
-                    // User explicitly clicked a notification - load this conversation
-                    // Verify user has access before loading
+                    // User clicked a notification - load this conversation
                     try {
                         console.log(`[Studio] 🔍 Checking access for conversation: ${conversationId}, userId: ${userId}`);
                         const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
                             headers: { "X-User-Id": userId }
                         });
                         if (accessCheck.ok) {
-                            console.log(`[Studio] ✅ Access granted, setting conversation: ${conversationId}`);
+                            console.log(`[Studio] ✅ Access granted, loading conversation: ${conversationId}`);
                             setCurrentSessionId(conversationId);
                             setIsInitialized(true);
-                            console.log(`[Studio] ✅ Session initialized with conversationId: ${conversationId}`);
                             return;
                         } else {
                             const errorText = await accessCheck.text();
-                            console.warn(`[Studio] ❌ Access denied for conversation ${conversationId}: ${accessCheck.status} - ${errorText}`);
+                            console.warn(`[Studio] ❌ Access denied: ${accessCheck.status} - ${errorText}`);
+                            alert(`You don't have access to this conversation.`);
                             // Fall through to create new session
                         }
                     } catch (err) {
-                        console.error(`[Studio] ❌ Error checking conversation access:`, err);
+                        console.error(`[Studio] ❌ Error checking access:`, err);
+                        alert(`Failed to load conversation. Please try again.`);
                         // Fall through to create new session
                     }
                 }

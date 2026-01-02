@@ -49,7 +49,7 @@ export default function PublicChatPage() {
                 }
                 const data = await res.json();
                 setConversation(data);
-            } catch (err) {
+            } catch (_err) {
                 setError("Failed to load conversation. It may not exist or is no longer public.");
             } finally {
                 setLoading(false);

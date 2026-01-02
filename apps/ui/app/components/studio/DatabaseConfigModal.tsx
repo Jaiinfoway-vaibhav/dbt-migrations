@@ -28,7 +28,7 @@ const DatabaseConfigModal: FC<DatabaseConfigModalProps> = ({
     const defaultConfig: DatabaseConfig = {
         db_type: "postgresql",
         host: "localhost",
-        port: 5432,
+        port: 5433,
         database: "",
         user: "",
         password: "",
@@ -80,10 +80,11 @@ const DatabaseConfigModal: FC<DatabaseConfigModalProps> = ({
     const configKey = `${isOpen}-${existingConfig?.configured}-${sessionId}`;
     useEffect(() => {
         if (isOpen) {
-            setConfig(getInitialConfig());
-            saveMutation.reset();
+            queueMicrotask(() => {
+                setConfig(getInitialConfig());
+                saveMutation.reset();
+            });
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [configKey]);
 
     const handleTestConnection = async () => {

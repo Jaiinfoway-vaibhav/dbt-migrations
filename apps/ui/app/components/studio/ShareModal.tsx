@@ -24,6 +24,7 @@ interface ShareModalProps {
     conversationId?: string;
     shareToken?: string;
     currentUserId?: string;
+    onConversationCreated?: (conversationId: string) => void; // Callback when a new conversation is created
 }
 
 const ShareModal: FC<ShareModalProps> = ({
@@ -31,7 +32,8 @@ const ShareModal: FC<ShareModalProps> = ({
     onClose,
     conversationId,
     shareToken: initialShareToken,
-    currentUserId
+    currentUserId,
+    onConversationCreated
 }) => {
     const [shareToken, setShareToken] = useState(initialShareToken || "");
     const [loading, setLoading] = useState(false);
@@ -107,6 +109,13 @@ const ShareModal: FC<ShareModalProps> = ({
                 console.log("Created conversation with ID:", convId);
                 setActualConversationId(convId);
                 await fetchCollaborators(convId);
+                
+                // CRITICAL: Notify parent to switch to this conversation ID
+                // This ensures User A switches from session-* to UUID when sharing
+                if (onConversationCreated) {
+                    console.log(`[ShareModal] Notifying parent to switch to conversation: ${convId}`);
+                    onConversationCreated(convId);
+                }
             } else {
                 const errorData = await res.json().catch(() => ({ detail: "Failed to create conversation" }));
                 const errorMsg = errorData.detail || errorData.message || JSON.stringify(errorData);
@@ -225,7 +234,6 @@ const ShareModal: FC<ShareModalProps> = ({
                 throw new Error(errorData.detail || errorData.message || "Failed to add collaborator");
             }
 
-            const responseData = await res.json().catch(() => ({}));
             
             setNewCollaboratorId("");
             setSearchQuery("");
@@ -303,27 +311,27 @@ const ShareModal: FC<ShareModalProps> = ({
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-            <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 md:p-4">
+            <div className="bg-white rounded-xl md:rounded-2xl w-full max-w-md max-h-[90vh] md:max-h-[85vh] shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200 flex flex-col">
 
                 {/* Header */}
-                <div className="p-4 border-b border-gray-100 flex items-center justify-between">
-                    <h2 className="text-lg font-semibold text-gray-900">Share Conversation</h2>
-                    <button onClick={onClose} className="p-1 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
+                <div className="p-3 md:p-4 border-b border-gray-100 flex items-center justify-between shrink-0">
+                    <h2 className="text-base md:text-lg font-semibold text-gray-900">Share Conversation</h2>
+                    <button onClick={onClose} className="p-1 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation">
                         <X size={20} />
                     </button>
                 </div>
 
                 {/* Content */}
-                <div className="p-6 space-y-6">
+                <div className="p-4 md:p-6 space-y-4 md:space-y-6 overflow-y-auto flex-1 min-h-0">
 
-                    <div className="flex items-start gap-4 p-4 bg-purple-50 rounded-xl border border-purple-100">
-                        <div className="w-10 h-10 bg-white rounded-lg flex items-center justify-center text-purple-600 shadow-sm shrink-0">
-                            <Globe size={20} />
+                    <div className="flex items-start gap-3 md:gap-4 p-3 md:p-4 bg-purple-50 rounded-lg md:rounded-xl border border-purple-100">
+                        <div className="w-8 h-8 md:w-10 md:h-10 bg-white rounded-lg flex items-center justify-center text-purple-600 shadow-sm shrink-0">
+                            <Globe size={18} className="md:w-5 md:h-5" />
                         </div>
-                        <div>
-                            <h3 className="font-medium text-gray-900">Public Link</h3>
-                            <p className="text-sm text-gray-500 mt-1">
+                        <div className="min-w-0 flex-1">
+                            <h3 className="font-medium text-sm md:text-base text-gray-900">Public Link</h3>
+                            <p className="text-xs md:text-sm text-gray-500 mt-1">
                                 Anyone with the link can view this conversation.
                             </p>
                         </div>
@@ -347,9 +355,9 @@ const ShareModal: FC<ShareModalProps> = ({
                             <button
                                 onClick={handlePublish}
                                 disabled={loading || !actualConversationId}
-                                className="flex items-center gap-2 px-6 py-3 bg-purple-600 hover:bg-purple-700 text-white font-medium rounded-xl transition-all shadow-lg shadow-purple-200 disabled:opacity-70 disabled:cursor-not-allowed"
+                                className="flex items-center justify-center gap-2 px-4 md:px-6 py-2.5 md:py-3 bg-purple-600 hover:bg-purple-700 text-white text-sm md:text-base font-medium rounded-lg md:rounded-xl transition-all shadow-lg shadow-purple-200 disabled:opacity-70 disabled:cursor-not-allowed touch-manipulation w-full"
                             >
-                                {loading ? <Loader2 className="animate-spin" /> : <LinkIcon size={18} />}
+                                {loading ? <Loader2 className="animate-spin" size={18} /> : <LinkIcon size={18} />}
                                 <span>Create Public Link</span>
                             </button>
                         </div>
@@ -363,14 +371,14 @@ const ShareModal: FC<ShareModalProps> = ({
                                     type="text"
                                     value={shareUrl}
                                     readOnly
-                                    className="flex-1 bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-600 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+                                    className="flex-1 bg-gray-50 border border-gray-200 rounded-lg md:rounded-xl px-3 md:px-4 py-2 md:py-3 text-xs md:text-sm text-gray-600 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
                                 />
                                 <button
                                     onClick={copyToClipboard}
-                                    className="p-3 bg-white border border-gray-200 hover:bg-gray-50 rounded-xl text-gray-500 transition-colors shadow-sm"
+                                    className="p-2 md:p-3 bg-white border border-gray-200 hover:bg-gray-50 rounded-lg md:rounded-xl text-gray-500 transition-colors shadow-sm touch-manipulation"
                                     title="Copy to clipboard"
                                 >
-                                    {copied ? <Check size={18} className="text-green-600" /> : <Copy size={18} />}
+                                    {copied ? <Check size={16} className="md:w-[18px] md:h-[18px] text-green-600" /> : <Copy size={16} className="md:w-[18px] md:h-[18px]" />}
                                 </button>
                             </div>
                             <p className="text-xs text-center text-gray-400">
@@ -410,13 +418,13 @@ const ShareModal: FC<ShareModalProps> = ({
                                                 // Delay to allow click on search results
                                                 setTimeout(() => setShowSearchResults(false), 200);
                                             }}
-                                            className="w-full bg-white border border-gray-200 rounded-xl pl-10 pr-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500/20"
+                                            className="w-full bg-white border border-gray-200 rounded-lg md:rounded-xl pl-9 md:pl-10 pr-3 py-2 text-xs md:text-sm outline-none focus:ring-2 focus:ring-purple-500/20"
                                         />
                                     </div>
                                     
                                     {/* Search Results Dropdown */}
                                     {showSearchResults && searchResults.length > 0 && (
-                                        <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg max-h-60 overflow-y-auto">
+                                        <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg md:rounded-xl shadow-lg max-h-48 md:max-h-60 overflow-y-auto">
                                             {searchResults.map((user) => (
                                                 <div
                                                     key={user.id}
@@ -448,7 +456,7 @@ const ShareModal: FC<ShareModalProps> = ({
                                 <select
                                     value={newCollaboratorRole}
                                     onChange={(e) => setNewCollaboratorRole(e.target.value as "view" | "collaborate")}
-                                    className="bg-gray-50 border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-purple-500/20"
+                                    className="text-xs md:text-sm px-2 md:px-3 py-2 border border-gray-200 rounded-lg md:rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-purple-500/20 touch-manipulation"
                                 >
                                     <option value="view">View</option>
                                     <option value="collaborate">Collaborate</option>
@@ -456,13 +464,13 @@ const ShareModal: FC<ShareModalProps> = ({
                                 <button
                                     onClick={handleAddCollaborator}
                                     disabled={inviteLoading || !newCollaboratorId.trim()}
-                                    className="p-2 bg-black text-white rounded-xl hover:bg-gray-800 transition-colors disabled:opacity-50"
+                                    className="p-2 md:p-2.5 bg-black text-white rounded-lg md:rounded-xl hover:bg-gray-800 transition-colors disabled:opacity-50 touch-manipulation shrink-0"
                                 >
-                                    {inviteLoading ? <Loader2 size={18} className="animate-spin" /> : <UserPlus size={18} />}
+                                    {inviteLoading ? <Loader2 size={16} className="md:w-[18px] md:h-[18px] animate-spin" /> : <UserPlus size={16} className="md:w-[18px] md:h-[18px]" />}
                                 </button>
                             </div>
                             <p className="text-[10px] text-gray-400 px-1">
-                                Search by name or email. Users with "View" can only read, "Collaborate" can extend the chat.
+                                Search by name or email. Users with &apos;View&quot; can only read, &quot;Collaborate&quot; can extend the chat.
                             </p>
                         </div>
 
@@ -491,7 +499,7 @@ const ShareModal: FC<ShareModalProps> = ({
                                         </div>
                                         <button
                                             onClick={() => handleRemoveCollaborator(collab.user_id)}
-                                            className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all"
+                                            className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all touch-manipulation shrink-0"
                                             title="Remove access"
                                         >
                                             <Trash2 size={14} />

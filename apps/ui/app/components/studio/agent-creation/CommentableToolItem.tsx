@@ -63,7 +63,7 @@ export const CommentableToolItem: FC<CommentableToolItemProps> = ({
 
             {/* Tool content */}
             <div
-                className={`px-3 py-2.5 rounded-lg border transition-colors ${
+                className={`px-2 md:px-3 py-2 md:py-2.5 rounded-lg border transition-colors ${
                     isHighlighted
                         ? "bg-blue-50 border-blue-200"
                         : isHovered
@@ -71,15 +71,15 @@ export const CommentableToolItem: FC<CommentableToolItemProps> = ({
                         : "bg-white border-gray-100"
                 }`}
             >
-                <div className="flex items-start gap-2">
-                    <div className="p-1 bg-blue-100 rounded mt-0.5">
-                        <Wrench size={14} className="text-blue-600" />
+                <div className="flex items-start gap-1.5 md:gap-2">
+                    <div className="p-0.5 md:p-1 bg-blue-100 rounded mt-0.5 shrink-0">
+                        <Wrench size={12} className="md:w-[14px] md:h-[14px] text-blue-600" />
                     </div>
                     <div className="flex-1 min-w-0">
-                        <div className="font-medium text-sm text-gray-900">{tool.name}</div>
-                        <div className="text-xs text-gray-600 mt-0.5">{tool.description}</div>
+                        <div className="font-medium text-xs md:text-sm text-gray-900 truncate">{tool.name}</div>
+                        <div className="text-[11px] md:text-xs text-gray-600 mt-0.5 line-clamp-2 break-words">{tool.description}</div>
                         {tool.justification && (
-                            <div className="text-xs text-gray-500 mt-1 italic">
+                            <div className="text-[10px] md:text-xs text-gray-500 mt-1 italic line-clamp-2 break-words">
                                 {tool.justification}
                             </div>
                         )}

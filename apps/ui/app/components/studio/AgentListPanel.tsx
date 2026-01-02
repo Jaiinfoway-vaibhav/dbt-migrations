@@ -8,16 +8,14 @@ import {
     AlertCircle,
     CheckCircle2,
     XCircle,
-    Copy,
-    ExternalLink,
-    Settings,
-    Trash2,
     Search,
-    Filter,
 } from "lucide-react";
 import { useAgents, useExecuteAgent } from "@/lib/hooks/use-agents";
 import { useUser } from "@clerk/nextjs";
 import type { AgentInfo } from "@/lib/api/agent-factory";
+import { useAgentConnections, useSetAgentConnection } from "@/lib/hooks/use-agent-connections";
+import { useNangoConnections } from "@/lib/hooks/use-nango-connections";
+import { Link2 } from "lucide-react";
 
 interface AgentListPanelProps {
     onAgentSelect?: (agentId: string) => void;
@@ -145,7 +143,7 @@ const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute
                         </p>
                         {!searchQuery && (
                             <p className="text-xs text-gray-400">
-                                Create your first agent using the "Create Agent" option
+                                Create your first agent using the &quot;Create Agent&quot; option
                             </p>
                         )}
                     </div>
@@ -156,7 +154,7 @@ const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute
                             agent={agent}
                             isSelected={selectedAgentId === agent.agent_id}
                             onSelect={() => handleSelectAgent(agent.agent_id)}
-                            onExecute={(task) => handleExecute(agent.agent_id)}
+                            onExecute={(_task) => handleExecute(agent.agent_id)}
                             taskInput={taskInput}
                             setTaskInput={setTaskInput}
                             isExecuting={executeMutation.isPending && selectedAgentId === agent.agent_id}
@@ -194,6 +192,14 @@ const AgentCard: FC<AgentCardProps> = ({
     isExecuting,
     executionResult,
 }) => {
+    const { user } = useUser();
+    const userId = user?.id;
+    
+    // Fetch agent connections and available Nango connections
+    const { data: agentConnections = [] } = useAgentConnections(agent.agent_id, userId);
+    const { data: nangoConnections = [] } = useNangoConnections();
+    const setConnectionMutation = useSetAgentConnection(agent.agent_id, userId);
+    
     return (
         <div
             className={`bg-white rounded-xl border-2 transition-all cursor-pointer ${
@@ -248,6 +254,81 @@ const AgentCard: FC<AgentCardProps> = ({
                         <div className="text-xs text-gray-500">Runs</div>
                     </div>
                 </div>
+
+                {/* Connection Management (only when selected) */}
+                {isSelected && (
+                    <div className="mb-3 pt-3 border-t border-gray-100">
+                        <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center gap-2">
+                                <Link2 size={14} className="text-gray-500" />
+                                <span className="text-xs font-medium text-gray-700">OAuth Connections</span>
+                            </div>
+                        </div>
+                        <div className="space-y-2">
+                            {/* Gmail Connection */}
+                            {(() => {
+                                const gmailConnection = agentConnections.find(c => c.mcp_server_name === "gmail-mcp");
+                                const gmailNangoConnections = nangoConnections.filter(
+                                    c => c.provider === "google-mail" || c.provider_config_key === "google-mail"
+                                );
+                                // Debug logging
+                                // gmailNangoConnections = All Gmail connections available in Nango for this user
+                                // gmailConnection = Agent-specific connection mapping (if set)
+                                console.log("gmailNangoConnections (available in Nango):", gmailNangoConnections);
+                                console.log("gmailConnection (agent-specific mapping):", gmailConnection);
+                                if (gmailNangoConnections.length === 0) {
+                                    return (
+                                        <div className="px-2 py-1.5 bg-yellow-50 border border-yellow-200 rounded text-xs">
+                                            <span className="text-yellow-800">
+                                                No Gmail connection. Connect in Settings → Integrations.
+                                            </span>
+                                        </div>
+                                    );
+                                }
+                                
+                                return (
+                                    <div className="px-2 py-1.5 bg-blue-50 border border-blue-200 rounded">
+                                        <label className="block text-xs font-medium text-blue-900 mb-1">
+                                            Gmail
+                                        </label>
+                                        <select
+                                            value={gmailConnection?.connection_id || gmailNangoConnections[0]?.connectionId || ""}
+                                            onChange={(e) => {
+                                                if (e.target.value) {
+                                                    setConnectionMutation.mutate({
+                                                        mcp_server_name: "gmail-mcp",
+                                                        nango_provider_key: "google-mail",
+                                                        nango_connection_id: e.target.value,
+                                                    });
+                                                }
+                                            }}
+                                            disabled={setConnectionMutation.isPending}
+                                            className="w-full px-2 py-1 text-xs border border-blue-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500 bg-white"
+                                            onClick={(e) => e.stopPropagation()}
+                                        >
+                                            {gmailNangoConnections.map((conn) => (
+                                                <option key={conn.connectionId} value={conn.connectionId}>
+                                                    {conn.email || conn.connectionId}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        {gmailConnection ? (
+                                            <p className="text-xs text-green-600 mt-1">
+                                                ✅ Using agent-specific connection: {gmailNangoConnections.find(c => c.connectionId === gmailConnection.connection_id)?.email || gmailConnection.connection_id}
+                                            </p>
+                                        ) : (
+                                            <p className="text-xs text-amber-600 mt-1">
+                                                ⚠️ No agent-specific mapping set. Currently using default connection: {gmailNangoConnections[0]?.email || gmailNangoConnections[0]?.connectionId || "Not set"}
+                                                <br />
+                                                <span className="text-amber-700 font-medium">Select a connection above to set agent-specific mapping for isolation.</span>
+                                            </p>
+                                        )}
+                                    </div>
+                                );
+                            })()}
+                        </div>
+                    </div>
+                )}
 
                 {/* Task Input & Execute (only when selected) */}
                 {isSelected && (

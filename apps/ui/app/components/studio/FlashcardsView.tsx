@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronLeft, ChevronRight, Maximize2, Minimize2, ThumbsUp, ThumbsDown, RotateCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2, ThumbsUp, ThumbsDown, RotateCw } from 'lucide-react';
 
 interface Flashcard {
     id: number;
@@ -19,7 +19,7 @@ const DUMMY_FLASHCARDS: Flashcard[] = [
     { id: 3, question: "What does A2A stand for?", answer: "A2A stands for Agent-to-Agent protocol, enabling multiple specialized bots to collaborate." }
 ];
 
-const FlashcardsView: React.FC<FlashcardsViewProps> = ({ onClose, onExpand, isModal }) => {
+const FlashcardsView: React.FC<FlashcardsViewProps> = ({ onClose: _onClose, onExpand, isModal }) => {
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isFlipped, setIsFlipped] = useState(false);
 

@@ -102,6 +102,7 @@ class BaseMCPServer(ABC):
                 elif request.method == "tools/call":
                     tool_name = request.params.get("name")
                     arguments = request.params.get("arguments", {})
+                    meta = request.params.get("_meta", {})
 
                     if not tool_name:
                         return MCPResponse(
@@ -116,6 +117,12 @@ class BaseMCPServer(ABC):
                             id=request.id,
                             error={"code": -32601, "message": f"Unknown tool: {tool_name}"},
                         )
+
+                    # Extract connection_id from meta for agent isolation
+                    connection_id = meta.get("connection_id")
+                    if connection_id:
+                        # Add connection_id to arguments so tool handlers can use it
+                        arguments["_connection_id"] = connection_id
 
                     # Execute tool
                     result = await self.handle_tool(tool_name, arguments)

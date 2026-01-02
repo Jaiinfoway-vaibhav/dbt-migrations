@@ -110,8 +110,8 @@ class DeepAgentFactory:
         # 1. Create LLM model
         model = await self._create_llm_model(llm_config)
 
-        # 2. Build tools list
-        tools = await self._build_tools_list(tools_config, user_id)
+        # 2. Build tools list (pass agent_id for connection mapping)
+        tools = await self._build_tools_list(tools_config, user_id, agent_id)
 
         # 3. Setup middleware
         middleware = []
@@ -142,10 +142,10 @@ class DeepAgentFactory:
         if enable_memory:
             backend = await self._create_memory_backend(memory_backend_type, agent_id)
 
-        # 5. Build sub-agents (if any)
+        # 5. Build sub-agents (if any) - pass agent_id for isolation
         subagents = []
         if sub_agents_config:
-            subagents = await self._build_subagents(sub_agents_config, user_id)
+            subagents = await self._build_subagents(sub_agents_config, user_id, agent_id)
 
         # 6. Create Deep Agent
         create_kwargs = {
@@ -246,6 +246,7 @@ class DeepAgentFactory:
         self,
         tools_config: List[Dict[str, Any]],
         user_id: str,
+        agent_id: str | None = None,
     ) -> List[Any]:
         """Build list of tool functions for Deep Agent."""
         tools = []
@@ -274,14 +275,14 @@ class DeepAgentFactory:
                         tools.append(tool_func)
             elif tool_type == "mcp":
                 # MCP tools are handled via MCP Gateway
-                # For now, we'll create placeholder functions
-                # In production, these would call MCP Gateway
-                tool_func = self._create_mcp_tool_function(tool_name, tool_config, user_id)
+                # Pass agent_id for connection mapping
+                tool_func = await self._create_mcp_tool_function(tool_name, tool_config, user_id, agent_id)
                 if tool_func:
                     tools.append(tool_func)
             elif tool_type == "custom":
                 # Custom tools like knowledge_search
-                tool_func = self._create_custom_tool_function(tool_name)
+                # Pass agent_id for agent-specific isolation
+                tool_func = self._create_custom_tool_function(tool_name, agent_id=agent_id)
                 if tool_func:
                     tools.append(tool_func)
             # Filesystem tools are automatically added by Deep Agents
@@ -330,52 +331,168 @@ class DeepAgentFactory:
             logger.error(f"Failed to load generated tool {tool_id}: {e}")
             return None
 
-    def _create_mcp_tool_function(self, tool_name: str, tool_config: Dict, user_id: str):
-        """Create a function wrapper for MCP tool."""
+    async def _create_mcp_tool_function(
+        self, 
+        tool_name: str, 
+        tool_config: Dict, 
+        user_id: str,
+        agent_id: str | None = None,
+    ):
+        """
+        Create a function wrapper for MCP tool.
+        
+        If agent_id is provided, uses agent connection mapping for isolation.
+        Otherwise, falls back to user_id-based connection (backward compatible).
+        """
         import httpx
         mcp_gateway_url = os.getenv("MCP_GATEWAY_URL", "http://localhost:8005")
+        server_name = tool_config.get("server")  # e.g., 'gmail-mcp'
+        
+        # Get agent's connection mapping if agent_id is provided
+        connection_id = None
+        if agent_id and server_name:
+            try:
+                from .agent_connection_manager import AgentConnectionManager
+                connection_manager = AgentConnectionManager()
+                connection_mapping = await connection_manager.get_agent_connection(
+                    agent_id, user_id, server_name
+                )
+                if connection_mapping:
+                    connection_id = connection_mapping.get("connection_id")
+                    logger.info(
+                        f"Using agent connection {connection_id} for agent {agent_id}, "
+                        f"server {server_name}, tool {tool_name}"
+                    )
+                else:
+                    # No agent-specific mapping found - will use default user connection
+                    # The MCP server will fall back to user_id-based lookup
+                    logger.info(
+                        f"No agent-specific connection mapping for agent {agent_id}, "
+                        f"server {server_name}. Will use default user connection via user_id lookup."
+                    )
+                    logger.info(
+                        f"💡 Tip: To use a different connection for this agent, set it via "
+                        f"POST /api/agents/{agent_id}/connections"
+                    )
+            except Exception as e:
+                logger.warning(f"Failed to get agent connection mapping: {e}. Using default connection.")
 
         async def mcp_tool(**kwargs):
             """Call MCP tool via gateway."""
             try:
+                logger.info(f"🔧 [MCP Tool Call] Tool: {tool_name}, Server: {server_name}, Agent: {agent_id}")
+                logger.info(f"   📥 Received kwargs: {kwargs}")
+                
+                # Handle case where LLM wraps parameters in 'kwargs' key
+                # This happens when the LLM is confused about how to pass arguments
+                if "kwargs" in kwargs and isinstance(kwargs["kwargs"], dict):
+                    logger.info(f"   🔄 Found nested 'kwargs' dict, merging contents")
+                    nested_kwargs = kwargs["kwargs"]
+                    # Remove the 'kwargs' key
+                    kwargs = {k: v for k, v in kwargs.items() if k != "kwargs"}
+                    # Merge nested kwargs into main kwargs
+                    kwargs.update(nested_kwargs)
+                    logger.info(f"   ✅ Merged kwargs, final arguments: {kwargs}")
+                
+                # Map common parameter name variations to expected names
+                # LLM might use camelCase or different names
+                if "q" in kwargs and "query" not in kwargs:
+                    kwargs["query"] = kwargs.pop("q")
+                    logger.info(f"   🔄 Mapped 'q' -> 'query'")
+                if "maxResults" in kwargs and "max_results" not in kwargs:
+                    kwargs["max_results"] = kwargs.pop("maxResults")
+                    logger.info(f"   🔄 Mapped 'maxResults' -> 'max_results'")
+                
+                # Ensure user_id is in arguments (required by MCP servers)
+                if "user_id" not in kwargs:
+                    kwargs["user_id"] = user_id
+                    logger.info(f"   ✅ Added user_id: {user_id}")
+                
                 async with httpx.AsyncClient() as client:
+                    request_payload = {
+                        "tool": tool_name,
+                        "arguments": kwargs,
+                    }
+                    
+                    # Add server name if available
+                    if server_name:
+                        request_payload["server"] = server_name
+                    
+                    # Add connection_id for agent isolation if available
+                    if connection_id:
+                        request_payload["connection_id"] = connection_id
+                        logger.info(f"   🔐 Using connection_id: {connection_id}")
+                    
+                    logger.info(f"   📤 Sending to gateway: {request_payload}")
+                    
                     response = await client.post(
                         f"{mcp_gateway_url}/api/mcp/call",
-                        json={
-                            "tool": tool_name,
-                            "arguments": kwargs,
-                            "user_id": user_id,
-                        },
+                        json=request_payload,
                     )
                     response.raise_for_status()
                     result = response.json()
+                    logger.info(f"   📥 Gateway response: {result}")
                     return result.get("result")
+            except httpx.HTTPStatusError as e:
+                error_msg = f"MCP tool {tool_name} failed: HTTP {e.response.status_code}"
+                try:
+                    error_detail = e.response.json().get("error", "")
+                    if "not available" in error_detail.lower():
+                        error_msg += f". The MCP server '{server_name}' is not running. Please start it."
+                except:
+                    pass
+                logger.error(error_msg)
+                return {"error": error_msg}
             except Exception as e:
-                logger.error(f"MCP tool {tool_name} failed: {e}")
-                return {"error": str(e)}
+                error_msg = str(e)
+                if "not available" in error_msg.lower():
+                    error_msg = f"MCP server '{server_name}' is not available. Please ensure the server is running. Original error: {e}"
+                logger.error(f"MCP tool {tool_name} failed: {error_msg}")
+                return {"error": error_msg}
 
         mcp_tool.__name__ = tool_name
         mcp_tool.__doc__ = tool_config.get("description", f"MCP tool: {tool_name}")
         return mcp_tool
 
-    def _create_custom_tool_function(self, tool_name: str):
-        """Create a function for custom tools."""
+    def _create_custom_tool_function(self, tool_name: str, agent_id: str | None = None):
+        """Create a function for custom tools.
+        
+        Args:
+            tool_name: Name of the custom tool
+            agent_id: Optional agent ID for agent-specific isolation
+        """
         if tool_name == "knowledge_search":
             # Import knowledge_search from research_agent
             try:
                 _agents_path = Path(__file__).parent.parent.parent.parent / "services" / "agents" / "src"
                 if str(_agents_path) not in sys.path:
                     sys.path.insert(0, str(_agents_path))
-                from agents.research_agent import knowledge_search
-                return knowledge_search
+                from agents.research_agent import knowledge_search as base_knowledge_search
             except ImportError:
                 try:
                     # Alternative import path
-                    from research_agent import knowledge_search
-                    return knowledge_search
+                    from research_agent import knowledge_search as base_knowledge_search
                 except ImportError:
                     logger.warning(f"Could not import {tool_name}")
                     return None
+            
+            # Create agent-specific wrapper if agent_id is provided
+            # Note: base_knowledge_search is synchronous, so we keep the wrapper sync too
+            if agent_id:
+                def agent_knowledge_search(query: str, top_k: int = 5, filters: dict | None = None):
+                    """Agent-specific knowledge search that filters by agent_id."""
+                    # Merge agent_id into filters
+                    if filters is None:
+                        filters = {}
+                    filters["agent_id"] = agent_id
+                    return base_knowledge_search(query, top_k=top_k, filters=filters)
+                
+                agent_knowledge_search.__name__ = "knowledge_search"
+                agent_knowledge_search.__doc__ = f"Search knowledge base for agent {agent_id}"
+                return agent_knowledge_search
+            else:
+                # Return base function without agent isolation
+                return base_knowledge_search
         return None
 
     async def _create_memory_backend(self, backend_type: Optional[str], agent_id: str):
@@ -402,14 +519,53 @@ class DeepAgentFactory:
         self,
         sub_agents_config: List[Dict[str, Any]],
         user_id: str,
+        agent_id: str | None = None,
     ) -> List[Dict[str, Any]]:
-        """Build sub-agents configuration."""
+        """
+        Build sub-agents configuration.
+        
+        Args:
+            sub_agents_config: List of subagent configurations
+            user_id: User ID for tool creation
+            agent_id: Parent agent ID (for connection mapping and knowledge base isolation)
+        """
         subagents = []
         for subagent_config in sub_agents_config:
-            # Build tools for sub-agent
+            # Parse tools - they come as strings, need to determine type
+            tools_list = subagent_config.get("tools", [])
+            tools_config = []
+            
+            # Try to determine tool types from available tools
+            try:
+                from .tool_manager import ToolManager
+                tool_manager = ToolManager()
+                available_tools = await tool_manager.get_available_tools()
+                tool_map = {t.get("name"): t for t in available_tools}
+                
+                for tool_name in tools_list:
+                    tool_info = tool_map.get(tool_name)
+                    if tool_info:
+                        tools_config.append({
+                            "name": tool_name,
+                            "type": tool_info.get("type", "mcp"),
+                            "server": tool_info.get("server"),
+                        })
+                    else:
+                        # Assume custom tool if not found
+                        tools_config.append({
+                            "name": tool_name,
+                            "type": "custom",
+                        })
+            except Exception as e:
+                logger.warning(f"Failed to determine tool types for subagent: {e}")
+                # Fallback: assume all are custom tools
+                tools_config = [{"name": t, "type": "custom"} for t in tools_list]
+            
+            # Build tools for sub-agent (pass agent_id for isolation)
             subagent_tools = await self._build_tools_list(
-                [{"name": t, "type": "custom"} for t in subagent_config.get("tools", [])],
+                tools_config,
                 user_id,
+                agent_id,  # Pass parent agent_id for connection mapping and KB isolation
             )
 
             subagent = {

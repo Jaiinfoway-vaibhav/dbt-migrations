@@ -9,11 +9,9 @@ import {
     Position,
     Handle,
     NodeProps,
-    useReactFlow,
-    ReactFlowProvider,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, ZoomIn, ZoomOut, Crosshair, Expand, Minimize } from "lucide-react";
+import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Expand, Minimize } from "lucide-react";
 
 // RAG API Configuration
 const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
@@ -78,7 +76,7 @@ const ENTITY_TYPE_COLORS: Record<string, { bg: string; hex: string; label: strin
 
 // --- Custom Node Component ---
 const MindMapNode = ({ data }: NodeProps) => {
-    const { label, color, isExpanded, hasChildren, onToggle, direction, onClick, nodeType } = data as any;
+    const { label, color, isExpanded, hasChildren, onToggle, direction, onClick, nodeType: _nodeType } = data as any;
 
     const handleClick = (e: React.MouseEvent) => {
         if (onClick) {

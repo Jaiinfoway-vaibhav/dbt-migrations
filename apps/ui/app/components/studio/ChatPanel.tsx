@@ -83,11 +83,22 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
 
     // Use external messages if provided (for shared conversations), otherwise use WebSocket messages
     // External messages take precedence when provided (they're already merged with WebSocket messages)
+    // For UUID conversations (shared), externalMessages is always provided (even if empty array)
+    // Check if sessionId is a UUID to determine if this is a shared conversation
+    const isUUIDConversation = effectiveSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveSessionId);
+    
     let messages: Message[];
-    if (externalMessages.length > 0) {
-        console.log(`[ChatPanel] ✅ Using ${externalMessages.length} external messages (merged from conversation + WebSocket)`);
+    if (isUUIDConversation && externalMessages.length >= 0) {
+        // For UUID conversations (shared), always use external messages (even if empty)
+        // This ensures the chat panel displays correctly for shared conversations
+        console.log(`[ChatPanel] ✅ Using ${externalMessages.length} external messages for UUID conversation (merged from conversation + WebSocket)`);
+        messages = externalMessages;
+    } else if (externalMessages.length > 0) {
+        // External messages provided and not empty (non-UUID case)
+        console.log(`[ChatPanel] ✅ Using ${externalMessages.length} external messages`);
         messages = externalMessages;
     } else if (shouldUseWebSocket && wsContext) {
+        // No external messages provided, use WebSocket messages for regular sessions
         console.log(`[ChatPanel] Using ${wsMessages.length} WebSocket messages`);
         messages = wsMessages
             .filter((msg) => msg.role === "user" || msg.role === "assistant")
@@ -105,8 +116,11 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                     }>)
                     : [],
                 metadata: msg.metadata || {},
-            }));
+            }))
+            // Sort by timestamp to ensure chronological order
+            .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
     } else {
+        // Fallback: use empty external messages
         console.log(`[ChatPanel] Using empty external messages`);
         messages = externalMessages;
     }
@@ -175,8 +189,8 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             if (scrollHeight > 0) {
                 const minHeight = 48; // Minimum height for one row
                 const maxHeight = 200; // Maximum height
-                const newHeight = Math.max(minHeight, Math.min(scrollHeight, maxHeight));
-                // textarea.style.height = `${newHeight}px`;
+                const _newHeight = Math.max(minHeight, Math.min(scrollHeight, maxHeight));
+                // textarea.style.height = `${_newHeight}px`;
             } else {
                 // Fallback to minimum height if scrollHeight is invalid
                 textarea.style.height = "48px";
@@ -208,7 +222,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     const showEmptyState = messages.length === 0;
 
     return (
-        <div className="flex-1 bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 shadow-sm overflow-hidden">
+        <div className="flex-1 bg-white border border-gray-200 rounded-xl md:rounded-2xl flex flex-col transition-all duration-300 shadow-sm overflow-hidden">
             <ChatHeader
                 stats={stats}
                 isConnected={wsIsConnected}
@@ -242,6 +256,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                         isQuerying={isQuerying}
                         processingStatus={wsProcessingStatus}
                         messagesEndRef={messagesEndRef}
+                        conversationId={isUUIDConversation ? effectiveSessionId : undefined}
                     />
                 )}
             </div>
