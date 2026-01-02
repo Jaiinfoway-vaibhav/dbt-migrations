@@ -3,13 +3,15 @@
 import json
 import logging
 import sys
+import time
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
+from datetime import datetime
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
-from typing import Optional
 
 from .config import get_settings
 from .connection_manager import manager
@@ -49,6 +51,7 @@ document_repo = None
 class CreateSessionRequest(BaseModel):
     session_id: Optional[str] = None
     title: str = "New Notebook"
+    user_id: Optional[str] = None
 
 
 class UpdateSessionRequest(BaseModel):
@@ -235,9 +238,10 @@ async def create_session(request: CreateSessionRequest):
     import time
 
     session_id = request.session_id or f"session-{int(time.time() * 1000)}"
+    user_id = request.user_id or "anonymous"
 
     if session_repo:
-        session = await session_repo.create(session_id, request.title)
+        session = await session_repo.create(session_id, request.title, user_id)
         if session:
             return {
                 "success": True,
@@ -481,6 +485,7 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
     try:
         # Check permissions
         from uuid import UUID
+        from .utils.redis_client import get_session as get_meeting_session
         
         # Allow temporary frontend-generated sessions
         if session_id.startswith("session-"):
@@ -493,13 +498,21 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
         else:
             try:
                 conv_uuid = UUID(session_id)
-                role = await get_user_role(db, conv_uuid, user_id)
-                if not role:
-                    logger.warning(f"Permission denied for user {user_id} on session {session_id}")
-                    await websocket.close(code=1008) # Policy Violation
-                    return
-                
-                await manager.connect(websocket, session_id, user_id)
+                # Check if it's a meeting session (stored in Redis)
+                meeting_session = await get_meeting_session(session_id)
+                if meeting_session:
+                    # It's a meeting session, allow connection
+                    logger.info(f"Allowing meeting session WebSocket: {session_id} for user {user_id}")
+                    await manager.connect(websocket, session_id, user_id)
+                else:
+                    # It's a conversation UUID, check permissions
+                    role = await get_user_role(db, conv_uuid, user_id)
+                    if not role:
+                        logger.warning(f"Permission denied for user {user_id} on session {session_id}")
+                        await websocket.close(code=1008) # Policy Violation
+                        return
+                    
+                    await manager.connect(websocket, session_id, user_id)
             except ValueError:
                 logger.error(f"Invalid session ID (not UUID, session-, or notifications-): {session_id}")
                 await websocket.close(code=1008) # Policy Violation
@@ -507,7 +520,8 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
     finally:
         db.close()
     
-    # Send welcome message
+    # Send welcome message - always include session_id for consistency
+    # This ensures both regular sessions (session-*) and shared conversations (UUID) show the same format
     welcome_message = SystemMessage(
         event="connected",
         content=f"Connected to chat session {session_id}",
@@ -548,6 +562,36 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
             message_type = message_data.get("type", "message")
 
             if message_type in ("message", "research", "smart"):
+                # Generate a consistent message_id that will be used for both broadcasting and saving
+                # This ensures the message_id matches between broadcast and database
+                user_message_id = f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
+                
+                # First, broadcast the user's message to all other users in the session (for shared chats)
+                # This ensures all collaborators see the message in real-time
+                user_message_response = ChatResponse(
+                    type="message",
+                    content=message_data.get("content", ""),
+                    role="user",
+                    session_id=session_id,
+                    message_id=user_message_id,
+                    timestamp=datetime.utcnow(),
+                    metadata={
+                        **(message_data.get("metadata") or {}),
+                        "user_id": user_id,  # Include user_id so frontend can identify sender
+                    }
+                )
+                
+                # Broadcast user message to all other users in the session
+                await manager.broadcast_to_session(
+                    user_message_response.model_dump(mode="json"),
+                    session_id,
+                    exclude=websocket,
+                )
+                logger.info(f"📤 Broadcasted user message from {user_id} to other users in session {session_id} (message_id: {user_message_id})")
+                
+                # Add the message_id to message_data so handle_smart_message can use it
+                message_data["message_id"] = user_message_id
+                
                 # Process with smart handler (auto-detects intent)
                 response = await handle_smart_message(websocket, message_data, session_id)
 
@@ -557,12 +601,13 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                         response.model_dump(mode="json"), websocket
                     )
 
-                    # Broadcast to all other users in the session (for shared chats)
+                    # Broadcast assistant response to all other users in the session (for shared chats)
                     await manager.broadcast_to_session(
                         response.model_dump(mode="json"),
                         session_id,
                         exclude=websocket,
                     )
+                    logger.info(f"📤 Broadcasted assistant response to other users in session {session_id}")
             else:
                 logger.warning(f"Unknown message type: {message_type}")
                 

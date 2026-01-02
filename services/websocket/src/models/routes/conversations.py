@@ -6,7 +6,7 @@ import logging
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Body, Header
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from pydantic import BaseModel, UUID4, Field
 
 from ...models.db import get_db, Conversation, Message, init_db
@@ -26,9 +26,11 @@ class MessageResponse(BaseModel):
     role: str
     content: str
     created_at: datetime
+    metadata_: Optional[dict] = Field(default_factory=dict)
     
     class Config:
         from_attributes = True
+        populate_by_name = True  # Allow both metadata and metadata_ to work
 
 class CollaboratorRequest(BaseModel):
     user_id: Optional[str] = None
@@ -100,15 +102,22 @@ async def publish_conversation(
 @router.get("/public/{share_token}", response_model=ConversationResponse)
 async def get_public_conversation(share_token: str, db: Session = Depends(get_db)):
     """Get a public conversation by token."""
-    conversation = db.query(Conversation).filter(
+    # Eagerly load messages to ensure they're included in the response
+    conversation = db.query(Conversation).options(
+        joinedload(Conversation.messages)
+    ).filter(
         Conversation.share_token == share_token,
         Conversation.is_public == True
     ).first()
     
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found or not public")
+    
+    # Access messages to ensure they're loaded (SQLAlchemy lazy loading)
+    _ = conversation.messages
+    
+    logger.debug(f"Loaded public conversation {conversation.id} with {len(conversation.messages)} messages")
         
-    # Serialize manually or via Pydantic
     return conversation
 
 
@@ -123,8 +132,10 @@ async def list_user_conversations(
     
     from ...models.db import ConversationPermission
     
-    # Get conversations user owns
-    owned = db.query(Conversation).filter(Conversation.user_id == x_user_id).all()
+    # Get conversations user owns (eagerly load messages)
+    owned = db.query(Conversation).options(
+        joinedload(Conversation.messages)
+    ).filter(Conversation.user_id == x_user_id).all()
     
     # Get conversations user has permissions for
     permissions = db.query(ConversationPermission).filter(
@@ -133,7 +144,9 @@ async def list_user_conversations(
     
     # Get conversation IDs from permissions
     shared_ids = [perm.conversation_id for perm in permissions]
-    shared = db.query(Conversation).filter(Conversation.id.in_(shared_ids)).all() if shared_ids else []
+    shared = db.query(Conversation).options(
+        joinedload(Conversation.messages)
+    ).filter(Conversation.id.in_(shared_ids)).all() if shared_ids else []
     
     # Combine and deduplicate
     all_conversations = {conv.id: conv for conv in owned + shared}
@@ -153,9 +166,23 @@ async def get_conversation(
     if not role:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
+    # Eagerly load messages to ensure they're included in the response
+    conversation = db.query(Conversation).options(
+        joinedload(Conversation.messages)
+    ).filter(Conversation.id == conversation_id).first()
+    
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    
+    # Access messages to ensure they're loaded (SQLAlchemy lazy loading)
+    # Force evaluation of the relationship
+    message_count = len(conversation.messages)
+    
+    logger.debug(f"Loaded conversation {conversation_id} with {message_count} messages")
+    
+    # Ensure messages are properly loaded and accessible
+    if message_count > 0:
+        logger.debug(f"First message: {conversation.messages[0].id}, role: {conversation.messages[0].role}")
         
     return conversation
 

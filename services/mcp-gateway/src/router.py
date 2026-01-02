@@ -38,14 +38,27 @@ class MCPRouter:
         arguments: dict[str, Any],
         session_id: str | None = None,
         trace_id: str | None = None,
+        connection_id: str | None = None,
     ) -> Any:
         """Call a tool on a specific MCP server."""
+        logger.info(f"🔄 [MCP Router] Calling {server_name}/{tool_name}")
+        logger.info(f"   📋 Arguments: {arguments}")
+        logger.info(f"   🔐 Connection ID: {connection_id}")
+        
         server = self.registry.servers.get(server_name)
         if not server:
             raise ValueError(f"Server not found: {server_name}")
 
+        # Check server health before calling
         if server.status != "available":
-            raise ValueError(f"Server {server_name} is not available (status: {server.status})")
+            # Try to check health before failing
+            health_status = await self.check_server_health(server_name)
+            if health_status.get("status") != "available":
+                raise ValueError(
+                    f"Server {server_name} is not available (status: {server.status}). "
+                    f"Please ensure the MCP server is running at {server.endpoint}. "
+                    f"Error: {health_status.get('error', 'Unknown error')}"
+                )
 
         client = await self._get_client()
 
@@ -59,10 +72,22 @@ class MCPRouter:
                 "arguments": arguments,
             },
         }
+        
+        logger.info(f"   📤 MCP Request params.arguments: {arguments}")
 
         # Add session context if provided
         if session_id:
-            mcp_request["params"]["_meta"] = {"session_id": session_id}
+            if "params" not in mcp_request:
+                mcp_request["params"] = {}
+            if "_meta" not in mcp_request["params"]:
+                mcp_request["params"]["_meta"] = {}
+            mcp_request["params"]["_meta"]["session_id"] = session_id
+
+        # Add connection_id for agent isolation if provided
+        if connection_id:
+            if "_meta" not in mcp_request["params"]:
+                mcp_request["params"]["_meta"] = {}
+            mcp_request["params"]["_meta"]["connection_id"] = connection_id
 
         try:
             if server.transport == "http":
@@ -74,7 +99,8 @@ class MCPRouter:
                 response.raise_for_status()
                 result = response.json()
 
-                if "error" in result:
+                # Check if error is truthy (not just present) - MCP returns "error": null on success
+                if result.get("error"):
                     raise ValueError(result["error"].get("message", "Unknown error"))
 
                 return result.get("result", {}).get("content", [])
@@ -125,7 +151,8 @@ class MCPRouter:
                 response.raise_for_status()
                 result = response.json()
 
-                if "error" in result:
+                # Check if error is truthy (not just present) - MCP returns "error": null on success
+                if result.get("error"):
                     raise ValueError(result["error"].get("message", "Unknown error"))
 
                 return result.get("result", {}).get("contents", [])

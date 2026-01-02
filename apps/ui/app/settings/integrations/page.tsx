@@ -110,54 +110,8 @@ export default function IntegrationsPage() {
     }
   }, []);
 
-  // Get session token from backend
-  const fetchSessionToken = useCallback(async () => {
-    if (!user) return null;
-
-    try {
-      const response = await fetch("/api/nango/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id }),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setSessionToken(data.token);
-        setNangoConfigured(true);
-        return data.token;
-      } else if (response.status === 503) {
-        // Nango not configured
-        setNangoConfigured(false);
-        return null;
-      }
-    } catch (error) {
-      console.error("Failed to get session token:", error);
-      setNangoConfigured(false);
-    }
-    return null;
-  }, [user]);
-
-  // Initialize integrations list
-  useEffect(() => {
-    if (isLoaded && user) {
-      // Initialize with all configs as disconnected
-      setIntegrations(
-        INTEGRATION_CONFIGS.map((config) => ({
-          id: config.id,
-          provider: config.id,
-          connected: false,
-        }))
-      );
-      setLoading(false);
-
-      // Fetch session token and connections
-      fetchSessionToken();
-      fetchConnections();
-    }
-  }, [isLoaded, user, fetchSessionToken]);
-
-  const fetchConnections = async () => {
+  // Fetch connections from backend
+  const fetchConnections = useCallback(async () => {
     if (!user) return;
 
     try {
@@ -181,7 +135,86 @@ export default function IntegrationsPage() {
     } catch (error) {
       console.error("Failed to fetch connections:", error);
     }
-  };
+  }, [user]);
+
+  // Get session token from backend
+  const fetchSessionToken = useCallback(async (providerId?: string) => {
+    if (!user) return null;
+
+    try {
+      const response = await fetch("/api/nango/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ 
+          userId: user.id,
+          provider: providerId 
+        }),
+      });
+
+      const data = await response.json();
+
+      if (response.ok) {
+        // Check if connection already exists
+        if (data.existing_connection) {
+          console.log("Connection already exists for", providerId);
+          // Refresh connections
+          await fetchConnections();
+          return null; // No token needed, connection exists
+        }
+        
+        setSessionToken(data.token);
+        setNangoConfigured(true);
+        return data.token;
+      } else if (response.status === 503) {
+        // Nango not configured
+        setNangoConfigured(false);
+        return null;
+      } else if (response.status === 429 && data.code === "resource_capped") {
+        // Resource capped - check if connection exists
+        if (providerId) {
+          const connectionsResponse = await fetch(`/api/nango/connections?userId=${user.id}`);
+          if (connectionsResponse.ok) {
+            const connectionsData = await connectionsResponse.json();
+            const existingConnection = connectionsData.connections?.find(
+              (c: any) => c.provider === providerId
+            );
+            
+            if (existingConnection) {
+              // Connection exists, just refresh
+              console.log("Reusing existing connection");
+              await fetchConnections();
+              return null;
+            }
+          }
+        }
+        // No existing connection, return null (will show error in handleConnect)
+        return null;
+      }
+    } catch (error) {
+      console.error("Failed to get session token:", error);
+      setNangoConfigured(false);
+    }
+    return null;
+  }, [user, fetchConnections]);
+
+  // Initialize integrations list
+  useEffect(() => {
+    if (isLoaded && user) {
+      // Initialize with all configs as disconnected
+      setIntegrations(
+        INTEGRATION_CONFIGS.map((config) => ({
+          id: config.id,
+          provider: config.id,
+          connected: false,
+        }))
+      );
+      setLoading(false);
+
+      // Fetch session token and connections
+      fetchSessionToken();
+      fetchConnections();
+    }
+  }, [isLoaded, user, fetchSessionToken, fetchConnections]);
 
   const handleConnect = useCallback(async (providerId: string) => {
     if (!user) return;
@@ -194,14 +227,31 @@ export default function IntegrationsPage() {
     setConnecting(providerId);
 
     try {
-      // Get fresh session token
+      // Get fresh session token (with provider to check for existing connections)
       let token = sessionToken;
       if (!token) {
-        token = await fetchSessionToken();
+        token = await fetchSessionToken(providerId);
       }
 
+      // If token is null but no error, connection might already exist
       if (!token) {
-        alert("Nango is not configured. Please add NANGO_SECRET_KEY to your environment.");
+        // Check if connection already exists
+        const connectionsResponse = await fetch(`/api/nango/connections?userId=${user.id}`);
+        if (connectionsResponse.ok) {
+          const connectionsData = await connectionsResponse.json();
+          const existingConnection = connectionsData.connections?.find(
+            (c: any) => c.provider === providerId
+          );
+          
+          if (existingConnection) {
+            // Connection exists, just refresh
+            await fetchConnections();
+            return;
+          }
+        }
+        
+        // No connection and no token - might be resource_capped
+        alert("Nango is not configured or connection limit reached. Please add NANGO_SECRET_KEY to your environment or disconnect an existing connection.");
         setConnecting(null);
         return;
       }
@@ -221,6 +271,8 @@ export default function IntegrationsPage() {
             i.provider === providerId ? { ...i, connected: true } : i
           )
         );
+        // Refresh connections
+        await fetchConnections();
         // Refresh session token for next connection
         fetchSessionToken();
       }

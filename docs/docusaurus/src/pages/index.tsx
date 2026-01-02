@@ -9,12 +9,20 @@ type FeatureItem = {
   title: string;
   Svg: React.ComponentType<React.ComponentProps<'svg'>>;
   description: JSX.Element;
+  link?: string;
 };
 
-const FeatureList: FeatureItem[] = [
+type FeatureSection = {
+  title: string;
+  subtitle: string;
+  features: FeatureItem[];
+};
+
+const CoreFeatures: FeatureItem[] = [
   {
     title: 'RAG Pipeline',
     Svg: require('@site/static/img/undraw_file_analysis.svg').default,
+    link: '/docs/api/rag-service',
     description: (
       <>
         Multi-format document processing with semantic chunking, vector search
@@ -25,6 +33,7 @@ const FeatureList: FeatureItem[] = [
   {
     title: '20+ MCP Integrations',
     Svg: require('@site/static/img/undraw_connected.svg').default,
+    link: '/docs/mcp/overview',
     description: (
       <>
         Connect to GitHub, Slack, Jira, Notion, Teams, Google Drive, Neo4j,
@@ -35,6 +44,7 @@ const FeatureList: FeatureItem[] = [
   {
     title: 'Knowledge Graphs',
     Svg: require('@site/static/img/undraw_knowledge.svg').default,
+    link: '/docs/architecture/agent-creation',
     description: (
       <>
         Entity extraction from documents with relationship mapping,
@@ -44,9 +54,99 @@ const FeatureList: FeatureItem[] = [
   },
 ];
 
-function Feature({title, Svg, description}: FeatureItem) {
-  return (
-    <div className={clsx('col col--4')}>
+const AgentFeatures: FeatureItem[] = [
+  {
+    title: 'Dynamic Agent Builder',
+    Svg: require('@site/static/img/undraw_agent.svg').default,
+    link: '/docs/architecture/agent-creation',
+    description: (
+      <>
+        Create AI agents through natural conversation. Automatic tool selection,
+        sub-agent configuration, and intelligent reuse of existing agents.
+      </>
+    ),
+  },
+  {
+    title: 'Real-time Communication',
+    Svg: require('@site/static/img/undraw_realtime.svg').default,
+    link: '/docs/api/websocket',
+    description: (
+      <>
+        WebSocket-powered streaming for live agent responses, typing indicators,
+        and bidirectional communication with instant feedback.
+      </>
+    ),
+  },
+  {
+    title: 'Batch Processing',
+    Svg: require('@site/static/img/undraw_automation.svg').default,
+    link: '/docs/deployment/production-architecture',
+    description: (
+      <>
+        Apache Airflow integration for scheduled document processing,
+        automated cleanup tasks, and distributed job orchestration.
+      </>
+    ),
+  },
+];
+
+const PlatformFeatures: FeatureItem[] = [
+  {
+    title: 'A/B Testing Framework',
+    Svg: require('@site/static/img/undraw_testing.svg').default,
+    link: '/docs/changelog/2025-12-30',
+    description: (
+      <>
+        Self-hosted experimentation with deterministic variant assignment,
+        feature flags, targeting rules, and no external dependencies.
+      </>
+    ),
+  },
+  {
+    title: 'Observability & Monitoring',
+    Svg: require('@site/static/img/undraw_monitoring.svg').default,
+    link: '/docs/observability/overview',
+    description: (
+      <>
+        Sentry integration for error tracking and performance monitoring,
+        session replay, and comprehensive application insights.
+      </>
+    ),
+  },
+  {
+    title: 'Production Infrastructure',
+    Svg: require('@site/static/img/undraw_infrastructure.svg').default,
+    link: '/docs/deployment/production-architecture',
+    description: (
+      <>
+        17 Docker containers with PostgreSQL, Redis, Neo4j, ChromaDB,
+        RabbitMQ, Ray for distributed compute, and more.
+      </>
+    ),
+  },
+];
+
+const FeatureSections: FeatureSection[] = [
+  {
+    title: 'Core Capabilities',
+    subtitle: 'Powerful AI-driven document intelligence and knowledge management',
+    features: CoreFeatures,
+  },
+  {
+    title: 'Agent & Automation',
+    subtitle: 'Build intelligent agents and automate complex workflows',
+    features: AgentFeatures,
+  },
+  {
+    title: 'Platform & DevOps',
+    subtitle: 'Enterprise-ready infrastructure with built-in observability',
+    features: PlatformFeatures,
+  },
+];
+
+function Feature({ title, Svg, description, link }: FeatureItem) {
+  const content = (
+    <div className={clsx(styles.featureCard, link && styles.featureCardClickable)}>
       <div className="text--center">
         <Svg className={styles.featureSvg} role="img" />
       </div>
@@ -56,10 +156,34 @@ function Feature({title, Svg, description}: FeatureItem) {
       </div>
     </div>
   );
+
+  return (
+    <div className={clsx('col col--4')}>
+      {link ? <Link to={link} className={styles.featureLink}>{content}</Link> : content}
+    </div>
+  );
+}
+
+function FeatureSectionComponent({ title, subtitle, features }: FeatureSection) {
+  return (
+    <section className={styles.featureSection}>
+      <div className="container">
+        <div className={styles.sectionHeader}>
+          <Heading as="h2" className={styles.sectionTitle}>{title}</Heading>
+          <p className={styles.sectionSubtitle}>{subtitle}</p>
+        </div>
+        <div className="row">
+          {features.map((props, idx) => (
+            <Feature key={idx} {...props} />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function HomepageHeader() {
-  const {siteConfig} = useDocusaurusContext();
+  const { siteConfig } = useDocusaurusContext();
   return (
     <header className={clsx('hero hero--primary', styles.heroBanner)}>
       <div className="container">
@@ -68,10 +192,15 @@ function HomepageHeader() {
         </Heading>
         <p className="hero__subtitle">{siteConfig.tagline}</p>
         <div className={styles.buttons}>
-          <Link
-            className="button button--secondary button--lg"
-            to="/docs/intro">
+          <Link className="button button--secondary button--lg" to="/docs/intro">
             Get Started
+          </Link>
+          <Link
+            className="button button--outline button--secondary button--lg"
+            to="/docs/architecture/agent-creation"
+            style={{ marginLeft: '1rem' }}
+          >
+            Build an Agent
           </Link>
         </div>
       </div>
@@ -81,28 +210,23 @@ function HomepageHeader() {
 
 function HomepageFeatures(): JSX.Element {
   return (
-    <section className={styles.features}>
-      <div className="container">
-        <div className="row">
-          {FeatureList.map((props, idx) => (
-            <Feature key={idx} {...props} />
-          ))}
-        </div>
-      </div>
-    </section>
+    <main>
+      {FeatureSections.map((section, idx) => (
+        <FeatureSectionComponent key={idx} {...section} />
+      ))}
+    </main>
   );
 }
 
 export default function Home(): JSX.Element {
-  const {siteConfig} = useDocusaurusContext();
+  const { siteConfig } = useDocusaurusContext();
   return (
     <Layout
       title={`${siteConfig.title}`}
-      description="AI-powered knowledge management platform with RAG, MCP integrations, and knowledge graphs">
+      description="AI-powered knowledge management platform with RAG, MCP integrations, knowledge graphs, dynamic agent builder, and enterprise infrastructure"
+    >
       <HomepageHeader />
-      <main>
-        <HomepageFeatures />
-      </main>
+      <HomepageFeatures />
     </Layout>
   );
 }

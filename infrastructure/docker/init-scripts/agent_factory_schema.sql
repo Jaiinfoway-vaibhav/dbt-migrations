@@ -173,6 +173,25 @@ CREATE TABLE IF NOT EXISTS agent_tool_usage (
 CREATE INDEX IF NOT EXISTS idx_agent_tool_usage_agent ON agent_tool_usage(agent_id);
 CREATE INDEX IF NOT EXISTS idx_agent_tool_usage_tool ON agent_tool_usage(tool_id);
 
+-- Agent-Connection Mappings (for MCP OAuth isolation)
+-- Maps agents to specific Nango connections, allowing multiple agents to use different connections
+-- for the same MCP server (e.g., Agent1 uses Gmail account A, Agent2 uses Gmail account B)
+CREATE TABLE IF NOT EXISTS agent_connections (
+    agent_id VARCHAR(255) REFERENCES dynamic_agents(agent_id) ON DELETE CASCADE,
+    user_id VARCHAR(255) NOT NULL,
+    mcp_server_name VARCHAR(255) NOT NULL,  -- e.g., 'gmail-mcp', 'slack-mcp'
+    nango_provider_key VARCHAR(255) NOT NULL,  -- e.g., 'google-mail', 'slack'
+    nango_connection_id VARCHAR(255) NOT NULL,  -- The specific Nango connection ID to use
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (agent_id, user_id, mcp_server_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_connections_agent_id ON agent_connections(agent_id);
+CREATE INDEX IF NOT EXISTS idx_agent_connections_user_id ON agent_connections(user_id);
+CREATE INDEX IF NOT EXISTS idx_agent_connections_mcp_server ON agent_connections(mcp_server_name);
+
 -- Function to find similar agents (for reuse detection)
 CREATE OR REPLACE FUNCTION find_similar_agents(
     p_tools JSONB,

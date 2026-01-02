@@ -26,6 +26,7 @@ from ...utils.redis_client import (
     add_chunk_to_queue,
     get_processing_state,
     get_metadata,
+    list_all_sessions,
 )
 from ...utils.background_processor import start_background_processing
 
@@ -117,6 +118,71 @@ class MeetingStatusResponse(BaseModel):
     chunks_processed: int
     total_chunks: int
     processing_state: Optional[Dict[str, Any]] = None
+
+
+@router.get("/")
+async def list_meetings():
+    """
+    List all past meetings.
+    
+    Returns:
+        List of all meeting sessions, sorted by date (newest first)
+    """
+    try:
+        sessions = await list_all_sessions()
+        
+        # Format sessions for response
+        meetings = []
+        for session in sessions:
+            session_id = session.get("session_id", "")
+            status = session.get("status", "unknown")
+            created_at = session.get("created_at", "")
+            transcript = session.get("transcript", "")
+            chunks_processed = session.get("chunks_processed", 0)
+            total_chunks = session.get("total_chunks", 0)
+            stopped_at = session.get("stopped_at", "")
+            
+            # Calculate duration if available
+            duration = 0
+            if created_at and stopped_at:
+                try:
+                    import arrow
+                    start = arrow.get(created_at)
+                    end = arrow.get(stopped_at)
+                    duration = (end - start).total_seconds()
+                except Exception:
+                    pass
+            
+            # Generate title from transcript or use default
+            title = "Meeting"
+            if transcript:
+                # Use first 50 chars of transcript as title
+                title = transcript.strip().split("\n")[0][:50]
+                if len(transcript.strip().split("\n")[0]) > 50:
+                    title += "..."
+            
+            meeting_data = {
+                "id": session_id,
+                "session_id": session_id,
+                "title": title,
+                "status": status,
+                "created_at": created_at,
+                "stopped_at": stopped_at,
+                "transcript": transcript,
+                "duration": int(duration),
+                "chunks_processed": chunks_processed,
+                "total_chunks": total_chunks,
+            }
+            
+            meetings.append(meeting_data)
+        
+        return {
+            "meetings": meetings,
+            "total": len(meetings),
+        }
+    except Exception as e:
+        logger.exception("Failed to list meetings")
+        raise HTTPException(status_code=500, detail=f"Failed to list meetings: {str(e)}")
 
 
 @router.post("/start", response_model=MeetingSessionResponse)

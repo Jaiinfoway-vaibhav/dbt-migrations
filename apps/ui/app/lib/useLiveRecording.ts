@@ -143,7 +143,14 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
         formData.append("audio_chunk", audioBlob, `chunk_${index}.wav`);
         formData.append("chunk_index", index.toString());
 
-        const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+        // Convert WebSocket URL to HTTP URL for axios
+        let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+        if (websocketUrl.startsWith("ws://")) {
+          websocketUrl = websocketUrl.replace("ws://", "http://");
+        } else if (websocketUrl.startsWith("wss://")) {
+          websocketUrl = websocketUrl.replace("wss://", "https://");
+        }
+        
         const response = await axios.post(
           `${websocketUrl}/api/meetings/${sessionIdRef.current}/chunk`,
           formData,
@@ -225,16 +232,27 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
         try {
           const message = JSON.parse(event.data);
           
-          // Handle transcript updates
+          // Handle transcript updates (during recording and background processing)
           if (message.type === "transcript_update" && message.session_id === sessionId) {
             const transcript = message.content || "";
+            console.log(`[useLiveRecording] Received transcript update: ${transcript.length} chars`);
             setState((prev) => ({ ...prev, liveTranscript: transcript }));
             onTranscriptUpdate?.(transcript);
           }
           
           // Handle meeting stopped event
           if (message.type === "system" && message.event === "meeting_stopped") {
-            console.log("Meeting stopped event received");
+            console.log("[useLiveRecording] Meeting stopped event received, background processing started");
+            setState((prev) => ({ ...prev, isRecording: false }));
+          }
+          
+          // Handle meeting completed event
+          if (message.type === "system" && message.event === "meeting_completed") {
+            console.log("[useLiveRecording] Meeting completed event received");
+            // Keep WebSocket open for a bit, then disconnect
+            setTimeout(() => {
+              disconnectWebSocket();
+            }, 2000); // Disconnect 2 seconds after completion
           }
         } catch (error) {
           console.error("Error parsing WebSocket message:", error);
@@ -283,12 +301,46 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       }));
 
       // Start recording session on server
-      const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-      const response = await axios.post(`${websocketUrl}/api/meetings/start`, {}, {
-        timeout: 10000, // 10 seconds timeout
-      });
+      // Convert WebSocket URL to HTTP URL for axios requests
+      let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+      
+      // If it's a WebSocket URL (ws:// or wss://), convert to HTTP/HTTPS
+      if (websocketUrl.startsWith("ws://")) {
+        websocketUrl = websocketUrl.replace("ws://", "http://");
+      } else if (websocketUrl.startsWith("wss://")) {
+        websocketUrl = websocketUrl.replace("wss://", "https://");
+      }
+      
+      const apiUrl = `${websocketUrl}/api/meetings/start`;
+      
+      console.log(`[useLiveRecording] 🎤 Starting meeting session...`);
+      console.log(`[useLiveRecording] Original URL: ${process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'not set'}`);
+      console.log(`[useLiveRecording] Converted HTTP URL: ${websocketUrl}`);
+      console.log(`[useLiveRecording] API URL: ${apiUrl}`);
+      
+      let response;
+      try {
+        response = await axios.post(apiUrl, {}, {
+          timeout: 10000, // 10 seconds timeout
+        });
+        
+        console.log(`[useLiveRecording] ✅ Meeting session response:`, response.data);
+        console.log(`[useLiveRecording] Response status: ${response.status}`);
+      } catch (apiError) {
+        console.error(`[useLiveRecording] ❌ API call failed:`, apiError);
+        if (axios.isAxiosError(apiError)) {
+          console.error(`[useLiveRecording] Error details:`, {
+            message: apiError.message,
+            status: apiError.response?.status,
+            statusText: apiError.response?.statusText,
+            data: apiError.response?.data,
+            url: apiError.config?.url,
+          });
+        }
+        throw apiError; // Re-throw to be caught by outer catch
+      }
 
-      if (!response.data) {
+      if (!response || !response.data) {
         throw new Error("No response data from server");
       }
 
@@ -368,6 +420,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
         setState((prev) => ({ ...prev, duration: prev.duration + 1 }));
       }, 1000);
     } catch (error) {
+      console.error("[useLiveRecording] Error in startRecording:", error);
       const errorMessage =
         axios.isAxiosError(error) && error.response?.data?.error
           ? error.response.data.error
@@ -376,9 +429,20 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
           : error instanceof Error
           ? error.message
           : "Failed to start recording";
+      
+      // More specific error messages
+      let userFriendlyMessage = errorMessage;
+      if (errorMessage.includes("getUserMedia")) {
+        userFriendlyMessage = "Microphone access denied. Please allow microphone permissions in your browser settings.";
+      } else if (errorMessage.includes("Network") || errorMessage.includes("ECONNREFUSED")) {
+        userFriendlyMessage = "Cannot connect to server. Make sure the WebSocket service is running on port 8004.";
+      } else if (errorMessage.includes("timeout")) {
+        userFriendlyMessage = "Request timed out. The server may be busy. Please try again.";
+      }
+      
       isRecordingRef.current = false;
-      setState((prev) => ({ ...prev, error: errorMessage, isRecording: false }));
-      onError?.(errorMessage);
+      setState((prev) => ({ ...prev, error: userFriendlyMessage, isRecording: false }));
+      onError?.(userFriendlyMessage);
     }
   }, [sampleRate, bufferSize, samplesPerChunk, processBuffer, processQueue, connectWebSocket, onError, onSessionStart]);
 
@@ -395,8 +459,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
         timerRef.current = null;
       }
 
-      // Disconnect WebSocket
-      disconnectWebSocket();
+      // Keep WebSocket open for background processing updates
+      // Don't disconnect here - we need to receive transcript updates during processing
 
       // Stop capturing audio hardware
       if (mediaStreamRef.current) {
@@ -441,7 +505,14 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       // Finally, tell backend to stop the session
       if (sessionIdRef.current) {
         console.log("Stopping session on server...");
-        const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+        // Convert WebSocket URL to HTTP URL for axios
+        let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+        if (websocketUrl.startsWith("ws://")) {
+          websocketUrl = websocketUrl.replace("ws://", "http://");
+        } else if (websocketUrl.startsWith("wss://")) {
+          websocketUrl = websocketUrl.replace("wss://", "https://");
+        }
+        
         const response = await axios.post(
           `${websocketUrl}/api/meetings/${sessionIdRef.current}/stop`,
           {},
@@ -451,14 +522,22 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
         );
 
         if (response.data) {
-          // Final transcript will be received via WebSocket
+          console.log("[useLiveRecording] Session stopped, background processing started");
+          // Update state to show processing
+          setState((prev) => ({ 
+            ...prev, 
+            isRecording: false,
+            // Keep WebSocket connected for background updates
+          }));
+          // Final transcript will be received via WebSocket during background processing
           onSessionStop?.();
         } else {
           throw new Error("Failed to stop recording session");
         }
       }
 
-      setState((prev) => ({ ...prev, isRecording: false }));
+      // Don't set isRecording to false here - it's already set above
+      // WebSocket stays connected to receive background processing updates
     } catch (error) {
       const errorMessage =
         axios.isAxiosError(error) && error.response?.data?.error

@@ -68,6 +68,7 @@ class AgentPlan(BaseModel):
     """Proposed agent plan."""
     name: str
     description: str
+    system_prompt: Optional[str] = None
     tools: List[ToolInfo]
     sub_agents: List[SubAgentInfo] = []
     capabilities: List[AgentCapability]

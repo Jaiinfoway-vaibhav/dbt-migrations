@@ -788,6 +788,172 @@ def list_zoom_recordings(user_id: Optional[str] = None) -> str:
         return f"❌ Failed to fetch Zoom recordings: {e}"
 
 
+# ============ CLICKUP INTEGRATION ============
+
+def get_clickup_workspaces(user_id: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Get ClickUp workspaces for the connected user.
+
+    Args:
+        user_id: Optional user ID
+
+    Returns:
+        Dictionary with workspaces list
+    """
+    logger.info(f"📋 Fetching ClickUp workspaces for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return {"error": "HTTP client not available", "workspaces": []}
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/clickup/workspaces"
+        if user_id:
+            url += f"?userId={user_id}"
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return {
+                    "error": "No ClickUp connection found. Please connect ClickUp via Integrations first.",
+                    "workspaces": [],
+                    "help": "Go to /studio, click Integrations, and connect your ClickUp account.",
+                }
+
+            response.raise_for_status()
+            return response.json()
+
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch ClickUp workspaces: {e}")
+        return {"error": str(e), "workspaces": []}
+
+
+def list_clickup_workspaces(user_id: Optional[str] = None) -> str:
+    """
+    List ClickUp workspaces in a human-readable format.
+
+    Args:
+        user_id: Optional user ID
+
+    Returns:
+        Formatted string listing workspaces
+    """
+    result = get_clickup_workspaces(user_id)
+
+    if result.get("error"):
+        return f"❌ Error: {result['error']}\n\n{result.get('help', '')}"
+
+    workspaces = result.get("workspaces", [])
+    if not workspaces:
+        return "No ClickUp workspaces found."
+
+    lines = [f"📋 Found {len(workspaces)} ClickUp workspaces:\n"]
+
+    for i, ws in enumerate(workspaces, 1):
+        lines.append(f"\n{i}. **{ws.get('name', 'Unknown')}**")
+        lines.append(f"   🆔 ID: {ws.get('id', 'N/A')}")
+        lines.append(f"   👥 Members: {ws.get('members', 0)}")
+
+    return "\n".join(lines)
+
+
+def get_clickup_tasks(
+    user_id: Optional[str] = None,
+    list_id: Optional[str] = None,
+    team_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Get ClickUp tasks for the connected user.
+
+    Args:
+        user_id: Optional user ID
+        list_id: Optional list ID to get tasks from
+        team_id: Optional team/workspace ID to get all tasks
+
+    Returns:
+        Dictionary with tasks list
+    """
+    logger.info(f"✅ Fetching ClickUp tasks for user: {user_id or 'default'}")
+
+    if not HTTPX_AVAILABLE:
+        return {"error": "HTTP client not available", "tasks": []}
+
+    try:
+        import httpx
+
+        url = f"{UI_API_URL}/api/nango/clickup/tasks"
+        params = []
+        if user_id:
+            params.append(f"userId={user_id}")
+        if list_id:
+            params.append(f"listId={list_id}")
+        if team_id:
+            params.append(f"teamId={team_id}")
+        if params:
+            url += "?" + "&".join(params)
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.get(url)
+
+            if response.status_code == 404:
+                return {
+                    "error": "No ClickUp connection found. Please connect ClickUp via Integrations first.",
+                    "tasks": [],
+                    "help": "Go to /studio, click Integrations, and connect your ClickUp account.",
+                }
+
+            response.raise_for_status()
+            return response.json()
+
+    except Exception as e:
+        logger.error(f"❌ Failed to fetch ClickUp tasks: {e}")
+        return {"error": str(e), "tasks": []}
+
+
+def list_clickup_tasks(
+    user_id: Optional[str] = None,
+    list_id: Optional[str] = None,
+    team_id: Optional[str] = None,
+) -> str:
+    """
+    List ClickUp tasks in a human-readable format.
+
+    Args:
+        user_id: Optional user ID
+        list_id: Optional list ID to get tasks from
+        team_id: Optional team/workspace ID
+
+    Returns:
+        Formatted string listing tasks
+    """
+    result = get_clickup_tasks(user_id, list_id, team_id)
+
+    if result.get("error"):
+        return f"❌ Error: {result['error']}\n\n{result.get('help', '')}"
+
+    tasks = result.get("tasks", [])
+    if not tasks:
+        return "No ClickUp tasks found."
+
+    lines = [f"✅ Found {len(tasks)} ClickUp tasks:\n"]
+
+    for i, task in enumerate(tasks, 1):
+        status = task.get("status", "Unknown")
+        priority = task.get("priority", "None")
+        lines.append(f"\n{i}. **{task.get('name', 'Untitled')}**")
+        lines.append(f"   📊 Status: {status} | Priority: {priority}")
+        if task.get("assignees"):
+            lines.append(f"   👤 Assignees: {', '.join(task['assignees'])}")
+        if task.get("due_date"):
+            lines.append(f"   📅 Due: {task['due_date']}")
+        if task.get("url"):
+            lines.append(f"   🔗 {task['url']}")
+
+    return "\n".join(lines)
+
+
 # ============ MICROSOFT TEAMS INTEGRATION ============
 
 def list_teams_messages(
@@ -1236,6 +1402,8 @@ User Query
     │
     ├─► About meetings/recordings? ──► list_zoom_meetings() or list_zoom_recordings()
     │
+    ├─► About tasks/projects (ClickUp)? ──► list_clickup_tasks() or list_clickup_workspaces()
+    │
     ├─► About database data? ──► query_postgresql() or query_neo4j()
     │
     ├─► About documents/transcripts? ──► knowledge_search() or search_vector_store()
@@ -1283,6 +1451,13 @@ User Query
   - Types: 'scheduled', 'live', 'upcoming'
 - `list_zoom_recordings()`: List Zoom cloud recordings
 
+### ✅ PROJECT MANAGEMENT - CLICKUP (Require OAuth Connection)
+- `list_clickup_workspaces()`: List all ClickUp workspaces
+- `list_clickup_tasks(list_id=None, team_id=None)`: List ClickUp tasks
+  - Filter by list_id or team_id (workspace ID)
+- `get_clickup_workspaces()`: Get raw workspace data
+- `get_clickup_tasks()`: Get raw task data
+
 ### 🗄️ DATABASES (Configured via .env)
 - `query_postgresql(query, limit=100)`: Execute read-only SQL queries
   - ONLY SELECT queries allowed for security
@@ -1319,7 +1494,13 @@ User Query
 → Use list_github_repos()
 ```
 
-### Example 5: "Find files about marketing in Drive"
+### Example 5: "Show me my ClickUp tasks"
+```
+→ Use list_clickup_tasks()
+→ If error "not connected", tell user to connect via Integrations
+```
+
+### Example 6: "Find files about marketing in Drive"
 ```
 → Use list_drive_files(query="name contains 'marketing'")
 ```
@@ -1395,6 +1576,11 @@ Remember: You have access to powerful integrations. Use them intelligently to he
             # Zoom
             list_zoom_meetings,
             list_zoom_recordings,
+            # ClickUp
+            get_clickup_workspaces,
+            list_clickup_workspaces,
+            get_clickup_tasks,
+            list_clickup_tasks,
             # Databases
             query_postgresql,
             query_neo4j,

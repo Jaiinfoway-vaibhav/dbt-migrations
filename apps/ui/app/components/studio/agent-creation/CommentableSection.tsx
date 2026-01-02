@@ -65,8 +65,8 @@ export const CommentableSection: FC<CommentableSectionProps> = ({
                     isHighlighted ? "bg-blue-50" : isHovered ? "bg-gray-50" : ""
                 }`}
             >
-                <div className="text-xs text-gray-500 mb-1">{label}</div>
-                <div className="text-sm text-gray-900">
+                <div className="text-[10px] md:text-xs text-gray-500 mb-1 truncate">{label}</div>
+                <div className="text-xs md:text-sm text-gray-900 break-words">
                     {typeof value === "string" ? value : value}
                 </div>
             </div>
