@@ -10,6 +10,48 @@ MCP (Model Context Protocol) servers provide tool integrations for the Intellibo
 - Servers use **HTTP transport** and expose a `/mcp` endpoint
 - All servers are in `services/mcp-servers/src/`
 
+## Transport Types Explained
+
+MCP supports multiple transport protocols. We use **HTTP** for our servers:
+
+| Transport | Protocol | Description | When to Use |
+|-----------|----------|-------------|-------------|
+| **HTTP** ✅ | JSON-RPC over HTTP POST | Simple request/response model | **Our choice** - Best for tool calls, stateless, easy to deploy |
+| **SSE** | Server-Sent Events | Server pushes events to client | Streaming LLM responses, real-time notifications |
+| **stdio** | Standard I/O | Pipes stdin/stdout | Local CLI tools (Claude Desktop plugins) |
+| **WebSocket** | Bidirectional WS | Full-duplex communication | Real-time bidirectional needs |
+
+### Why We Use HTTP (Not SSE)
+
+1. **Simplicity**: Each tool call is a single request → response
+2. **Stateless**: No connection management, easy to scale
+3. **Reliability**: Works with any HTTP client, load balancers, proxies
+4. **Sufficient**: Tool calls like "list tasks" or "get emails" don't need streaming
+
+### When You'd Use SSE Instead
+
+SSE is only needed if:
+- You need to **stream** long responses token-by-token (like LLM output)
+- You need server-initiated **push notifications**
+
+For Intellibooks MCP servers, HTTP is the correct choice.
+
+### Our HTTP Implementation
+
+```python
+# base.py - How our HTTP transport works
+@self.app.post("/mcp")
+async def handle_mcp(request: Request):
+    body = await request.json()
+
+    # JSON-RPC 2.0 methods
+    if method == "tools/list":
+        return {"tools": self.tools}
+    elif method == "tools/call":
+        result = await self.handle_tool(name, arguments)
+        return {"content": [{"type": "text", "text": json.dumps(result)}]}
+```
+
 ## How Nango OAuth Works (For End Users)
 
 1. **Admin Setup (You):** Configure OAuth apps in Nango dashboard with your credentials
