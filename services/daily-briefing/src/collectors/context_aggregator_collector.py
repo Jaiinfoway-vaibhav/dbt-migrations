@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Dict, List, Optional
 import logging
+from dateutil import parser as date_parser
 from .base import BaseCollector
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,8 @@ class ContextAggregatorCollector(BaseCollector):
         context_aggregator_url: str,
         mcp_gateway_url: Optional[str] = None,
         rag_service_url: Optional[str] = None,
-        attachment_storage_path: Optional[str] = None
+        attachment_storage_path: Optional[str] = None,
+        anthropic_api_key: Optional[str] = None
     ):
         """Initialize collector.
 
@@ -27,14 +29,19 @@ class ContextAggregatorCollector(BaseCollector):
             mcp_gateway_url: MCP Gateway URL for downloading attachments
             rag_service_url: RAG service URL for indexing documents
             attachment_storage_path: Path for storing attachments
+            anthropic_api_key: Anthropic API key for LLM processing
         """
         super().__init__(nango_secret_key)
         self.context_aggregator_url = context_aggregator_url
         self.mcp_gateway_url = mcp_gateway_url
         self.rag_service_url = rag_service_url
         self.attachment_storage_path = attachment_storage_path
+        self.anthropic_api_key = anthropic_api_key
         self._downloader = None
         self._indexer = None
+        self._entity_extractor = None
+        self._correlation_engine = None
+        self._insight_generator = None
 
     async def collect(
         self, user_id: str, since: datetime, until: Optional[datetime] = None
@@ -56,9 +63,18 @@ class ContextAggregatorCollector(BaseCollector):
         hours = int((until - since).total_seconds() / 3600)
 
         try:
-            response = await self.client.get(
-                f"{self.context_aggregator_url}/api/context",
-                params={"user_id": user_id, "hours": hours},
+            # Call POST /api/context/daily endpoint (correct endpoint)
+            response = await self.client.post(
+                f"{self.context_aggregator_url}/api/context/daily",
+                json={
+                    "user_id": user_id,
+                    "hours": hours,
+                    "include_emails": True,
+                    "include_chats": True,
+                    "include_documents": True,
+                    "include_tasks": True,
+                    "include_meetings": True,
+                },
             )
 
             if response.status_code == 200:
@@ -105,6 +121,25 @@ class ContextAggregatorCollector(BaseCollector):
 
         return activities
 
+    def _parse_timestamp(self, timestamp_str: Optional[str]) -> Optional[datetime]:
+        """Parse timestamp string to datetime object.
+
+        Args:
+            timestamp_str: ISO format timestamp string
+
+        Returns:
+            datetime object or None if parsing fails
+        """
+        if not timestamp_str:
+            return None
+
+        try:
+            # Try parsing with dateutil (handles various ISO formats)
+            return date_parser.parse(timestamp_str)
+        except Exception as e:
+            logger.warning(f"Failed to parse timestamp '{timestamp_str}': {e}")
+            return datetime.now()
+
     def normalize(self, raw_data: Dict) -> Dict:
         """Normalize activity from context-aggregator format.
 
@@ -137,7 +172,7 @@ class ContextAggregatorCollector(BaseCollector):
             "source": email.get("source", "unknown"),
             "activity_type": "email",
             "category": "communication",
-            "timestamp": email.get("timestamp"),
+            "timestamp": self._parse_timestamp(email.get("timestamp")),
             "priority": self._detect_priority(email),
             "sentiment": "neutral",
             "data": {
@@ -166,7 +201,7 @@ class ContextAggregatorCollector(BaseCollector):
             "source": message.get("source", "unknown"),
             "activity_type": "message",
             "category": "communication",
-            "timestamp": message.get("timestamp"),
+            "timestamp": self._parse_timestamp(message.get("timestamp")),
             "priority": "normal",
             "sentiment": "neutral",
             "data": {
@@ -193,7 +228,7 @@ class ContextAggregatorCollector(BaseCollector):
             "source": task.get("source", "unknown"),
             "activity_type": "task",
             "category": "work",
-            "timestamp": task.get("updated_at"),
+            "timestamp": self._parse_timestamp(task.get("updated_at")),
             "priority": task.get("priority", "normal"),
             "sentiment": "neutral",
             "data": {
@@ -221,7 +256,7 @@ class ContextAggregatorCollector(BaseCollector):
             "source": meeting.get("source", "unknown"),
             "activity_type": "meeting",
             "category": "collaboration",
-            "timestamp": meeting.get("start_time"),
+            "timestamp": self._parse_timestamp(meeting.get("start_time")),
             "priority": "normal",
             "sentiment": "neutral",
             "data": {
@@ -249,7 +284,7 @@ class ContextAggregatorCollector(BaseCollector):
             "source": doc.get("source", "unknown"),
             "activity_type": "document",
             "category": "work",
-            "timestamp": doc.get("modified_at"),
+            "timestamp": self._parse_timestamp(doc.get("modified_at")),
             "priority": "normal",
             "sentiment": "neutral",
             "data": {
@@ -407,3 +442,265 @@ class ContextAggregatorCollector(BaseCollector):
                 continue
 
         return activities
+
+    async def extract_entities(
+        self,
+        activities: List[Dict],
+        user_id: str
+    ) -> Dict:
+        """Extract entities from activities using LLM.
+
+        Args:
+            activities: List of normalized activity dicts
+            user_id: User ID
+
+        Returns:
+            Dict of aggregated entities with counts
+        """
+        if not self.anthropic_api_key:
+            logger.warning("Entity extraction disabled (missing Anthropic API key)")
+            return {"people": {}, "projects": {}, "clients": {}, "topics": {}}
+
+        # Lazy import
+        from ..processors.entity_extractor import EntityExtractor
+
+        if not self._entity_extractor:
+            self._entity_extractor = EntityExtractor(api_key=self.anthropic_api_key)
+
+        try:
+            # Convert activities to format expected by entity extractor
+            activities_for_extraction = []
+            for activity in activities:
+                activities_for_extraction.append({
+                    "id": activity.get("activity_id"),
+                    "activity_type": activity.get("activity_type"),
+                    "data": activity.get("data", {}),
+                    "timestamp": activity.get("timestamp"),
+                })
+
+            # Extract entities in batches
+            entities = await self._entity_extractor.extract_from_batch(
+                activities=activities_for_extraction,
+                max_batch_size=10
+            )
+
+            logger.info(
+                f"✓ Extracted entities: {len(entities.get('people', {}))} people, "
+                f"{len(entities.get('projects', {}))} projects, "
+                f"{len(entities.get('clients', {}))} clients, "
+                f"{len(entities.get('topics', {}))} topics"
+            )
+
+            # Update activities with extracted entities
+            for activity in activities:
+                activity_id = activity.get("activity_id")
+
+                # Find entities for this activity
+                activity_entities = {
+                    "people": [],
+                    "projects": [],
+                    "clients": [],
+                    "topics": [],
+                    "task_references": []
+                }
+
+                # Check each entity type
+                for person_data in entities.get("people", {}).values():
+                    if activity_id in person_data.get("activity_ids", []):
+                        activity_entities["people"].append(person_data)
+
+                for project_data in entities.get("projects", {}).values():
+                    if activity_id in project_data.get("activity_ids", []):
+                        activity_entities["projects"].append(project_data)
+
+                for client_data in entities.get("clients", {}).values():
+                    if activity_id in client_data.get("activity_ids", []):
+                        activity_entities["clients"].append(client_data)
+
+                for topic_data in entities.get("topics", {}).values():
+                    if activity_id in topic_data.get("activity_ids", []):
+                        activity_entities["topics"].append(topic_data.get("name"))
+
+                # Update activity
+                activity["entities"] = activity_entities
+
+            return entities
+
+        except Exception as e:
+            logger.error(f"Error extracting entities: {e}")
+            return {"people": {}, "projects": {}, "clients": {}, "topics": {}}
+
+    async def detect_correlations(
+        self,
+        activities: List[Dict]
+    ) -> List[Dict]:
+        """Detect correlations between activities.
+
+        Args:
+            activities: List of normalized activity dicts with entities
+
+        Returns:
+            List of correlation dicts
+        """
+        # Lazy import
+        from ..processors.correlation_engine import CorrelationEngine
+
+        if not self._correlation_engine:
+            self._correlation_engine = CorrelationEngine()
+
+        try:
+            correlations = await self._correlation_engine.find_correlations(activities)
+
+            logger.info(f"✓ Detected {len(correlations)} correlations")
+
+            return correlations
+
+        except Exception as e:
+            logger.error(f"Error detecting correlations: {e}")
+            return []
+
+    async def generate_insights(
+        self,
+        activities: List[Dict],
+        entities: Dict,
+        correlations: List[Dict]
+    ) -> List[Dict]:
+        """Generate insights from activities, entities, and correlations.
+
+        Args:
+            activities: List of normalized activity dicts
+            entities: Aggregated entities dict
+            correlations: List of correlations
+
+        Returns:
+            List of insight dicts
+        """
+        if not self.anthropic_api_key:
+            logger.warning("Insight generation disabled (missing Anthropic API key)")
+            return []
+
+        # Lazy import
+        from ..processors.insight_generator import InsightGenerator
+        from ..processors.correlation_engine import CorrelationEngine
+
+        if not self._insight_generator:
+            self._insight_generator = InsightGenerator(api_key=self.anthropic_api_key)
+
+        if not self._correlation_engine:
+            self._correlation_engine = CorrelationEngine()
+
+        try:
+            # Detect risks using correlation engine
+            risks = self._correlation_engine.detect_risks(activities, correlations)
+
+            logger.info(f"✓ Detected {len(risks)} risks")
+
+            # Generate insights
+            insights = await self._insight_generator.generate_insights(
+                activities=activities,
+                entities=entities,
+                correlations=correlations,
+                risks=risks
+            )
+
+            logger.info(f"✓ Generated {len(insights)} insights")
+
+            return insights
+
+        except Exception as e:
+            logger.error(f"Error generating insights: {e}")
+            return []
+
+    async def collect_and_process(
+        self,
+        user_id: str,
+        hours: int = 24
+    ) -> Dict:
+        """Complete collection and processing pipeline.
+
+        Args:
+            user_id: User ID
+            hours: Number of hours to collect
+
+        Returns:
+            Dict with activities, entities, correlations, insights
+        """
+        from datetime import timedelta
+
+        until = datetime.now()
+        since = until - timedelta(hours=hours)
+
+        logger.info(f"Starting collection for user {user_id} (last {hours} hours)")
+
+        # Step 1: Collect raw data
+        raw_activities = await self.collect(user_id, since, until)
+        logger.info(f"✓ Collected {len(raw_activities)} raw activities")
+
+        # Step 2: Normalize activities
+        normalized_activities = []
+        for raw_data in raw_activities:
+            normalized = self.normalize(raw_data)
+            if normalized:
+                normalized_activities.append(normalized)
+
+        logger.info(f"✓ Normalized {len(normalized_activities)} activities")
+
+        # Step 3: Process attachments (download + index)
+        normalized_activities = await self.process_attachments(
+            normalized_activities,
+            user_id
+        )
+        logger.info(f"✓ Processed attachments")
+
+        # Step 4: Extract entities
+        entities = await self.extract_entities(normalized_activities, user_id)
+        logger.info(f"✓ Extracted entities")
+
+        # Step 5: Detect correlations
+        correlations = await self.detect_correlations(normalized_activities)
+        logger.info(f"✓ Detected correlations")
+
+        # Step 6: Generate insights
+        insights = await self.generate_insights(
+            normalized_activities,
+            entities,
+            correlations
+        )
+        logger.info(f"✓ Generated insights")
+
+        # Return complete result
+        return {
+            "activities": normalized_activities,
+            "entities": entities,
+            "correlations": correlations,
+            "insights": insights,
+            "summary": {
+                "total_activities": len(normalized_activities),
+                "by_type": self._count_by_type(normalized_activities),
+                "by_source": self._count_by_source(normalized_activities),
+                "entity_counts": {
+                    "people": len(entities.get("people", {})),
+                    "projects": len(entities.get("projects", {})),
+                    "clients": len(entities.get("clients", {})),
+                    "topics": len(entities.get("topics", {})),
+                },
+                "correlation_count": len(correlations),
+                "insight_count": len(insights),
+            }
+        }
+
+    def _count_by_type(self, activities: List[Dict]) -> Dict[str, int]:
+        """Count activities by type."""
+        counts = {}
+        for activity in activities:
+            activity_type = activity.get("activity_type", "unknown")
+            counts[activity_type] = counts.get(activity_type, 0) + 1
+        return counts
+
+    def _count_by_source(self, activities: List[Dict]) -> Dict[str, int]:
+        """Count activities by source."""
+        counts = {}
+        for activity in activities:
+            source = activity.get("source", "unknown")
+            counts[source] = counts.get(source, 0) + 1
+        return counts

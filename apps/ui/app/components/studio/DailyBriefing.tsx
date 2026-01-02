@@ -176,17 +176,61 @@ export default function DailyBriefing({
     const [error, setError] = useState<string | null>(null);
     const [hours, setHours] = useState(24);
     const [refreshing, setRefreshing] = useState(false);
+    const [dataSource, setDataSource] = useState<'stored' | 'live' | null>(null);
 
     const CONTEXT_AGGREGATOR_URL = "http://localhost:8006";
+    const DAILY_BRIEFING_URL = "http://localhost:8008";
 
-    const fetchContext = async () => {
+    const fetchContext = async (forceLive = false) => {
         if (!userId) return;
 
         setLoading(true);
         setError(null);
 
         try {
-            // Fetch full context
+            // OPTIMIZATION: First try to load from stored Daily Briefing data (FAST)
+            // Only make live MCP calls if forced or no stored data available
+            if (!forceLive) {
+                try {
+                    console.log('[DailyBriefing] Attempting to load from stored data...');
+                    const storedRes = await fetch(
+                        `${DAILY_BRIEFING_URL}/api/activities?user_id=${encodeURIComponent(userId)}&hours=${hours}`
+                    );
+
+                    if (storedRes.ok) {
+                        const storedData = await storedRes.json();
+
+                        // Check if we have meaningful data
+                        if (storedData.activities && storedData.activities.length > 0) {
+                            console.log(`[DailyBriefing] ✓ Loaded ${storedData.activities.length} activities from stored data`);
+
+                            // Transform stored activities to match DailyContext format
+                            const transformedContext = transformStoredToContext(storedData.activities, userId);
+                            setContext(transformedContext);
+                            setDataSource('stored');
+
+                            // Also fetch stats for summary
+                            const statsRes = await fetch(
+                                `${DAILY_BRIEFING_URL}/api/stats?user_id=${encodeURIComponent(userId)}&days=${Math.ceil(hours / 24)}`
+                            );
+                            if (statsRes.ok) {
+                                const statsData = await statsRes.json();
+                                setSummary(transformStatsToSummary(statsData.stats));
+                            }
+
+                            setLoading(false);
+                            return; // Success - exit early
+                        } else {
+                            console.log('[DailyBriefing] No stored data available, falling back to live fetch');
+                        }
+                    }
+                } catch (storedErr) {
+                    console.warn('[DailyBriefing] Error loading stored data, falling back to live fetch:', storedErr);
+                }
+            }
+
+            // Fallback: Fetch from Context Aggregator (makes live MCP calls)
+            console.log('[DailyBriefing] Fetching from live sources (Context Aggregator)...');
             const contextRes = await fetch(`${CONTEXT_AGGREGATOR_URL}/api/context/daily`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -207,6 +251,8 @@ export default function DailyBriefing({
 
             const contextData = await contextRes.json();
             setContext(contextData);
+            setDataSource('live');
+            console.log('[DailyBriefing] ✓ Loaded live data from Context Aggregator');
 
             // Also fetch summary for quick counts
             const summaryRes = await fetch(
@@ -224,9 +270,104 @@ export default function DailyBriefing({
         }
     };
 
-    const handleRefresh = async () => {
+    // Transform stored activities to DailyContext format
+    const transformStoredToContext = (activities: any[], userId: string): DailyContext => {
+        const now = new Date();
+        const periodStart = new Date(now.getTime() - hours * 60 * 60 * 1000);
+
+        return {
+            user_id: userId,
+            generated_at: now.toISOString(),
+            period_start: periodStart.toISOString(),
+            period_end: now.toISOString(),
+            emails: activities
+                .filter((a) => a.activity_type === 'email')
+                .map((a) => ({
+                    id: a.id,
+                    source: a.source,
+                    subject: a.metadata?.subject || a.summary || '',
+                    sender: a.metadata?.from?.email || '',
+                    recipients: a.metadata?.to?.map((r: any) => r.email) || [],
+                    snippet: a.metadata?.body_preview || a.summary || '',
+                    timestamp: a.timestamp,
+                    is_read: !a.metadata?.unread,
+                    has_attachments: a.metadata?.has_attachments || false,
+                    labels: a.metadata?.labels || [],
+                })),
+            chats: activities
+                .filter((a) => a.activity_type === 'message')
+                .map((a) => ({
+                    id: a.id,
+                    source: a.source,
+                    channel: a.metadata?.channel || '',
+                    sender: a.metadata?.user?.name || '',
+                    content: a.metadata?.text || a.summary || '',
+                    timestamp: a.timestamp,
+                    thread_id: a.metadata?.thread_ts,
+                    reactions: a.metadata?.reactions?.map((r: any) => r.emoji) || [],
+                })),
+            tasks: activities
+                .filter((a) => a.activity_type === 'task')
+                .map((a) => ({
+                    id: a.id,
+                    source: a.source,
+                    title: a.metadata?.title || a.summary || '',
+                    status: a.metadata?.status || 'open',
+                    priority: a.metadata?.priority,
+                    assignee: a.metadata?.assignee?.name,
+                    due_date: a.metadata?.due_date,
+                    project: a.metadata?.project,
+                    sprint: a.metadata?.sprint,
+                    updated_at: a.timestamp,
+                })),
+            meetings: activities
+                .filter((a) => a.activity_type === 'meeting')
+                .map((a) => ({
+                    id: a.id,
+                    source: a.source,
+                    title: a.metadata?.title || a.summary || '',
+                    start_time: a.metadata?.start_time || a.timestamp,
+                    end_time: a.metadata?.end_time,
+                    duration_minutes: a.metadata?.duration_minutes || 0,
+                    participants: a.metadata?.participants?.map((p: any) => p.name || p.email) || [],
+                    has_recording: !!a.metadata?.recording_url,
+                    has_transcript: !!a.metadata?.transcript_url,
+                    summary: a.summary,
+                })),
+            documents: activities
+                .filter((a) => a.activity_type === 'document')
+                .map((a) => ({
+                    id: a.id,
+                    source: a.source,
+                    name: a.metadata?.title || a.summary || '',
+                    type: a.metadata?.file_type || '',
+                    modified_by: a.metadata?.author || '',
+                    modified_at: a.timestamp,
+                    url: a.metadata?.url,
+                    size_bytes: a.metadata?.file_size || 0,
+                })),
+            errors: {},
+        };
+    };
+
+    // Transform stats to ContextSummary format
+    const transformStatsToSummary = (stats: any): ContextSummary => {
+        return {
+            counts: {
+                emails: stats.by_type?.email || 0,
+                unread_emails: stats.by_priority?.high || 0, // Approximate with high priority
+                chats: stats.by_type?.message || 0,
+                documents: stats.by_type?.document || 0,
+                tasks: stats.by_type?.task || 0,
+                high_priority_tasks: stats.by_priority?.high || 0,
+                meetings: stats.by_type?.meeting || 0,
+            },
+        };
+    };
+
+    const handleRefresh = async (forceLive = false) => {
         setRefreshing(true);
-        await fetchContext();
+        await fetchContext(forceLive);
         setRefreshing(false);
     };
 
@@ -347,6 +488,16 @@ export default function DailyBriefing({
                             </div>
                         </div>
                         <div className="flex items-center gap-2">
+                            {/* Data source indicator */}
+                            {dataSource && (
+                                <div className={`px-3 py-1 rounded-lg text-xs font-medium ${
+                                    dataSource === 'stored'
+                                        ? 'bg-green-100 text-green-700'
+                                        : 'bg-blue-100 text-blue-700'
+                                }`}>
+                                    {dataSource === 'stored' ? '⚡ Fast (Cached)' : '🔄 Live'}
+                                </div>
+                            )}
                             <select
                                 value={hours}
                                 onChange={(e) => setHours(Number(e.target.value))}
@@ -357,14 +508,25 @@ export default function DailyBriefing({
                                 <option value={48}>48 hours</option>
                                 <option value={72}>3 days</option>
                             </select>
-                            <button
-                                onClick={handleRefresh}
-                                disabled={refreshing}
-                                className="p-2 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
-                                title="Refresh"
-                            >
-                                <RefreshCw size={18} className={refreshing ? "animate-spin" : ""} />
-                            </button>
+                            <div className="relative group">
+                                <button
+                                    onClick={() => handleRefresh(false)}
+                                    disabled={refreshing}
+                                    className="p-2 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 transition-colors disabled:opacity-50"
+                                    title="Refresh from cache"
+                                >
+                                    <RefreshCw size={18} className={refreshing ? "animate-spin" : ""} />
+                                </button>
+                                {/* Dropdown for force live refresh */}
+                                <button
+                                    onClick={() => handleRefresh(true)}
+                                    disabled={refreshing}
+                                    className="absolute top-0 left-full ml-1 p-2 bg-blue-100 text-blue-600 rounded-lg hover:bg-blue-200 transition-colors disabled:opacity-50 opacity-0 group-hover:opacity-100"
+                                    title="Force refresh from live sources (slower)"
+                                >
+                                    <Zap size={18} />
+                                </button>
+                            </div>
                             <button
                                 onClick={onClose}
                                 className="p-2 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200 transition-colors"

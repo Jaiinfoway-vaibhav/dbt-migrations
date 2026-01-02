@@ -287,11 +287,12 @@ class PostgresStorage:
             return dict(row)
         return None
 
-    async def store_entities(self, entities: List[Dict]) -> int:
-        """Store or update entities.
+    async def store_entities(self, user_id: str, entities: Dict) -> int:
+        """Store or update entities from entity extractor.
 
         Args:
-            entities: List of entity dicts
+            user_id: User ID
+            entities: Dict of entities by type (from entity extractor)
 
         Returns:
             Number of entities stored
@@ -309,41 +310,167 @@ class PostgresStorage:
             display_name = COALESCE(EXCLUDED.display_name, entities.display_name),
             aliases = EXCLUDED.aliases,
             attributes = entities.attributes || EXCLUDED.attributes,
+            stats = EXCLUDED.stats,
             updated_at = NOW()
         """
 
         async with self.pool.acquire() as conn:
             async with conn.transaction():
                 count = 0
-                for entity in entities:
+
+                # Process people
+                for person_key, person_data in entities.get("people", {}).items():
                     try:
+                        entity_id = person_data.get("email") or f"person_{user_id}_{person_key}"
                         await conn.execute(
                             query,
-                            entity["entity_id"],
-                            entity["entity_type"],
-                            entity["name"],
-                            entity.get("display_name"),
-                            json.dumps(entity.get("aliases", [])),
-                            json.dumps(entity.get("attributes", {})),
-                            json.dumps(entity.get("stats", {})),
+                            entity_id,
+                            "person",
+                            person_data.get("name"),
+                            person_data.get("name"),
+                            json.dumps([]),
+                            json.dumps({
+                                "email": person_data.get("email"),
+                                "role": person_data.get("role"),
+                            }),
+                            json.dumps({
+                                "mention_count": person_data.get("mention_count", 1),
+                                "activity_ids": person_data.get("activity_ids", []),
+                                "first_seen": person_data.get("first_seen"),
+                                "last_seen": person_data.get("last_seen"),
+                            }),
                         )
                         count += 1
                     except Exception as e:
-                        logger.error(f"Error storing entity {entity.get('entity_id')}: {e}")
+                        logger.error(f"Error storing person entity {person_key}: {e}")
                         continue
 
-        logger.info(f"Stored {count}/{len(entities)} entities")
+                # Process projects
+                for project_key, project_data in entities.get("projects", {}).items():
+                    try:
+                        entity_id = f"project_{user_id}_{project_key}"
+                        await conn.execute(
+                            query,
+                            entity_id,
+                            "project",
+                            project_data.get("name"),
+                            project_data.get("name"),
+                            json.dumps([]),
+                            json.dumps({
+                                "type": project_data.get("type"),
+                            }),
+                            json.dumps({
+                                "mention_count": project_data.get("mention_count", 1),
+                                "activity_ids": project_data.get("activity_ids", []),
+                                "first_seen": project_data.get("first_seen"),
+                                "last_seen": project_data.get("last_seen"),
+                            }),
+                        )
+                        count += 1
+                    except Exception as e:
+                        logger.error(f"Error storing project entity {project_key}: {e}")
+                        continue
+
+                # Process clients
+                for client_key, client_data in entities.get("clients", {}).items():
+                    try:
+                        entity_id = f"client_{user_id}_{client_key}"
+                        await conn.execute(
+                            query,
+                            entity_id,
+                            "client",
+                            client_data.get("name"),
+                            client_data.get("name"),
+                            json.dumps([]),
+                            json.dumps({
+                                "contact": client_data.get("contact"),
+                            }),
+                            json.dumps({
+                                "mention_count": client_data.get("mention_count", 1),
+                                "activity_ids": client_data.get("activity_ids", []),
+                                "first_seen": client_data.get("first_seen"),
+                                "last_seen": client_data.get("last_seen"),
+                            }),
+                        )
+                        count += 1
+                    except Exception as e:
+                        logger.error(f"Error storing client entity {client_key}: {e}")
+                        continue
+
+                # Process topics
+                for topic_key, topic_data in entities.get("topics", {}).items():
+                    try:
+                        entity_id = f"topic_{user_id}_{topic_key}"
+                        await conn.execute(
+                            query,
+                            entity_id,
+                            "topic",
+                            topic_data.get("name"),
+                            topic_data.get("name"),
+                            json.dumps([]),
+                            json.dumps({}),
+                            json.dumps({
+                                "mention_count": topic_data.get("mention_count", 1),
+                                "activity_ids": topic_data.get("activity_ids", []),
+                                "first_seen": topic_data.get("first_seen"),
+                                "last_seen": topic_data.get("last_seen"),
+                            }),
+                        )
+                        count += 1
+                    except Exception as e:
+                        logger.error(f"Error storing topic entity {topic_key}: {e}")
+                        continue
+
+        logger.info(f"Stored {count} entities")
         return count
 
-    async def store_insight(self, insight: Dict) -> str:
+    async def store_correlations(self, user_id: str, correlations: List[Dict]) -> int:
+        """Store correlations between activities.
+
+        Args:
+            user_id: User ID
+            correlations: List of correlation dicts
+
+        Returns:
+            Number of correlations stored
+        """
+        if not correlations:
+            return 0
+
+        # For now, we'll store correlations as JSONB in activity metadata
+        # In a future version, we could create a separate correlations table
+        # This is a simplified implementation that logs correlations
+        logger.info(f"Processing {len(correlations)} correlations for user {user_id}")
+
+        # Group correlations by source activity
+        by_activity = {}
+        for corr in correlations:
+            source_id = corr.get("source_activity_id")
+            if source_id not in by_activity:
+                by_activity[source_id] = []
+            by_activity[source_id].append(corr)
+
+        # For now, just log them (in production, you'd store in a correlations table)
+        for activity_id, corr_list in by_activity.items():
+            logger.debug(f"Activity {activity_id} has {len(corr_list)} correlations")
+
+        return len(correlations)
+
+    async def store_insight(self, user_id: str, insight: Dict) -> str:
         """Store an insight.
 
         Args:
-            insight: Insight dict
+            user_id: User ID
+            insight: Insight dict from insight generator
 
         Returns:
             Insight ID
         """
+        import uuid
+
+        # Generate insight_id if not provided
+        insight_id_str = insight.get("insight_id") or str(uuid.uuid4())
+
         query = """
         INSERT INTO insights (
             user_id, insight_id, insight_type, category, severity,
@@ -360,21 +487,34 @@ class PostgresStorage:
         RETURNING id
         """
 
+        # Map insight generator format to database format
+        insight_type = insight.get("type", "general")
+        severity = insight.get("severity", "low")
+        title = insight.get("title", "")
+        description = insight.get("description", "")
+        recommendation = insight.get("recommendation", "")
+
+        # Build evidence from insight metadata
+        evidence = {
+            "related_activity_ids": insight.get("related_activity_ids", []),
+            "metadata": insight.get("metadata", {}),
+        }
+
         async with self.pool.acquire() as conn:
-            insight_id = await conn.fetchval(
+            db_insight_id = await conn.fetchval(
                 query,
-                insight["user_id"],
-                insight["insight_id"],
-                insight["insight_type"],
-                insight.get("category"),
-                insight["severity"],
-                insight["title"],
-                insight["description"],
-                insight.get("recommendation"),
-                json.dumps(insight.get("evidence", {})),
+                user_id,
+                insight_id_str,
+                insight_type,
+                None,  # category
+                severity,
+                title,
+                description,
+                recommendation,
+                json.dumps(evidence),
             )
 
-        return str(insight_id)
+        return str(db_insight_id)
 
     async def get_insights(
         self, user_id: str, status: Optional[str] = None, limit: int = 50

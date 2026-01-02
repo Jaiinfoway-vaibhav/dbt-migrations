@@ -608,9 +608,10 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                 )
                 logger.info(f"📤 Broadcasted user message from {user_id} to other users in session {session_id} (message_id: {user_message_id})")
                 
-                # Add the message_id to message_data so handle_smart_message can use it
+                # Add the message_id and user_id to message_data so handle_smart_message can use it
                 message_data["message_id"] = user_message_id
-                
+                message_data["user_id"] = user_id  # Add user_id for Intelligence Query Agent
+
                 # Process with smart handler (auto-detects intent)
                 response = await handle_smart_message(websocket, message_data, session_id)
 

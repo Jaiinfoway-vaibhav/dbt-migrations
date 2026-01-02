@@ -76,7 +76,11 @@ async def generate_daily_briefing(
     This endpoint:
     1. Collects activities from context-aggregator service
     2. Normalizes and stores them in activity_stream table
-    3. Creates a daily briefing record
+    3. Downloads and indexes attachments
+    4. Extracts entities using LLM
+    5. Detects correlations between activities
+    6. Generates AI-powered insights
+    7. Creates a daily briefing record
 
     Args:
         user_id: User ID from Clerk authentication
@@ -88,24 +92,28 @@ async def generate_daily_briefing(
     try:
         logger.info(f"Generating daily briefing for user {user_id}, looking back {hours} hours")
 
-        until = datetime.now()
-        since = until - timedelta(hours=hours)
-
-        # Collect from context-aggregator
+        # Collect and process with full pipeline
         async with ContextAggregatorCollector(
             nango_secret_key=settings.nango_secret_key,
             context_aggregator_url=settings.context_aggregator_url,
             mcp_gateway_url=settings.mcp_gateway_url,
             rag_service_url=settings.rag_service_url,
-            attachment_storage_path=settings.attachment_storage_path
+            attachment_storage_path=settings.attachment_storage_path,
+            anthropic_api_key=settings.anthropic_api_key
         ) as collector:
-            activities = await collector.collect_and_normalize(user_id, since, until)
+            result = await collector.collect_and_process(user_id, hours)
 
-            # Process attachments (download & index)
-            logger.info("Processing attachments...")
-            activities = await collector.process_attachments(activities, user_id)
+        logger.info(f"Completed collection pipeline: {result['summary']}")
 
-        logger.info(f"Collected {len(activities)} activities from context-aggregator")
+        activities = result["activities"]
+        entities = result["entities"]
+        correlations = result["correlations"]
+        insights = result["insights"]
+
+        # DEBUG: Log what we got
+        logger.info(f"🔍 DEBUG: type(activities) = {type(activities)}")
+        logger.info(f"🔍 DEBUG: len(activities) = {len(activities) if isinstance(activities, list) else 'N/A'}")
+        logger.info(f"🔍 DEBUG: First activity sample = {activities[0] if activities else 'EMPTY'}")
 
         # Store activities in database
         if activities:
@@ -115,19 +123,31 @@ async def generate_daily_briefing(
             count = 0
             logger.warning(f"No activities found for user {user_id}")
 
+        # Store entities
+        if entities:
+            await storage.store_entities(user_id, entities)
+            logger.info(f"Stored entities: {result['summary']['entity_counts']}")
+
+        # Store correlations
+        if correlations:
+            await storage.store_correlations(user_id, correlations)
+            logger.info(f"Stored {len(correlations)} correlations")
+
+        # Store insights
+        if insights:
+            for insight in insights:
+                await storage.store_insight(user_id, insight)
+            logger.info(f"Stored {len(insights)} insights")
+
         # Create briefing summary
         summary = {
-            "counts": {
-                "total_activities": count,
-                "emails": len([a for a in activities if a.get("activity_type") == "email"]),
-                "messages": len([a for a in activities if a.get("activity_type") == "message"]),
-                "tasks": len([a for a in activities if a.get("activity_type") == "task"]),
-                "meetings": len([a for a in activities if a.get("activity_type") == "meeting"]),
-                "documents": len([a for a in activities if a.get("activity_type") == "document"]),
-            },
+            "counts": result["summary"]["by_type"],
+            "entity_counts": result["summary"]["entity_counts"],
+            "correlation_count": result["summary"]["correlation_count"],
+            "insight_count": result["summary"]["insight_count"],
             "time_range": {
-                "start": since.isoformat(),
-                "end": until.isoformat(),
+                "start": (datetime.now() - timedelta(hours=hours)).isoformat(),
+                "end": datetime.now().isoformat(),
                 "hours": hours
             }
         }
@@ -136,15 +156,16 @@ async def generate_daily_briefing(
         data_snapshot = {
             "activity_ids": [a["activity_id"] for a in activities],
             "sources": list(set(a.get("source", "unknown") for a in activities)),
-            "collection_timestamp": datetime.now().isoformat()
+            "collection_timestamp": datetime.now().isoformat(),
+            "processing_summary": result["summary"]
         }
 
         # Create daily briefing record
         briefing_id = await storage.create_daily_briefing(
             user_id=user_id,
             briefing_date=date.today(),
-            time_range_start=since,
-            time_range_end=until,
+            time_range_start=datetime.now() - timedelta(hours=hours),
+            time_range_end=datetime.now(),
             summary=summary,
             data_snapshot=data_snapshot
         )
@@ -155,8 +176,11 @@ async def generate_daily_briefing(
             "success": True,
             "briefing_id": briefing_id,
             "activities_collected": count,
+            "entities_extracted": result["summary"]["entity_counts"],
+            "correlations_detected": result["summary"]["correlation_count"],
+            "insights_generated": result["summary"]["insight_count"],
             "summary": summary,
-            "message": f"Successfully generated daily briefing with {count} activities"
+            "message": f"Successfully generated daily briefing with {count} activities, {result['summary']['insight_count']} insights"
         }
 
     except Exception as e:
