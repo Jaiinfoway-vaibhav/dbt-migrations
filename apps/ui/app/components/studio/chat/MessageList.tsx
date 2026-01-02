@@ -32,7 +32,8 @@ interface MessageListProps {
     isQuerying: boolean;
     processingStatus?: ProcessingStatus | null;
     messagesEndRef: RefObject<HTMLDivElement | null>;
-    conversationId?: string;  // UUID conversation ID for API calls
+    conversationId?: string;  // Deprecated: use sessionId instead
+    sessionId?: string;  // Session ID for API calls (can be session-* or UUID)
 }
 
 // Get icon and color based on intent/message type
@@ -289,8 +290,11 @@ export const MessageList: FC<MessageListProps> = ({
     isQuerying,
     processingStatus,
     messagesEndRef,
-    conversationId,
+    conversationId,  // Deprecated, kept for backward compatibility
+    sessionId,  // Use sessionId if provided, fallback to conversationId
 }): React.ReactElement => {
+    // Use sessionId if provided, otherwise fallback to conversationId for backward compatibility
+    const effectiveSessionId = sessionId || conversationId;
     const { user } = useUser();
     const currentUserId = user?.id || "";
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
@@ -360,7 +364,7 @@ export const MessageList: FC<MessageListProps> = ({
     };
 
     const handleFeedback = async (messageId: string, feedbackType: "like" | "dislike" | "none") => {
-        console.log("[MessageList] handleFeedback called:", { messageId, feedbackType, conversationId, currentUserId });
+        console.log("[MessageList] handleFeedback called:", { messageId, feedbackType, sessionId: effectiveSessionId, currentUserId });
         
         if (!currentUserId) {
             console.warn("Cannot update feedback: missing userId", { currentUserId });
@@ -376,14 +380,14 @@ export const MessageList: FC<MessageListProps> = ({
             return;
         }
         
-        // Check if we have a UUID conversationId (shared conversation)
-        if (!conversationId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) {
-            console.warn("No UUID conversationId available. Feedback requires a shared conversation.");
-            alert("Feedback is only available for shared conversations. Please share the conversation first using the Share button.");
+        // Check if we have a session ID (required for feedback)
+        if (!effectiveSessionId) {
+            console.warn("No sessionId available. Feedback requires a session ID.");
+            alert("Feedback is not available for this conversation. Please ensure you have an active session.");
             return;
         }
         
-        console.log("[MessageList] Using database message ID:", databaseMessageId, "for frontend message ID:", messageId, "conversationId:", conversationId);
+        console.log("[MessageList] Using database message ID:", databaseMessageId, "for frontend message ID:", messageId, "sessionId:", effectiveSessionId);
 
         // Optimistically update UI (use both frontend messageId and database messageId for lookup)
         setLocalFeedback((prev) => {
@@ -411,7 +415,8 @@ export const MessageList: FC<MessageListProps> = ({
         try {
             const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
             const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
-            const url = `${httpUrl}/api/conversations/${conversationId}/messages/${databaseMessageId}/feedback`;
+            // Use sessions API instead of conversations API
+            const url = `${httpUrl}/api/sessions/${effectiveSessionId}/messages/${databaseMessageId}/feedback`;
             console.log("[MessageList] Calling feedback API:", url);
             
             const response = await fetch(url, {

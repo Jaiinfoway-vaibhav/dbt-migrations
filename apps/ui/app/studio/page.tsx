@@ -24,6 +24,7 @@ import SlideDeckView from "@/components/studio/SlideDeckView";
 import ShareModal from "@/components/studio/ShareModal";
 import DailyBriefing from "@/components/studio/DailyBriefing";
 import { MeetingsModal } from "@/components/chat/MeetingsModal";
+import { useLiveRecording } from "@/lib/useLiveRecording";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import { SelectedTool, SelectedSubagent } from "@/components/studio/AgentBuilderExplorer";
 import { suggestTools, createAgentDirect } from "@/lib/api/agent-factory";
@@ -159,6 +160,26 @@ function KnowledgePageContent({
     const [showShareModal, setShowShareModal] = useState(false);
     const [showDailyBriefing, setShowDailyBriefing] = useState(false);
     const [showMeetingsModal, setShowMeetingsModal] = useState(false);
+    
+    // Meeting recording state - managed at page level so it persists when modal closes
+    const [liveTranscript, setLiveTranscript] = useState("");
+    const meetingRecordingHook = useLiveRecording({
+        chunkDuration: 10,
+        userId: user?.id,
+        onTranscriptUpdate: (transcript) => {
+            setLiveTranscript(transcript);
+        },
+        onSessionStart: (sessionId) => {
+            console.log("[Studio] Meeting recording started:", sessionId);
+        },
+        onSessionStop: async () => {
+            console.log("[Studio] Meeting recording stopped");
+            setLiveTranscript("");
+        },
+        onError: (error) => {
+            console.error("[Studio] Meeting recording error:", error);
+        },
+    });
 
     // Customization Modal
     const [showCustomization, setShowCustomization] = useState(false);
@@ -219,11 +240,11 @@ function KnowledgePageContent({
         }
     }, [currentSessionId]);
 
-    // Load conversation messages if conversationId is provided (UUID)
+    // Load session messages (works for both session-* and UUID session IDs)
     useEffect(() => {
-        const loadConversation = async () => {
+        const loadSession = async () => {
             if (!currentSessionId || !user?.id) {
-                console.log(`[loadConversation] Skipping: currentSessionId=${currentSessionId}, user.id=${user?.id}`);
+                console.log(`[loadSession] Skipping: currentSessionId=${currentSessionId}, user.id=${user?.id}`);
                 // Clear messages if no session ID
                 if (!currentSessionId) {
                     setConversationMessages([]);
@@ -231,46 +252,46 @@ function KnowledgePageContent({
                 return;
             }
             
-            // Check if it's a UUID (conversation ID) not a session ID
-            const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId);
-            if (!isUUID) {
-                console.log(`[loadConversation] Not a UUID, skipping: ${currentSessionId}`);
-                // Clear conversation messages for non-UUID session IDs
-                setConversationMessages([]);
-                return; // Not a conversation ID, skip
-            }
-            
-            console.log(`[loadConversation] 🔄 Loading conversation: ${currentSessionId} for user: ${user.id}`);
+            // Load from sessions API (works for both session-* and UUID session IDs)
+            console.log(`[loadSession] 🔄 Loading session: ${currentSessionId} for user: ${user.id}`);
             setIsLoadingConversation(true);
             // Clear previous messages while loading
             setConversationMessages([]);
             try {
-                const res = await fetch(`http://localhost:8004/api/conversations/${currentSessionId}`, {
+                // Use include_messages=true to ensure messages are loaded for all session types
+                const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
                     headers: { "X-User-Id": user.id }
                 });
                 
-                console.log(`[loadConversation] API response status: ${res.status}`);
+                console.log(`[loadSession] API response status: ${res.status}`);
                 
                 if (res.ok) {
                     const data = await res.json();
-                    console.log(`[loadConversation] ✅ Loaded conversation:`, {
+                    console.log(`[loadSession] ✅ Loaded session:`, {
                         id: data.id,
+                        session_id: data.session_id,
                         title: data.title,
                         messageCount: data.messages?.length || 0,
                         messages: data.messages?.map((m: { id: string; role: string; content: string }) => ({ id: m.id, role: m.role, content: m.content.substring(0, 50) }))
                     });
                     
                     // Convert messages to the format expected by ChatPanel
-                    const formattedMessages = (data.messages || []).map((msg: any) => ({
-                        id: msg.id,
-                        role: msg.role,
-                        content: msg.content,
-                        timestamp: new Date(msg.created_at),
-                        sources: [],
-                        metadata: msg.metadata_ || {}
-                    }));
+                    const formattedMessages = (data.messages || []).map((msg: any) => {
+                        const metadata = msg.metadata || {};
+                        // Extract feedback from metadata.feedback and put it at the top level for MessageList
+                        const feedback = metadata.feedback || {};
+                        return {
+                            id: msg.id || msg.message_id,
+                            role: msg.role,
+                            content: msg.content,
+                            timestamp: new Date(msg.created_at),
+                            sources: [],
+                            metadata: metadata,
+                            feedback: feedback  // Extract feedback from metadata
+                        };
+                    });
                     
-                    console.log(`[loadConversation] 📝 Formatted ${formattedMessages.length} messages:`, formattedMessages.map((m: { id: string; role: string; content: string }) => ({ id: m.id, role: m.role, content: m.content.substring(0, 30) })));
+                    console.log(`[loadSession] 📝 Formatted ${formattedMessages.length} messages:`, formattedMessages.map((m: { id: string; role: string; content: string }) => ({ id: m.id, role: m.role, content: m.content.substring(0, 30) })));
                     setConversationMessages(formattedMessages);
                     
                     // Set title if available
@@ -278,17 +299,17 @@ function KnowledgePageContent({
                         setNotebookTitle(data.title);
                     }
                     
-                    // Check user's role in this conversation
+                    // Check user's role in this session
                     // Owner and editor can collaborate, viewer is read-only
                     const checkRole = async () => {
                         try {
-                            const roleRes = await fetch(`http://localhost:8004/api/conversations/${currentSessionId}/collaborators`, {
+                            const roleRes = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}/collaborators`, {
                                 headers: { "X-User-Id": user.id }
                             });
                             if (roleRes.ok) {
                                 // If user is owner, they can edit
                                 if (data.user_id === user.id) {
-                                    console.log(`[loadConversation] User is owner`);
+                                    console.log(`[loadSession] User is owner`);
                                     setUserConversationRole("owner");
                                 } else {
                                     // Check collaborator role
@@ -296,16 +317,16 @@ function KnowledgePageContent({
                                     const userCollab = collaborators.find((c: any) => c.user_id === user.id);
                                     if (userCollab) {
                                         const role = userCollab.role === "collaborate" ? "editor" : "viewer";
-                                        console.log(`[loadConversation] User is ${role}`);
+                                        console.log(`[loadSession] User is ${role}`);
                                         setUserConversationRole(role);
                                     } else {
-                                        console.log(`[loadConversation] User is viewer (default)`);
-                                        setUserConversationRole("viewer"); // Default to viewer for shared conversations
+                                        console.log(`[loadSession] User is viewer (default)`);
+                                        setUserConversationRole("viewer"); // Default to viewer for shared sessions
                                     }
                                 }
                             }
                         } catch (err) {
-                            console.error("[loadConversation] Error checking role:", err);
+                            console.error("[loadSession] Error checking role:", err);
                             // Don't set to viewer on error - let it remain null or previous value
                             // Only set viewer if explicitly determined from API
                         }
@@ -313,17 +334,17 @@ function KnowledgePageContent({
                     await checkRole();
                 } else {
                     const errorText = await res.text();
-                    console.error(`[loadConversation] ❌ Failed to load conversation: ${res.status} - ${errorText}`);
+                    console.error(`[loadSession] ❌ Failed to load session: ${res.status} - ${errorText}`);
                 }
             } catch (err) {
-                console.error("[loadConversation] ❌ Error loading conversation:", err);
+                console.error("[loadSession] ❌ Error loading session:", err);
             } finally {
                 setIsLoadingConversation(false);
-                console.log(`[loadConversation] ✅ Finished loading conversation`);
+                console.log(`[loadSession] ✅ Finished loading session`);
             }
         };
         
-        loadConversation();
+        loadSession();
     }, [currentSessionId, user?.id]);
 
     // Use TanStack Query for RAG stats
@@ -925,6 +946,13 @@ function KnowledgePageContent({
                 onOpenBriefing={() => setShowDailyBriefing(true)}
                 onMeetings={() => setShowMeetingsModal(true)}
                 currentUserId={user?.id}
+                recordingState={{
+                    isRecording: meetingRecordingHook.isRecording,
+                    duration: meetingRecordingHook.duration,
+                    sessionId: meetingRecordingHook.sessionId,
+                    stopRecording: meetingRecordingHook.stopRecording,
+                    formatDuration: meetingRecordingHook.formatDuration,
+                }}
                 onMobileSidebarToggle={() => setShowMobileSidebar(!showMobileSidebar)}
                 onMobileStudioToggle={() => setShowMobileStudio(!showMobileStudio)}
                 showMobileSidebar={showMobileSidebar}
@@ -935,7 +963,7 @@ function KnowledgePageContent({
                     if (user?.id) {
                         try {
                             console.log(`[Studio] 🔍 Verifying access for conversation: ${conversationId}, userId: ${user.id}`);
-                            const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                            const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
                                 headers: { "X-User-Id": user.id }
                             });
                             
@@ -1156,26 +1184,26 @@ function KnowledgePageContent({
                                         }
                                     }}
                                     isProcessingChat={isProcessingChat}
-                                    onConversationSelect={async (conversationId) => {
-                                        console.log(`[Studio] Conversation selected from sidebar: ${conversationId}`);
+                                    onSessionSelect={async (sessionId) => {
+                                        console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (user?.id) {
                                             try {
-                                                const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                                                const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
                                                     headers: { "X-User-Id": user.id }
                                                 });
                                                 if (accessCheck.ok) {
                                                     setConversationMessages([]);
                                                     setUserConversationRole(null);
                                                     setIsLoadingConversation(true);
-                                                    setCurrentSessionId(conversationId);
-                                                    onSessionChange(conversationId);
-                                                    router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
+                                                    setCurrentSessionId(sessionId);
+                                                    onSessionChange(sessionId);
+                                                    router.push(`/studio?sessionId=${sessionId}`, { scroll: false });
                                                 } else {
-                                                    alert("You don't have access to this conversation.");
+                                                    alert("You don't have access to this session.");
                                                 }
                                             } catch (err) {
-                                                console.error(`[Studio] Error loading conversation:`, err);
-                                                alert("Failed to load conversation. Please try again.");
+                                                console.error(`[Studio] Error loading session:`, err);
+                                                alert("Failed to load session. Please try again.");
                                             }
                                         }
                                     }}
@@ -1599,14 +1627,8 @@ function KnowledgePageContent({
                 <ShareModal
                     isOpen={showShareModal}
                     onClose={() => setShowShareModal(false)}
-                    conversationId={currentSessionId || wsContext.sessionId || undefined}
+                    sessionId={currentSessionId || wsContext.sessionId || undefined}
                     currentUserId={user?.id}
-                    onConversationCreated={(newConversationId) => {
-                        console.log(`[Studio] ShareModal created conversation: ${newConversationId}, switching session`);
-                        // Switch User A to the new UUID conversation when sharing
-                        setCurrentSessionId(newConversationId);
-                        onSessionChange(newConversationId);
-                    }}
                 />
             )}
 
@@ -1614,6 +1636,53 @@ function KnowledgePageContent({
                 <MeetingsModal
                     isOpen={showMeetingsModal}
                     onClose={() => setShowMeetingsModal(false)}
+                    currentUserId={user?.id}
+                    currentSessionId={currentSessionId}
+                    recordingState={meetingRecordingHook}
+                    onSessionUpdate={async () => {
+                        // Trigger a reload of the current session to show the new message and documents
+                        if (currentSessionId) {
+                            console.log("[Studio] Session updated, reloading messages and documents");
+                            // Reload session messages
+                            try {
+                                const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
+                                    headers: { "X-User-Id": user?.id || "" }
+                                });
+                                if (res.ok) {
+                                    const data = await res.json();
+                                    const formattedMessages = (data.messages || []).map((msg: any) => {
+                                        const metadata = msg.metadata || {};
+                                        const feedback = metadata.feedback || {};
+                                        return {
+                                            id: msg.id || msg.message_id,
+                                            role: msg.role,
+                                            content: msg.content,
+                                            timestamp: new Date(msg.created_at),
+                                            sources: [],
+                                            metadata: metadata,
+                                            feedback: feedback
+                                        };
+                                    });
+                                    setConversationMessages(formattedMessages);
+                                }
+                            } catch (error) {
+                                console.error("[Studio] Failed to reload session:", error);
+                            }
+                            // Reload documents
+                            try {
+                                const docs = await fetchDocuments(currentSessionId);
+                                setDocuments(docs.map(doc => ({
+                                    id: doc.document_id,
+                                    filename: doc.filename,
+                                    chunks: doc.chunks_count || 0,
+                                    uploadedAt: new Date(doc.created_at || Date.now()),
+                                    status: doc.status as "processing" | "ready" | "error",
+                                })));
+                            } catch (error) {
+                                console.error("[Studio] Failed to reload documents:", error);
+                            }
+                        }
+                    }}
                 />
             )}
 
@@ -1651,44 +1720,46 @@ export default function KnowledgePage() {
     useEffect(() => {
         if (!isLoaded || !isSignedIn || !user) return;
         
-        let lastConversationId: string | null = null;
+        let lastSessionId: string | null = null;
         
         const checkUrlParams = () => {
             const urlParams = new URLSearchParams(window.location.search);
-            const conversationId = urlParams.get('conversationId');
+            // Support both sessionId (new) and conversationId (backward compatibility)
+            const sessionId = urlParams.get('sessionId') || urlParams.get('conversationId');
             
-            // Only update if conversationId changed and is different from current
-            if (conversationId && conversationId !== lastConversationId && conversationId !== currentSessionId) {
-                lastConversationId = conversationId;
-                console.log(`[Studio] 🔄 URL conversationId detected: ${conversationId}, currentSessionId: ${currentSessionId}`);
+            // Only update if sessionId changed and is different from current
+            if (sessionId && sessionId !== lastSessionId && sessionId !== currentSessionId) {
+                lastSessionId = sessionId;
+                console.log(`[Studio] 🔄 URL sessionId detected: ${sessionId}, currentSessionId: ${currentSessionId}`);
                 const loadFromUrl = async () => {
                     try {
-                        console.log(`[Studio] 🔍 Checking access for conversation from URL: ${conversationId}, userId: ${user.id}`);
-                        const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                        console.log(`[Studio] 🔍 Checking access for session from URL: ${sessionId}, userId: ${user.id}`);
+                        const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
                             headers: { "X-User-Id": user.id }
                         });
                         if (accessCheck.ok) {
-                            const conversationData = await accessCheck.json();
-                            console.log(`[Studio] ✅ Access granted, loading conversation from URL: ${conversationId}`, {
-                                id: conversationData.id,
-                                title: conversationData.title,
-                                messageCount: conversationData.messages?.length || 0
+                            const sessionData = await accessCheck.json();
+                            console.log(`[Studio] ✅ Access granted, loading session from URL: ${sessionId}`, {
+                                id: sessionData.id,
+                                session_id: sessionData.session_id,
+                                title: sessionData.title,
+                                messageCount: sessionData.messages?.length || 0
                             });
-                            // Set the conversation ID - inner component will handle loading messages
-                            setCurrentSessionId(conversationId);
+                            // Set the session ID - inner component will handle loading messages
+                            setCurrentSessionId(sessionId);
                         } else {
                             const errorText = await accessCheck.text();
-                            console.warn(`[Studio] ❌ Access denied for conversation ${conversationId}: ${accessCheck.status} - ${errorText}`);
+                            console.warn(`[Studio] ❌ Access denied for session ${sessionId}: ${accessCheck.status} - ${errorText}`);
                         }
                     } catch (err) {
-                        console.error(`[Studio] ❌ Error checking conversation access:`, err);
+                        console.error(`[Studio] ❌ Error checking session access:`, err);
                     }
                 };
                 loadFromUrl();
-            } else if (!conversationId && lastConversationId) {
-                // ConversationId was removed from URL - reset
-                lastConversationId = null;
-                console.log(`[Studio] ConversationId removed from URL, resetting session`);
+            } else if (!sessionId && lastSessionId) {
+                // SessionId was removed from URL - reset
+                lastSessionId = null;
+                console.log(`[Studio] SessionId removed from URL, resetting session`);
             }
         };
         
@@ -1727,33 +1798,34 @@ export default function KnowledgePage() {
             const userId = user.id;
 
             try {
-                // Check if conversationId is in URL params (from notification click)
+                // Check if sessionId is in URL params (from notification click or share link)
                 const urlParams = new URLSearchParams(window.location.search);
-                const conversationId = urlParams.get('conversationId');
+                // Support both sessionId (new) and conversationId (backward compatibility)
+                const sessionId = urlParams.get('sessionId') || urlParams.get('conversationId');
                 
-                console.log(`[Studio] Initializing session. URL conversationId: ${conversationId}`);
+                console.log(`[Studio] Initializing session. URL sessionId: ${sessionId}`);
                 
-                if (conversationId) {
-                    // User clicked a notification - load this conversation
+                if (sessionId) {
+                    // User clicked a notification or share link - load this session
                     try {
-                        console.log(`[Studio] 🔍 Checking access for conversation: ${conversationId}, userId: ${userId}`);
-                        const accessCheck = await fetch(`http://localhost:8004/api/conversations/${conversationId}`, {
+                        console.log(`[Studio] 🔍 Checking access for session: ${sessionId}, userId: ${userId}`);
+                        const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
                             headers: { "X-User-Id": userId }
                         });
                         if (accessCheck.ok) {
-                            console.log(`[Studio] ✅ Access granted, loading conversation: ${conversationId}`);
-                            setCurrentSessionId(conversationId);
+                            console.log(`[Studio] ✅ Access granted, loading session: ${sessionId}`);
+                            setCurrentSessionId(sessionId);
                             setIsInitialized(true);
                             return;
                         } else {
                             const errorText = await accessCheck.text();
                             console.warn(`[Studio] ❌ Access denied: ${accessCheck.status} - ${errorText}`);
-                            alert(`You don't have access to this conversation.`);
+                            alert(`You don't have access to this session.`);
                             // Fall through to create new session
                         }
                     } catch (err) {
                         console.error(`[Studio] ❌ Error checking access:`, err);
-                        alert(`Failed to load conversation. Please try again.`);
+                        alert(`Failed to load session. Please try again.`);
                         // Fall through to create new session
                     }
                 }

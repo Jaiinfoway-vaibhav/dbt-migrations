@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { DateTime } from "luxon";
+import { useRouter } from "next/navigation";
 import { useLiveRecording } from "@/lib/useLiveRecording";
 import {
   X,
@@ -35,9 +36,27 @@ interface Meeting {
 interface MeetingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  currentUserId?: string;
+  currentSessionId?: string | null;
+  onSessionUpdate?: () => void;
+  // Recording controls passed from parent (studio page)
+  recordingState?: {
+    isRecording: boolean;
+    duration: number;
+    chunkCount: number;
+    chunksProcessed: number;
+    chunksPending: number;
+    liveTranscript: string;
+    error: string | null;
+    sessionId: string | null;
+    startRecording: () => Promise<void>;
+    stopRecording: () => Promise<void>;
+    cancelRecording: () => void;
+    formatDuration: (seconds: number) => string;
+  };
 }
 
-export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
+export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId, onSessionUpdate, recordingState }: MeetingsModalProps) {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [isLoadingMeetings, setIsLoadingMeetings] = useState(false);
@@ -50,9 +69,11 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
     setLiveTranscript("");
   };
 
-  // Live recording hook with chunking
-  const recordingHook = useLiveRecording({
-    chunkDuration: 10, // 10 seconds per chunk
+  // Use recording state from parent if provided, otherwise create local hook
+  // This allows recording to persist when modal closes
+  const localRecordingHook = useLiveRecording({
+    chunkDuration: 10,
+    userId: currentUserId,
     onTranscriptUpdate: (transcript) => {
       setLiveTranscript(transcript);
     },
@@ -67,7 +88,8 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
       console.error("Recording error:", error);
     },
   });
-  // Destructure with safety check
+
+  // Use parent recording state if provided, otherwise use local hook
   const {
     isRecording,
     duration,
@@ -81,7 +103,7 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
     stopRecording,
     cancelRecording,
     formatDuration,
-  } = recordingHook;
+  } = recordingState || localRecordingHook;
 
   // Fetch past meetings when modal opens and auto-refresh
   useEffect(() => {
@@ -114,7 +136,12 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
       const apiUrl = `${websocketUrl}/api/meetings/`;
       console.log("[MeetingsModal] Fetching past meetings from:", apiUrl);
       
-      const response = await fetch(apiUrl);
+      const headers: HeadersInit = {};
+      if (currentUserId) {
+        headers["X-User-Id"] = currentUserId;
+      }
+      
+      const response = await fetch(apiUrl, { headers });
       if (!response.ok) {
         throw new Error(`Failed to fetch meetings: ${response.statusText}`);
       }
@@ -188,6 +215,13 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
     setLiveTranscript("");
   };
 
+  // Handle modal close - only close modal, don't stop recording
+  const handleModalClose = () => {
+    // Just close the modal - recording will continue in background
+    // Only stop recording if user explicitly clicks "Stop Recording" button
+    onClose();
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -195,7 +229,7 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-        onClick={onClose}
+        onClick={handleModalClose}
       />
 
       {/* Modal */}
@@ -212,8 +246,9 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
             </div>
           </div>
           <button
-            onClick={onClose}
+            onClick={handleModalClose}
             className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
+            title={isRecording ? "Close (recording will continue)" : "Close"}
           >
             <X className="w-5 h-5 text-gray-500" />
           </button>
@@ -406,6 +441,15 @@ export function MeetingsModal({ isOpen, onClose }: MeetingsModalProps) {
                         return newSet;
                       });
                     }}
+                    currentSessionId={currentSessionId}
+                    currentUserId={currentUserId}
+                    onSessionUpdate={() => {
+                      if (onSessionUpdate) {
+                        onSessionUpdate();
+                      }
+                      // Also refresh meetings list
+                      fetchPastMeetings();
+                    }}
                   />
                 ))}
               </div>
@@ -421,9 +465,13 @@ interface MeetingCardProps {
   meeting: Meeting;
   isExpanded: boolean;
   onToggleExpanded: (id: string) => void;
+  currentSessionId?: string | null;
+  currentUserId?: string;
+  onSessionUpdate?: () => void;
 }
 
-function MeetingCard({ meeting, isExpanded, onToggleExpanded }: MeetingCardProps) {
+function MeetingCard({ meeting, isExpanded, onToggleExpanded, currentSessionId, currentUserId, onSessionUpdate }: MeetingCardProps) {
+  const router = useRouter();
 
   // Format timestamp
   const formatTimestamp = (timestamp: Date | string | undefined) => {
@@ -568,6 +616,77 @@ function MeetingCard({ meeting, isExpanded, onToggleExpanded }: MeetingCardProps
             >
               <Download className="w-4 h-4" />
               Download
+            </button>
+            <button
+              onClick={async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                
+                if (!meeting.transcript) {
+                  alert("No transcript available for this meeting");
+                  return;
+                }
+                
+                if (!currentUserId) {
+                  alert("User ID is required to convert meeting to chat");
+                  return;
+                }
+                
+                try {
+                  // Convert WebSocket URL to HTTP URL
+                  let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+                  if (websocketUrl.startsWith("ws://")) {
+                    websocketUrl = websocketUrl.replace("ws://", "http://");
+                  } else if (websocketUrl.startsWith("wss://")) {
+                    websocketUrl = websocketUrl.replace("wss://", "https://");
+                  }
+                  
+                  // Build URL with optional target_session_id query parameter
+                  let apiUrl = `${websocketUrl}/api/meetings/${meeting.id || meeting.session_id}/convert-to-chat`;
+                  if (currentSessionId) {
+                    apiUrl += `?target_session_id=${encodeURIComponent(currentSessionId)}`;
+                  }
+                  
+                  console.log("[MeetingCard] Converting meeting to chat:", apiUrl);
+                  
+                  const response = await fetch(apiUrl, {
+                    method: "POST",
+                    headers: {
+                      "X-User-Id": currentUserId,
+                      "Content-Type": "application/json",
+                    },
+                  });
+                  
+                  if (!response.ok) {
+                    const errorData = await response.json().catch(() => ({ detail: "Failed to convert meeting to chat" }));
+                    throw new Error(errorData.detail || "Failed to convert meeting to chat");
+                  }
+                  
+                  const data = await response.json();
+                  console.log("[MeetingCard] Converted meeting to chat:", data);
+                  
+                  // Call onSessionUpdate callback to refresh the session
+                  if (onSessionUpdate) {
+                    onSessionUpdate();
+                  }
+                  
+                  // Redirect to the session if a new one was created
+                  if (!currentSessionId && data.session_id) {
+                    router.push(`/studio?sessionId=${data.session_id}`);
+                  }
+                  
+                  // Show success message
+                  alert(`Meeting transcript ${currentSessionId ? 'added to current chat' : 'converted to new chat session'}`);
+                } catch (error: any) {
+                  console.error("[MeetingCard] Error converting meeting to chat:", error);
+                  alert(error.message || "Failed to convert meeting to chat. Please try again.");
+                }
+              }}
+              disabled={!meeting.transcript || meeting.transcript.trim().length === 0 || !currentUserId}
+              className="flex items-center gap-2 px-3 py-1.5 text-sm bg-blue-100 hover:bg-blue-200 disabled:opacity-50 disabled:cursor-not-allowed text-blue-700 rounded-lg transition-all active:scale-95"
+            >
+              <FileText className="w-4 h-4" />
+              {currentSessionId ? "Add to Chat" : "Convert to Chat"}
             </button>
             <button className="flex items-center gap-2 px-3 py-1.5 text-sm bg-red-100 hover:bg-red-200 text-red-600 rounded-lg transition-colors ml-auto">
               <Trash2 className="w-4 h-4" />

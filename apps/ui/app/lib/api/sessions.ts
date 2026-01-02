@@ -75,11 +75,19 @@ export async function listSessions(userId?: string): Promise<SessionsResponse> {
         ? `${WS_API_URL}/api/sessions?user_id=${encodeURIComponent(userId)}`
         : `${WS_API_URL}/api/sessions`;
 
-    const response = await fetch(url);
-    if (!response.ok) {
-        throw new Error(`Failed to list sessions: ${response.statusText}`);
+    try {
+        const response = await fetch(url);
+        if (!response.ok) {
+            console.warn(`[listSessions] Failed to list sessions: ${response.status} ${response.statusText}`);
+            // Return empty result instead of throwing
+            return { sessions: [], persistence_enabled: false };
+        }
+        return response.json();
+    } catch (error) {
+        console.warn(`[listSessions] Error fetching sessions:`, error);
+        // Return empty result instead of throwing to prevent UI crashes
+        return { sessions: [], persistence_enabled: false };
     }
-    return response.json();
 }
 
 /**

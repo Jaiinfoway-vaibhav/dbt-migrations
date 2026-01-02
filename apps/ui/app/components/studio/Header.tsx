@@ -19,6 +19,14 @@ interface HeaderProps {
     onMobileStudioToggle?: () => void;
     showMobileSidebar?: boolean;
     showMobileStudio?: boolean;
+    // Recording state for persistent indicator
+    recordingState?: {
+        isRecording: boolean;
+        duration: number;
+        sessionId: string | null;
+        stopRecording: () => Promise<void>;
+        formatDuration: (seconds: number) => string;
+    };
 }
 
 const Header = ({
@@ -32,7 +40,8 @@ const Header = ({
     onMobileSidebarToggle,
     onMobileStudioToggle,
     showMobileSidebar,
-    showMobileStudio
+    showMobileStudio,
+    recordingState
 }: HeaderProps) => {
     const [showIntegrations, setShowIntegrations] = useState(false);
     const router = useRouter();
@@ -101,12 +110,36 @@ const Header = ({
 
                     <button
                         onClick={onMeetings}
-                        className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1"
+                        className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors flex items-center gap-1 relative"
                         title="Meetings"
                     >
                         <Users size={18} />
                         <span className="hidden lg:inline text-sm font-medium">Meetings</span>
+                        {recordingState?.isRecording && (
+                            <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full animate-pulse" />
+                        )}
                     </button>
+                    
+                    {/* Persistent Recording Indicator */}
+                    {recordingState?.isRecording && (
+                        <div className="flex items-center gap-2 px-3 py-1.5 bg-red-50 border border-red-200 rounded-lg">
+                            <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                            <span className="text-xs font-medium text-red-700">
+                                Recording {recordingState.formatDuration(recordingState.duration)}
+                            </span>
+                            <button
+                                onClick={async () => {
+                                    if (recordingState.stopRecording) {
+                                        await recordingState.stopRecording();
+                                    }
+                                }}
+                                className="px-2 py-0.5 text-xs font-medium bg-red-600 text-white rounded hover:bg-red-700 transition-colors"
+                                title="Stop Recording"
+                            >
+                                Stop
+                            </button>
+                        </div>
+                    )}
                     
                     {/* Mobile Studio toggle */}
                     {onMobileStudioToggle && (

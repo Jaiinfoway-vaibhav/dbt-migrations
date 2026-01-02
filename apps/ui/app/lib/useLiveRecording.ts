@@ -20,6 +20,7 @@ interface UseLiveRecordingOptions {
   onError?: (error: string) => void;
   onSessionStart?: (sessionId: string) => void;
   onSessionStop?: () => void;
+  userId?: string; // User ID for API requests
 }
 
 export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
@@ -29,6 +30,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
     onError,
     onSessionStart,
     onSessionStop,
+    userId,
   } = options;
 
   const [state, setState] = useState<LiveRecordingState>({
@@ -320,8 +322,14 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       
       let response;
       try {
+        const headers: Record<string, string> = {};
+        if (userId) {
+          headers["X-User-Id"] = userId;
+        }
+        
         response = await axios.post(apiUrl, {}, {
           timeout: 10000, // 10 seconds timeout
+          headers,
         });
         
         console.log(`[useLiveRecording] ✅ Meeting session response:`, response.data);
@@ -612,23 +620,36 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
     return `${minutes}:${secs.toString().padStart(2, "0")}`;
   }, []);
 
-  // Cleanup on unmount
+  // Cleanup on unmount - but DON'T stop recording if it's active
+  // Recording should only stop when user explicitly clicks "Stop Recording"
   useEffect(() => {
     return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-      }
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
-      }
-      if (processorRef.current) {
-        processorRef.current.disconnect();
-      }
-      if (audioContextRef.current) {
-        audioContextRef.current.close();
+      // Only cleanup if NOT actively recording
+      // This allows the modal to close while recording continues
+      if (!isRecordingRef.current) {
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+        }
+        if (wsRef.current) {
+          wsRef.current.close();
+        }
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+        }
+        if (processorRef.current) {
+          processorRef.current.disconnect();
+        }
+        if (audioContextRef.current) {
+          audioContextRef.current.close();
+        }
+      } else {
+        // If recording is active, just close WebSocket for transcript updates
+        // but keep media stream and audio context running
+        if (wsRef.current) {
+          wsRef.current.close();
+        }
+        // Don't stop media stream or audio context - recording continues!
+        console.log("[useLiveRecording] Component unmounted but recording continues in background");
       }
     };
   }, [disconnectWebSocket]);

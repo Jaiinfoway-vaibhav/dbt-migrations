@@ -256,7 +256,8 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                         isQuerying={isQuerying}
                         processingStatus={wsProcessingStatus}
                         messagesEndRef={messagesEndRef}
-                        conversationId={isUUIDConversation ? effectiveSessionId : undefined}
+                        sessionId={effectiveSessionId}
+                        conversationId={isUUIDConversation ? effectiveSessionId : undefined}  // Keep for backward compatibility
                     />
                 )}
             </div>

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 from uuid import uuid4
 from datetime import datetime
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Body
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Body, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
@@ -20,7 +20,7 @@ from .handlers.chat_handler import handle_chat_message
 from .utils.permissions import get_user_role
 from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
-from .models.routes import transcription, meetings, conversations, notifications, users
+from .models.routes import transcription, meetings, conversations, notifications, users, sessions_sharing
 
 # Configure logging
 logging.basicConfig(
@@ -175,6 +175,7 @@ app.include_router(meetings.router)
 app.include_router(conversations.router)
 app.include_router(notifications.router)
 app.include_router(users.router)
+app.include_router(sessions_sharing.router)
 
 
 @app.get("/api/health")
@@ -284,8 +285,18 @@ async def get_session(session_id: str, include_messages: bool = False):
     # Include messages if requested
     if include_messages and message_repo:
         messages = await message_repo.get_by_session(session_id)
-        result["messages"] = [
-            {
+        result["messages"] = []
+        for msg in messages:
+            # Parse metadata JSON if it's a string
+            metadata = msg.get("metadata", {})
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except:
+                    metadata = {}
+            
+            msg_dict = {
+                "id": str(msg.get("id", "")),
                 "message_id": msg["message_id"],
                 "role": msg["role"],
                 "content": msg["content"],
@@ -293,9 +304,9 @@ async def get_session(session_id: str, include_messages: bool = False):
                 "intent": msg.get("intent"),
                 "rag_used": msg.get("rag_used", False),
                 "created_at": msg["created_at"].isoformat() if msg.get("created_at") else None,
+                "metadata": metadata
             }
-            for msg in messages
-        ]
+            result["messages"].append(msg_dict)
 
     # Include documents if available
     if document_repo:
@@ -362,6 +373,85 @@ async def get_session_messages(session_id: str, limit: int = 100, offset: int = 
         ],
         "total": len(messages),
     }
+
+
+class FeedbackRequest(BaseModel):
+    feedback_type: str  # "like", "dislike", or "none"
+
+
+@app.put("/api/sessions/{session_id}/messages/{message_id}/feedback")
+async def update_message_feedback(
+    session_id: str,
+    message_id: str,
+    request: FeedbackRequest = Body(...),
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
+    """Update feedback (like/dislike) for a message."""
+    if not message_repo:
+        raise HTTPException(status_code=503, detail="Message persistence not enabled")
+    
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
+    feedback_type = request.feedback_type
+    if feedback_type not in ["like", "dislike", "none"]:
+        raise HTTPException(status_code=400, detail="Invalid feedback_type. Must be 'like', 'dislike', or 'none'")
+    
+    try:
+        from intellibooks_db.database import get_db_pool
+        pool = await get_db_pool()
+        if not pool:
+            raise HTTPException(status_code=503, detail="Database connection not available")
+        
+        async with pool.acquire() as conn:
+            # Get the message to verify it exists and belongs to the session
+            message = await conn.fetchrow(
+                """
+                SELECT m.*, cs.session_id as session_id_str
+                FROM chat_messages m
+                JOIN chat_sessions cs ON m.session_id = cs.id
+                WHERE m.message_id = $1 AND cs.session_id = $2
+                """,
+                message_id,
+                session_id
+            )
+            
+            if not message:
+                raise HTTPException(status_code=404, detail="Message not found in this session")
+            
+            # Get or create feedback in metadata
+            metadata = json.loads(message["metadata"]) if isinstance(message.get("metadata"), str) else (message.get("metadata") or {})
+            if "feedback" not in metadata:
+                metadata["feedback"] = {}
+            
+            # Update feedback for this user
+            if feedback_type == "none":
+                metadata["feedback"].pop(x_user_id, None)
+            else:
+                metadata["feedback"][x_user_id] = feedback_type
+            
+            # Update message metadata
+            await conn.execute(
+                """
+                UPDATE chat_messages
+                SET metadata = $1
+                WHERE message_id = $2
+                """,
+                json.dumps(metadata),
+                message_id
+            )
+            
+            return {
+                "success": True,
+                "message_id": message_id,
+                "session_id": session_id,
+                "feedback": metadata["feedback"]
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update message feedback: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to update feedback: {str(e)}")
 
 
 # Database configuration endpoints for analytics agent
