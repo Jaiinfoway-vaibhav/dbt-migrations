@@ -108,3 +108,6 @@ infrastructure/airflow/logs/
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
+
+# Auto Claude data directory
+.auto-claude/
