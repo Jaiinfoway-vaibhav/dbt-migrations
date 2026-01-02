@@ -1,4 +1,4 @@
-import React, { FC, RefObject, useState } from "react";
+import React, { FC, RefObject, useEffect, useState } from "react";
 import { Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug, Check } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";

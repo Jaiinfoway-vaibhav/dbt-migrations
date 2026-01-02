@@ -173,7 +173,7 @@ function KnowledgePageContent({
 
     // Conversation messages state (for shared conversations)
     const [conversationMessages, setConversationMessages] = useState<any[]>([]);
-    const [_isLoadingConversation, setIsLoadingConversation] = useState(false);
+    const [isLoadingConversation, setIsLoadingConversation] = useState(false);
     const [userConversationRole, setUserConversationRole] = useState<"owner" | "editor" | "viewer" | null>(null);
 
     // RAG State

@@ -40,7 +40,7 @@ interface StudioPanelProps {
     pendingGenerationLabel?: string;
     hasSources: boolean;
     onMindMapNodeClick?: (nodeLabel: string, nodeData: any) => void;
-    sidebarMode?: "sources" | "create-agent" | "agents";
+    sidebarMode?: "sources" | "create-agent" | "agents" | "conversations";
     selectedTool?: SelectedTool | null;
     selectedTools?: SelectedTool[];
     selectedSubagents?: Array<{

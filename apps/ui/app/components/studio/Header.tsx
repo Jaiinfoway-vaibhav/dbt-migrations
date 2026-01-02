@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { UserButton } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
-import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Menu, PanelRight, Users } from "lucide-react";
+import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Menu, PanelRight, Users, Sparkles } from "lucide-react";
 import NotificationCenter from "./NotificationCenter";
 import IntegrationsPanel from "./IntegrationsPanel";
 
