@@ -6,10 +6,11 @@
   "scripts": {
     "build": "turbo build",
     "dev": "turbo dev",
-    "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag,agent-factory,docs,ctx,mcp-gw,gmail-mcp -c blue,cyan,green,yellow,magenta,white,gray,red,brightGreen \"pnpm dev:ui\" \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent-factory\" \"pnpm dev:docs\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:gmail-mcp\"",
+    "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag,agent-factory,docs,ctx,mcp-gw,briefing,gmail-mcp -c blue,cyan,green,yellow,magenta,white,gray,red,brightCyan,brightGreen \"pnpm dev:ui\" \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent-factory\" \"pnpm dev:docs\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:daily-briefing\" \"pnpm dev:gmail-mcp\"",
     "dev:docs": "pnpm --filter @intellibooks/docs start",
     "dev:context": "node scripts/run-python-service.js context-aggregator",
     "dev:mcp-gateway": "node scripts/run-python-service.js mcp-gateway",
+    "dev:daily-briefing": "node scripts/run-python-service.js daily-briefing",
     "dev:ui": "turbo dev --filter=@intellibooks/ui",
     "dev:ws": "node scripts/run-python-service.js websocket",
     "dev:agents": "node scripts/run-python-service.js agents",
@@ -27,7 +28,14 @@
     "docker:up": "docker-compose -f infrastructure/docker/docker-compose.yml up -d",
     "docker:down": "docker-compose -f infrastructure/docker/docker-compose.yml down",
     "db:migrate": "cd packages/database && alembic upgrade head",
-    "db:seed": "cd packages/database && python -m src.seed"
+    "db:seed": "cd packages/database && python -m src.seed",
+    "docs:sync": "node scripts/docs/sync-features.js",
+    "docs:changelog": "node scripts/docs/auto-changelog.js",
+    "docs:changelog:week": "node scripts/docs/auto-changelog.js \"7 days ago\"",
+    "docs:changelog:month": "node scripts/docs/auto-changelog.js \"30 days ago\"",
+    "docs:build": "pnpm --filter @intellibooks/docs build",
+    "docs:serve": "pnpm --filter @intellibooks/docs serve",
+    "docs:update": "pnpm docs:sync && pnpm docs:changelog:week"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

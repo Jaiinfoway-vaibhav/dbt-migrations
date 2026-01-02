@@ -1,0 +1,186 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+
+interface Activity {
+  activity_type: string;
+  timestamp: string;
+  source: string;
+  summary: string;
+}
+
+interface Props {
+  userId: string;
+  days: number;
+}
+
+export function ActivityTimeline({ userId, days }: Props) {
+  const [loading, setLoading] = useState(true);
+  const [chartData, setChartData] = useState<any[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function fetchActivities() {
+      try {
+        setLoading(true);
+        setError(null);
+
+        const response = await fetch(
+          `http://localhost:8008/api/activities?user_id=${encodeURIComponent(userId)}&hours=${days * 24}`
+        );
+
+        if (!response.ok) {
+          throw new Error('Failed to fetch activities');
+        }
+
+        const data = await response.json();
+        const activities: Activity[] = data.activities || [];
+
+        // Group activities by date and type
+        const grouped: Record<string, any> = {};
+
+        activities.forEach((activity) => {
+          const date = new Date(activity.timestamp).toLocaleDateString();
+
+          if (!grouped[date]) {
+            grouped[date] = {
+              date,
+              email: 0,
+              message: 0,
+              task: 0,
+              meeting: 0,
+              document: 0,
+            };
+          }
+
+          const type = activity.activity_type;
+          if (type in grouped[date]) {
+            grouped[date][type]++;
+          }
+        });
+
+        // Convert to array and sort by date
+        const chartArray = Object.values(grouped).sort((a: any, b: any) =>
+          new Date(a.date).getTime() - new Date(b.date).getTime()
+        );
+
+        setChartData(chartArray);
+      } catch (err) {
+        console.error('Error fetching activities:', err);
+        setError(err instanceof Error ? err.message : 'An error occurred');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    if (userId) {
+      fetchActivities();
+    }
+  }, [userId, days]);
+
+  if (loading) {
+    return (
+      <div className="bg-white p-6 rounded-lg shadow animate-pulse">
+        <div className="h-8 bg-gray-200 rounded w-1/4 mb-4"></div>
+        <div className="h-64 bg-gray-200 rounded"></div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="bg-white p-6 rounded-lg shadow">
+        <h2 className="text-xl font-semibold mb-4 text-gray-900">Activity Timeline</h2>
+        <div className="text-red-600">Error: {error}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white p-6 rounded-lg shadow">
+      <div className="flex justify-between items-center mb-4">
+        <h2 className="text-xl font-semibold text-gray-900">Activity Timeline</h2>
+        <span className="text-sm text-gray-500">
+          Last {days} days • {chartData.length} data points
+        </span>
+      </div>
+
+      {chartData.length === 0 ? (
+        <div className="text-center py-12 text-gray-500">
+          No activity data available for this period
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={300}>
+          <LineChart data={chartData}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+            <XAxis
+              dataKey="date"
+              stroke="#6b7280"
+              style={{ fontSize: '12px' }}
+            />
+            <YAxis
+              stroke="#6b7280"
+              style={{ fontSize: '12px' }}
+            />
+            <Tooltip
+              contentStyle={{
+                backgroundColor: '#fff',
+                border: '1px solid #e5e7eb',
+                borderRadius: '8px',
+              }}
+            />
+            <Legend
+              wrapperStyle={{ fontSize: '14px' }}
+            />
+            <Line
+              type="monotone"
+              dataKey="email"
+              stroke="#3b82f6"
+              strokeWidth={2}
+              dot={{ r: 4 }}
+              activeDot={{ r: 6 }}
+              name="Emails"
+            />
+            <Line
+              type="monotone"
+              dataKey="message"
+              stroke="#10b981"
+              strokeWidth={2}
+              dot={{ r: 4 }}
+              activeDot={{ r: 6 }}
+              name="Messages"
+            />
+            <Line
+              type="monotone"
+              dataKey="task"
+              stroke="#f59e0b"
+              strokeWidth={2}
+              dot={{ r: 4 }}
+              activeDot={{ r: 6 }}
+              name="Tasks"
+            />
+            <Line
+              type="monotone"
+              dataKey="meeting"
+              stroke="#ef4444"
+              strokeWidth={2}
+              dot={{ r: 4 }}
+              activeDot={{ r: 6 }}
+              name="Meetings"
+            />
+            <Line
+              type="monotone"
+              dataKey="document"
+              stroke="#8b5cf6"
+              strokeWidth={2}
+              dot={{ r: 4 }}
+              activeDot={{ r: 6 }}
+              name="Documents"
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      )}
+    </div>
+  );
+}

@@ -56,6 +56,17 @@ const CoreFeatures: FeatureItem[] = [
 
 const AgentFeatures: FeatureItem[] = [
   {
+    title: 'Daily Briefing System',
+    Svg: require('@site/static/img/undraw_briefing.svg').default,
+    link: '/docs/features/daily-briefing',
+    description: (
+      <>
+        Automated intelligence gathering from all connected tools. Cross-tool correlation,
+        entity extraction, AI-powered insights, and knowledge graph relationships.
+      </>
+    ),
+  },
+  {
     title: 'Dynamic Agent Builder',
     Svg: require('@site/static/img/undraw_agent.svg').default,
     link: '/docs/architecture/agent-creation',
@@ -77,6 +88,9 @@ const AgentFeatures: FeatureItem[] = [
       </>
     ),
   },
+];
+
+const PlatformFeatures: FeatureItem[] = [
   {
     title: 'Batch Processing',
     Svg: require('@site/static/img/undraw_automation.svg').default,
@@ -85,20 +99,6 @@ const AgentFeatures: FeatureItem[] = [
       <>
         Apache Airflow integration for scheduled document processing,
         automated cleanup tasks, and distributed job orchestration.
-      </>
-    ),
-  },
-];
-
-const PlatformFeatures: FeatureItem[] = [
-  {
-    title: 'A/B Testing Framework',
-    Svg: require('@site/static/img/undraw_testing.svg').default,
-    link: '/docs/changelog/2025-12-30',
-    description: (
-      <>
-        Self-hosted experimentation with deterministic variant assignment,
-        feature flags, targeting rules, and no external dependencies.
       </>
     ),
   },

@@ -1,5 +1,26 @@
 """Agent Service API."""
 
+# Apply Python 3.12 compatibility patch for Pydantic v1
+import sys
+if sys.version_info >= (3, 12):
+    try:
+        import pydantic.v1.typing as pydantic_typing
+        from typing import ForwardRef, Any, cast
+
+        original_evaluate = pydantic_typing.evaluate_forwardref
+
+        def patched_evaluate_forwardref(type_, globalns, localns):
+            if isinstance(type_, ForwardRef):
+                try:
+                    return cast(Any, type_)._evaluate(globalns, localns, set(), recursive_guard=frozenset())
+                except TypeError:
+                    return cast(Any, type_)._evaluate(globalns, localns, set())
+            return type_
+
+        pydantic_typing.evaluate_forwardref = patched_evaluate_forwardref
+    except Exception:
+        pass
+
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
