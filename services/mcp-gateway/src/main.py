@@ -51,6 +51,7 @@ class MCPToolCall(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     session_id: str | None = None
     trace_id: str | None = None
+    connection_id: str | None = None  # Optional: specific Nango connection ID for agent isolation
 
 
 class MCPResourceRead(BaseModel):
@@ -179,16 +180,25 @@ async def call_tool(request: MCPToolCall):
     start_time = datetime.utcnow()
 
     try:
+        logger.info(f"🚀 [MCP Gateway] Received tool call: {request.tool}")
+        logger.info(f"   📋 Server: {request.server}, Arguments: {request.arguments}")
+        logger.info(f"   🔐 Connection ID: {request.connection_id}")
+        
         # Auto-discover server if not specified
         server_name = request.server
         if not server_name:
             server_name = await registry.find_tool_server(request.tool)
             if not server_name:
+                logger.error(f"   ❌ Tool '{request.tool}' not found on any registered server")
                 return MCPResponse(
                     id=request_id,
                     success=False,
                     error=f"Tool '{request.tool}' not found on any registered server",
                 )
+            logger.info(f"   🔍 Auto-discovered server: {server_name}")
+
+        logger.info(f"   📞 Calling tool {request.tool} on server {server_name}")
+        logger.info(f"   📦 Arguments being passed: {request.arguments}")
 
         # Execute the tool call
         result = await router.call_tool(
@@ -197,7 +207,10 @@ async def call_tool(request: MCPToolCall):
             arguments=request.arguments,
             session_id=request.session_id,
             trace_id=request_id,
+            connection_id=request.connection_id,  # Pass connection_id for agent isolation
         )
+        
+        logger.info(f"   ✅ Tool call successful, result type: {type(result)}")
 
         execution_time = (datetime.utcnow() - start_time).total_seconds() * 1000
 

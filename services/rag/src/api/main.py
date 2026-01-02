@@ -230,6 +230,7 @@ async def upload_document(
     file: UploadFile = File(...),
     document_id: Optional[str] = Form(None),
     session_id: Optional[str] = Form(None),
+    agent_id: Optional[str] = Form(None),
 ):
     """Upload and process a document into the knowledge base.
 
@@ -237,6 +238,7 @@ async def upload_document(
         file: The document file to upload
         document_id: Optional custom document ID
         session_id: Session/notebook to associate this document with
+        agent_id: Optional agent ID for agent-specific knowledge base isolation
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
@@ -272,11 +274,18 @@ async def upload_document(
                 file_size_bytes=len(content),
             )
 
+        # Build metadata with session_id and agent_id
+        metadata = {}
+        if session_id:
+            metadata["session_id"] = session_id
+        if agent_id:
+            metadata["agent_id"] = agent_id
+        
         result = await pipeline.ingest_document(
             content=content,
             filename=filename,
             document_id=final_document_id,  # Use the same document_id
-            metadata={"session_id": session_id} if session_id else None,
+            metadata=metadata if metadata else None,
         )
 
         # Update document status after processing
@@ -486,8 +495,11 @@ async def clear_knowledge_base():
 
 
 @app.get("/api/rag/documents")
-async def list_documents(session_id: Optional[str] = None):
-    """List all documents, optionally filtered by session."""
+async def list_documents(
+    session_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+):
+    """List all documents, optionally filtered by session or agent_id."""
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
@@ -500,6 +512,27 @@ async def list_documents(session_id: Optional[str] = None):
                 documents = await document_repo.get_by_session(session_id)
             else:
                 documents = await document_repo.list_all()
+            
+            # Filter by agent_id if provided (agent_id is stored in vector store metadata)
+            if agent_id:
+                # Query vector store to get document IDs that have this agent_id in metadata
+                try:
+                    from intellibooks_db.database import get_db_pool
+                    pool = await get_db_pool()
+                    if pool:
+                        async with pool.acquire() as conn:
+                            # Query document_embeddings table for unique document_ids with agent_id
+                            rows = await conn.fetch("""
+                                SELECT DISTINCT document_id
+                                FROM document_embeddings
+                                WHERE metadata->>'agent_id' = $1
+                            """, agent_id)
+                            agent_document_ids = {row["document_id"] for row in rows}
+                            
+                            # Filter documents list to only include those with matching document_ids
+                            documents = [doc for doc in documents if doc["document_id"] in agent_document_ids]
+                except Exception as e:
+                    logger.warning(f"Failed to filter documents by agent_id: {e}. Returning all documents.")
 
             return {
                 "total_chunks": stats.get("total_chunks", 0),

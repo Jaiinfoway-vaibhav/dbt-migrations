@@ -22,10 +22,19 @@ import { useMCPConnectionsStatus, getNangoProviderKey } from "@/lib/hooks/use-na
 import { MCPServer, MCPTool } from "@/lib/api/mcp-gateway";
 import { SelectedTool } from "./AgentBuilderExplorer";
 
+interface SelectedSubagent {
+  id: string;
+  name: string;
+  description: string;
+  system_prompt: string;
+  tools: SelectedTool[];
+}
+
 interface MCPServerBrowserProps {
   isOpen: boolean;
   onClose: () => void;
   selectedTools: SelectedTool[];
+  selectedSubagents?: SelectedSubagent[];
   onToolsChange: (tools: SelectedTool[]) => void;
 }
 
@@ -51,6 +60,7 @@ export default function MCPServerBrowser({
   isOpen,
   onClose,
   selectedTools,
+  selectedSubagents = [],
   onToolsChange,
 }: MCPServerBrowserProps) {
   const [activeCategory, setActiveCategory] = useState<CategoryId>("all");
@@ -104,6 +114,21 @@ export default function MCPServerBrowser({
     });
   };
 
+  // Check if a tool is selected (either in selectedTools or in any subagent)
+  const isToolSelected = (toolName: string, serverName: string): boolean => {
+    // Check in selectedTools
+    const inSelectedTools = selectedTools.some(
+      (st) => st.server === serverName && st.toolName === toolName
+    );
+    
+    // Check in selectedSubagents
+    const inSubagents = selectedSubagents.some((subagent) =>
+      subagent.tools.some((t) => t.server === serverName && t.toolName === toolName)
+    );
+    
+    return inSelectedTools || inSubagents;
+  };
+
   const handleToolToggle = (tool: MCPTool, server: MCPServer) => {
     const connectionStatus = connectionsStatus[server.name] || { connected: false, providerKey: null };
     const providerKey = getNangoProviderKey(server.name);
@@ -118,12 +143,10 @@ export default function MCPServerBrowser({
       connected: connectionStatus.connected,
     };
 
-    const isSelected = selectedTools.some(
-      (st) => st.server === server.name && st.toolName === tool.name
-    );
+    const isSelected = isToolSelected(tool.name, server.name);
 
     if (isSelected) {
-      // Remove tool
+      // Remove tool (only from selectedTools, not from subagents - subagents are managed separately)
       onToolsChange(selectedTools.filter((st) => !(st.server === server.name && st.toolName === tool.name)));
     } else {
       // Add tool
@@ -274,25 +297,21 @@ export default function MCPServerBrowser({
                         const server = servers.find((s) => s.name === selectedServer);
                         if (!server) return null;
 
-                        const isSelected = selectedTools.some(
-                          (st) => st.server === server.name && st.toolName === tool.name
-                        );
+                        const isSelected = isToolSelected(tool.name, server.name);
 
                         return (
                           <div
                             key={tool.name}
-                            className="flex items-start gap-3 p-3 border border-gray-200 rounded-lg hover:border-indigo-300 transition-colors"
+                            onClick={() => handleToolToggle(tool, server)}
+                            className="flex items-start gap-3 p-3 border border-gray-200 rounded-lg hover:border-indigo-300 transition-colors cursor-pointer"
                           >
-                            <button
-                              onClick={() => handleToolToggle(tool, server)}
-                              className="shrink-0 mt-0.5"
-                            >
+                            <div className="shrink-0 mt-0.5">
                               {isSelected ? (
                                 <CheckCircle2 size={20} className="text-indigo-600" />
                               ) : (
                                 <Circle size={20} className="text-gray-300" />
                               )}
-                            </button>
+                            </div>
                             <div className="flex-1 min-w-0">
                               <div className="flex items-center gap-2">
                                 <h4 className="text-sm font-medium text-gray-900">{tool.name}</h4>

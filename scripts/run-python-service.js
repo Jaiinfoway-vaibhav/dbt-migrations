@@ -32,6 +32,7 @@ const serviceMap = {
   'agent-factory': 'services.agent-factory.src.main:app',
   'mcp-gateway': 'services.mcp-gateway.src.main:app',
   'context-aggregator': 'services.context-aggregator.src.main:app',
+  'gmail-mcp': 'services.mcp-servers.src.gmail_server:app',
 };
 
 // Get service name from command line
@@ -51,10 +52,15 @@ if (!serviceMap[serviceName]) {
 }
 
 // Get port from ports.json
-const port = portsConfig.services[serviceName];
+// Check services first, then mcp services
+let port = portsConfig.services[serviceName];
+if (!port && portsConfig.mcp && portsConfig.mcp[serviceName]) {
+  port = portsConfig.mcp[serviceName];
+}
 
 if (!port) {
   console.error(`Error: Port not found for service "${serviceName}" in ports.json`);
+  console.error(`   Checked: services.${serviceName} and mcp.${serviceName}`);
   process.exit(1);
 }
 
@@ -74,13 +80,14 @@ const serviceDirMap = {
   'agent-factory': 'services/agent-factory',
   'mcp-gateway': 'services/mcp-gateway',
   'context-aggregator': 'services/context-aggregator',
+  'gmail-mcp': 'services/mcp-servers',
 };
 
 const serviceDir = serviceDirMap[serviceName] || 'services';
 
 // Services that should skip hot reload (to avoid issues)
 // On Windows, glob patterns in --reload-exclude get expanded by shell, causing issues
-const skipReloadServices = ['rag', 'websocket', 'agents', 'agent-factory', 'mcp-gateway', 'context-aggregator'];
+const skipReloadServices = ['rag', 'websocket', 'agents', 'agent-factory', 'mcp-gateway', 'context-aggregator', 'gmail-mcp'];
 
 // Build uvicorn command arguments
 const args = [

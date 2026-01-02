@@ -68,12 +68,18 @@ def validate_selected_tools(
         }
     """
     # Build lookup map: (server, tool_name) -> tool
+    # Also build a map for tools without servers (system/custom tools)
     available_map = {}
+    system_tools_map = {}  # For tools with server=None or server="system"
     for tool in available_tools:
         server = tool.get("server") or tool.get("serverName")
         tool_name = tool.get("name")
-        if server and tool_name:
-            available_map[(server, tool_name)] = tool
+        if tool_name:
+            if server:
+                available_map[(server, tool_name)] = tool
+            else:
+                # Tools without a server (custom/filesystem) - use "system" as key
+                system_tools_map[tool_name] = tool
     
     invalid_tools = []
     missing_servers = []
@@ -86,7 +92,21 @@ def validate_selected_tools(
         if not server:
             continue
         
-        # Check if server exists (at least one tool from this server)
+        # Special handling for "system" server (custom/filesystem tools)
+        # These tools don't have a real MCP server, so we validate them differently
+        if server == "system":
+            # For system tools, check if tool exists in system_tools_map
+            for tool_name in tools:
+                if tool_name in system_tools_map:
+                    validated_tools.append(system_tools_map[tool_name])
+                else:
+                    invalid_tools.append({
+                        "server": server,
+                        "tool": tool_name,
+                    })
+            continue
+        
+        # For MCP servers, check if server exists (at least one tool from this server)
         server_exists = any(
             (server, tool_name) in available_map
             for tool_name in tools

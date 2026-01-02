@@ -317,6 +317,11 @@ export interface CreateDirectAgentRequest {
         system_prompt: string;
         tools: string[];
     }>;
+    connection_mappings?: Array<{
+        mcp_server_name: string;
+        nango_provider_key: string;
+        nango_connection_id: string;
+    }>;
 }
 
 export async function createAgentDirect(
@@ -344,6 +349,7 @@ export async function executeAgent(
     agentId: string,
     task: string,
     context?: Record<string, any>,
+    userId?: string,
 ): Promise<{
     agent_id: string;
     task: string;
@@ -354,7 +360,10 @@ export async function executeAgent(
     execution_time_ms: number;
     trace_id: string;
 }> {
-    const response = await agentFactoryClient.post(`/api/agents/${agentId}/execute`, { task, context });
+    const config = userId ? {
+        headers: { "X-User-ID": userId }
+    } : {};
+    const response = await agentFactoryClient.post(`/api/agents/${agentId}/execute`, { task, context }, config);
     return response.data;
 }
 

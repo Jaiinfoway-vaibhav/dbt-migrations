@@ -632,14 +632,15 @@ def get_current_user(
     """Get current user ID from request query parameter, header, or use default."""
     # Try query parameter first (for GET requests)
     if user_id:
-        logger.debug(f"Extracted user_id from query: {user_id}")
+        logger.info(f"✅ [get_current_user] Extracted user_id from query: {user_id}")
         return user_id
     # Try header (for POST requests)
     if x_user_id:
-        logger.debug(f"Extracted user_id from header: {x_user_id}")
+        logger.info(f"✅ [get_current_user] Extracted user_id from header: {x_user_id}")
         return x_user_id
     # Fallback for backward compatibility
-    logger.warning("No user_id provided in query or header, using default 'user-123'")
+    logger.warning("⚠️  [get_current_user] No user_id provided in query or header, using default 'user-123'")
+    logger.warning("   This means the frontend is not sending user_id. Check if X-User-ID header is set.")
     return "user-123"
 
 
@@ -788,6 +789,13 @@ async def suggest_tools(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class ConnectionMapping(BaseModel):
+    """Connection mapping for agent isolation."""
+    mcp_server_name: str
+    nango_provider_key: str
+    nango_connection_id: str
+
+
 class CreateDirectAgentRequest(BaseModel):
     """Direct agent creation request with selected tools."""
     name: str
@@ -806,6 +814,10 @@ class CreateDirectAgentRequest(BaseModel):
     custom_tools: Optional[List[str]] = Field(default=[], description="Custom tool names like 'knowledge_search'")
     memory: Optional[Dict[str, Any]] = Field(default_factory=lambda: {"enable_memory": False})
     sub_agents: Optional[List[Dict[str, Any]]] = Field(default=[])
+    connection_mappings: Optional[List[ConnectionMapping]] = Field(
+        default=[],
+        description="Mappings from MCP servers to Nango connections for agent isolation"
+    )
 
 
 @app.post("/api/agents/create-direct", response_model=CreateAgentResponse)
@@ -873,18 +885,74 @@ async def create_agent_direct(
         # Create the agent
         creation_result = await factory.create_agent(agent_config, user_id)
         
+        # Extract LLM config
+        llm_config = request.llm_config
+        llm_provider = llm_config.get("provider", "openrouter")
+        llm_model = llm_config.get("model", "anthropic/claude-sonnet-4")
+        llm_temperature = llm_config.get("temperature", 0.7)
+        llm_max_tokens = llm_config.get("max_tokens", 4096)
+        
+        # Extract memory config
+        memory_config = request.memory or {}
+        enable_memory = memory_config.get("enable_memory", False)
+        memory_backend_type = memory_config.get("backend_type")
+        
         # Store in database
+        from .models import TrustLevel, AgentCapability
         await store_agent(
             agent_id=agent_id,
-            user_id=user_id,
             name=request.name,
             description=request.description,
             system_prompt=request.system_prompt,
-            llm_config=request.llm_config,
-            tools_config=tools_config,
-            sub_agents_config=request.sub_agents or [],
-            memory_config=request.memory or {},
+            trust_level=TrustLevel.BASIC,  # Default trust level
+            capabilities=[AgentCapability.READ, AgentCapability.ANALYZE],  # Default capabilities
+            llm_provider=llm_provider,
+            llm_model=llm_model,
+            llm_temperature=llm_temperature,
+            llm_max_tokens=llm_max_tokens,
+            created_by=user_id,
+            enable_memory=enable_memory,
+            memory_backend_type=memory_backend_type,
+            metadata={"tools_count": len(tools_config), "sub_agents_count": len(request.sub_agents or [])},
         )
+        
+        # Store tools separately
+        from .storage import store_agent_tools
+        await store_agent_tools(agent_id, tools_config, user_id)
+        
+        # Store sub-agents separately if any
+        if request.sub_agents:
+            from .subagent_manager import SubAgentManager
+            subagent_manager = SubAgentManager()
+            await subagent_manager.store_subagents(agent_id, request.sub_agents)
+        
+        # Store user-agent mapping
+        from .database import execute_sql
+        await execute_sql(
+            """
+            INSERT INTO user_agent_mappings (user_id, agent_id, is_owner, has_custom_credentials)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (user_id, agent_id) DO NOTHING
+            """,
+            user_id,
+            agent_id,
+            True,  # is_owner
+            False,  # has_custom_credentials
+        )
+        
+        # Store connection mappings for agent isolation
+        if request.connection_mappings:
+            from .agent_connection_manager import AgentConnectionManager
+            connection_manager = AgentConnectionManager()
+            for mapping in request.connection_mappings:
+                await connection_manager.map_agent_connection(
+                    agent_id=agent_id,
+                    user_id=user_id,
+                    mcp_server_name=mapping.mcp_server_name,
+                    nango_provider_key=mapping.nango_provider_key,
+                    nango_connection_id=mapping.nango_connection_id,
+                )
+            logger.info(f"Stored {len(request.connection_mappings)} connection mappings for agent {agent_id}")
         
         # Get agent summary
         from .agent_loader import get_agent_summary
@@ -903,10 +971,11 @@ async def create_agent_direct(
             execution_count=agent_summary["execution_count"],
         )
         
+        from .models import AgentCreationState
         return CreateAgentResponse(
             agent_id=agent_id,
-            workflow_id=None,
-            state="created",
+            workflow_id="",  # Empty string for direct creation (no workflow)
+            state=AgentCreationState.ACTIVE,  # Agent is created and active
             status="active",
             reused_existing=False,
             agent=agent_info,
@@ -1219,11 +1288,15 @@ async def execute_agent(
     Execute a task with a specific dynamic agent.
     Uses user's specific credentials if available.
     """
+    logger.info(f"🚀 [Execute Agent] Agent ID: {agent_id}, User ID: {user_id}")
+    logger.info(f"   📋 Task: {request.task}")
+    
     trace_id = str(uuid4())
     start_time = datetime.utcnow()
 
     try:
         # Load agent with user context
+        logger.info(f"   📥 Loading agent from DB for user: {user_id}")
         agent_config = await load_agent_from_db(agent_id, user_id)
 
         # Recreate Deep Agent instance
@@ -1327,6 +1400,119 @@ async def startup():
 @app.on_event("shutdown")
 async def shutdown():
     global http_client
+# Agent Connection Management (for MCP OAuth isolation)
+class AgentConnectionRequest(BaseModel):
+    """Request to map an agent to a Nango connection."""
+    mcp_server_name: str = Field(..., description="MCP server name (e.g., 'gmail-mcp')")
+    nango_provider_key: str = Field(..., description="Nango provider key (e.g., 'google-mail')")
+    nango_connection_id: str = Field(..., description="Nango connection ID to use")
+
+
+@app.post("/api/agents/{agent_id}/connections")
+async def map_agent_connection(
+    agent_id: str,
+    request: AgentConnectionRequest,
+    user_id: str = Depends(get_current_user),
+):
+    """Map an agent to a specific Nango connection for MCP OAuth isolation."""
+    try:
+        from .agent_connection_manager import AgentConnectionManager
+        
+        # Verify agent exists and user has access
+        agent = await load_agent_from_db(agent_id, user_id)
+        if not agent:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        
+        connection_manager = AgentConnectionManager()
+        success = await connection_manager.map_agent_connection(
+            agent_id=agent_id,
+            user_id=user_id,
+            mcp_server_name=request.mcp_server_name,
+            nango_provider_key=request.nango_provider_key,
+            nango_connection_id=request.nango_connection_id,
+        )
+        
+        if not success:
+            raise HTTPException(status_code=500, detail="Failed to map agent connection")
+        
+        return {
+            "success": True,
+            "message": f"Agent {agent_id} mapped to connection {request.nango_connection_id} for {request.mcp_server_name}",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to map agent connection: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/agents/{agent_id}/connections")
+async def get_agent_connections(
+    agent_id: str,
+    user_id: str = Depends(get_current_user),
+):
+    """Get all connection mappings for an agent."""
+    try:
+        from .agent_connection_manager import AgentConnectionManager
+        
+        # Verify agent exists and user has access
+        agent = await load_agent_from_db(agent_id, user_id)
+        if not agent:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        
+        connection_manager = AgentConnectionManager()
+        connections = await connection_manager.list_agent_connections(agent_id, user_id)
+        
+        return {
+            "agent_id": agent_id,
+            "connections": connections,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get agent connections: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/agents/{agent_id}/connections/{mcp_server_name}")
+async def remove_agent_connection(
+    agent_id: str,
+    mcp_server_name: str,
+    user_id: str = Depends(get_current_user),
+):
+    """Remove a connection mapping for an agent."""
+    try:
+        from .agent_connection_manager import AgentConnectionManager
+        
+        # Verify agent exists and user has access
+        agent = await load_agent_from_db(agent_id, user_id)
+        if not agent:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        
+        connection_manager = AgentConnectionManager()
+        success = await connection_manager.remove_agent_connection(
+            agent_id=agent_id,
+            user_id=user_id,
+            mcp_server_name=mcp_server_name,
+        )
+        
+        if not success:
+            raise HTTPException(status_code=500, detail="Failed to remove agent connection")
+        
+        return {
+            "success": True,
+            "message": f"Connection mapping removed for agent {agent_id}, server {mcp_server_name}",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to remove agent connection: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Cleanup on shutdown."""
     if http_client:
         await http_client.aclose()
     await workflow.close()

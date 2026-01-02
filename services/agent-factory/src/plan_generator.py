@@ -84,6 +84,10 @@ class AgentPlanGenerator:
             tool_type = t.get('type', 'unknown')
             server_name = t.get('server') or t.get('serverName')
             
+            # If tool has a server but no type, assume it's an MCP tool
+            if server_name and not tool_type:
+                tool_type = 'mcp'
+            
             if tool_type == 'mcp' and server_name:
                 tools_list_parts.append(f"- {tool_name}: {tool_desc} (type: {tool_type}, server: {server_name})")
             else:
@@ -113,19 +117,27 @@ Trust Levels: untrusted, basic, verified, trusted, privileged
 
 CRITICAL RULES:
 1. You MUST ONLY suggest tools from the "Available Tools" list above
-2. For MCP tools, you MUST include the exact "server" name as shown in the tool list
+2. For MCP tools, you MUST include the EXACT "server" name as shown in the tool list (e.g., "gmail-mcp", "zoho-mail-mcp", "github-mcp", "zoom-mcp")
+   - Server names ALWAYS end with "-mcp" (e.g., "gmail-mcp" NOT "gmail")
+   - Copy the server name EXACTLY as it appears in the tool list
 3. For custom/filesystem tools, do NOT include a "server" field (leave it null/empty)
 4. Use the EXACT tool name as it appears in the available tools list
 5. If a tool is not in the available list, DO NOT suggest it
+6. DO NOT suggest filesystem tools (read_file, write_file, etc.) unless the agent explicitly needs file operations
+7. Be selective - only suggest tools that are directly relevant to the agent's core purpose
 
 Guidelines:
-1. Choose tools that are relevant to the agent's purpose
+1. Choose tools that are relevant to the agent's purpose - ONLY suggest tools that are actually needed
 2. Include justifications for each tool choice
 3. Create sub-agents if the task requires specialized expertise
 4. Set appropriate trust level based on required permissions
-5. Be specific and practical
+5. Be specific and practical - avoid suggesting unnecessary tools
 6. For document analysis/knowledge base tasks, consider "knowledge_search" (custom tool)
-7. For file operations, consider filesystem tools like "read_file", "glob", "grep"
+7. Filesystem tools (read_file, write_file, glob, grep) should ONLY be suggested if the agent explicitly needs to:
+   - Read or write files on the filesystem
+   - Search through local files
+   - Process file-based data
+   DO NOT suggest filesystem tools for agents that primarily interact with APIs, databases, or external services
 
 Respond with a JSON object containing:
 {{
@@ -165,6 +177,16 @@ Respond with a JSON object containing:
 }}
 
 Only include tools from the available list. Be specific and practical.
+
+Examples:
+- Customer support agent: Should suggest communication tools (email, chat APIs), NOT filesystem tools
+- Document analyzer: Should suggest knowledge_search and possibly read_file if processing local files
+- Email assistant: Should suggest email MCP tools with correct server names:
+  * Gmail: {{"name": "list_messages", "server": "gmail-mcp", "type": "mcp"}}
+  * Zoho Mail: {{"name": "list_messages", "server": "zoho-mail-mcp", "type": "mcp"}}
+  * NOT filesystem tools unless file operations are needed
+- Code generator: Should suggest filesystem tools (read_file, write_file) for reading/writing code files
+- GitHub assistant: Should suggest {{"name": "list_issues", "server": "github-mcp", "type": "mcp"}}
 """
 
         try:
@@ -213,14 +235,25 @@ Only include tools from the available list. Be specific and practical.
                 
                 # For MCP tools, check by server and name
                 if server and tool_type == "mcp":
-                    matching_tool = next(
-                        (at for at in available_tools 
-                         if at.get('name') == tool_name and 
-                         (at.get('server') == server or at.get('serverName') == server)),
-                        None
-                    )
-                    if matching_tool:
-                        tool_exists = True
+                    # Normalize server names for comparison (handle gmail vs gmail-mcp)
+                    normalized_suggested_server = server.lower().strip()
+                    if not normalized_suggested_server.endswith('-mcp'):
+                        # Try adding -mcp suffix if not present
+                        normalized_suggested_server_with_suffix = f"{normalized_suggested_server}-mcp"
+                    else:
+                        normalized_suggested_server_with_suffix = normalized_suggested_server
+                    
+                    # Find matching tool with flexible server name matching
+                    for at in available_tools:
+                        if at.get('name') == tool_name and at.get('server'):
+                            at_server = at.get('server', '').lower().strip()
+                            # Check exact match or normalized match (gmail vs gmail-mcp)
+                            if (at_server == normalized_suggested_server or 
+                                at_server == normalized_suggested_server_with_suffix or
+                                normalized_suggested_server == at_server.replace('-mcp', '')):
+                                matching_tool = at
+                                tool_exists = True
+                                break
                 else:
                     # For custom/filesystem tools, check by name only
                     matching_tool = next(

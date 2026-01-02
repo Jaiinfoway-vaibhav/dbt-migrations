@@ -38,6 +38,7 @@ ENV/
 env/
 .ENV/
 
+*whisper.cpp
 # Testing
 .pytest_cache/
 .coverage
@@ -76,6 +77,9 @@ Thumbs.db
 # Data
 data/
 
+# Docker Compose overrides (per-developer customizations)
+infrastructure/docker/docker-compose.override.yml
+
 # Jupyter Notebook
 .ipynb_checkpoints
 
@@ -108,3 +112,6 @@ infrastructure/airflow/logs/
 !.yarn/plugins
 !.yarn/releases
 !.yarn/versions
+
+# Auto Claude data directory
+.auto-claude/

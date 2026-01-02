@@ -6,7 +6,7 @@
   "scripts": {
     "build": "turbo build",
     "dev": "turbo dev",
-    "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag,agent-factory,docs,ctx,mcp-gw -c blue,cyan,green,yellow,magenta,white,gray,red \"pnpm dev:ui\" \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent-factory\" \"pnpm dev:docs\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\"",
+    "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag,agent-factory,docs,ctx,mcp-gw,gmail-mcp -c blue,cyan,green,yellow,magenta,white,gray,red,brightGreen \"pnpm dev:ui\" \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent-factory\" \"pnpm dev:docs\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:gmail-mcp\"",
     "dev:docs": "pnpm --filter @intellibooks/docs start",
     "dev:context": "node scripts/run-python-service.js context-aggregator",
     "dev:mcp-gateway": "node scripts/run-python-service.js mcp-gateway",
@@ -15,6 +15,7 @@
     "dev:agents": "node scripts/run-python-service.js agents",
     "dev:rag": "node scripts/run-python-service.js rag",
     "dev:agent-factory": "node scripts/run-python-service.js agent-factory",
+    "dev:gmail-mcp": "node scripts/run-python-service.js gmail-mcp",
     "dev:rbac": "turbo dev --filter=@intellibooks/rbac-service",
     "dev:mcp": "turbo dev --filter=./mcp-servers/*",
     "lint": "turbo lint",

@@ -790,6 +790,7 @@ export default function AgentBuilderExplorer({
             setBrowserTargetFolder(null);
           }}
           selectedTools={browserTargetFolder === "subagents" ? [] : selectedTools}
+          selectedSubagents={selectedSubagents}
           onToolsChange={(newTools) => {
             // Use ref to get the latest value (avoid closure issues)
             const currentTargetFolder = browserTargetFolderRef.current;

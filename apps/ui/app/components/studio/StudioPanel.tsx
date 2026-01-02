@@ -1,4 +1,4 @@
-import { FC, useState, useEffect } from "react";
+import { FC, useState, useEffect, useRef } from "react";
 import * as Icons from "lucide-react";
 import FlashcardsView from "./FlashcardsView";
 import ArchitectureView from "./ArchitectureView";
@@ -18,12 +18,19 @@ import {
     CheckCircle2,
     XCircle,
     ArrowLeft,
+    Bot,
+    Upload,
+    Trash2,
+    Loader2,
 } from "lucide-react";
 import { SelectedTool } from "./AgentBuilderExplorer";
 import { useUser } from "@clerk/nextjs";
 import Nango from "@nangohq/frontend";
 import { createAgentDirect } from "@/lib/api/agent-factory";
 import { useRouter } from "next/navigation";
+import { useNangoConnections, getNangoProviderKey, type NangoConnection } from "@/lib/hooks/use-nango-connections";
+import { useAgentDocuments, useUploadAgentDocument, useDeleteAgentDocument } from "@/lib/hooks/use-agent-documents";
+import { useQueryClient } from "@tanstack/react-query";
 
 interface StudioPanelProps {
     isCollapsed: boolean;
@@ -36,6 +43,13 @@ interface StudioPanelProps {
     sidebarMode?: "sources" | "create-agent" | "agents";
     selectedTool?: SelectedTool | null;
     selectedTools?: SelectedTool[];
+    selectedSubagents?: Array<{
+        id: string;
+        name: string;
+        description: string;
+        system_prompt: string;
+        tools: SelectedTool[];
+    }>;
     onToolSelect?: (tool: SelectedTool | null) => void;
     onAgentCreated?: (agentId: string) => void;
     suggestedAgentConfig?: {
@@ -88,11 +102,12 @@ const StudioPanel: FC<StudioPanelProps> = ({
     onMindMapNodeClick,
     sidebarMode = "sources",
     selectedTool,
-                            selectedTools = [],
-                            onAgentCreated,
-                            onToolSelect,
-                            suggestedAgentConfig,
-                        }) => {
+    selectedTools = [],
+    selectedSubagents = [],
+    onAgentCreated,
+    onToolSelect,
+    suggestedAgentConfig,
+}) => {
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
     const [notes, setNotes] = useState<GeneratedNote[]>([]);
@@ -169,6 +184,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
                 onToggle={onToggle}
                 selectedTool={selectedTool}
                 selectedTools={selectedTools}
+                selectedSubagents={selectedSubagents}
                 onAgentCreated={onAgentCreated}
                 onToolSelect={onToolSelect}
                 suggestedAgentConfig={suggestedAgentConfig}
@@ -410,6 +426,13 @@ interface AgentBuilderConfigPanelProps {
     onToggle: () => void;
     selectedTool?: SelectedTool | null;
     selectedTools?: SelectedTool[];
+    selectedSubagents?: Array<{
+        id: string;
+        name: string;
+        description: string;
+        system_prompt: string;
+        tools: SelectedTool[];
+    }>;
     onAgentCreated?: (agentId: string) => void;
     onToolSelect?: (tool: SelectedTool | null) => void;
     suggestedAgentConfig?: {
@@ -450,6 +473,7 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     onToggle,
     selectedTool,
     selectedTools = [],
+    selectedSubagents = [],
     onAgentCreated,
     onToolSelect,
     suggestedAgentConfig,
@@ -463,6 +487,28 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     const [llmProvider, setLlmProvider] = useState<"openrouter" | "openai" | "anthropic">("openrouter");
     const [llmModel, setLlmModel] = useState("anthropic/claude-sonnet-4");
     const [isCreating, setIsCreating] = useState(false);
+    
+    // Connection mappings: maps MCP server name to selected connection ID
+    const [connectionMappings, setConnectionMappings] = useState<Record<string, string>>({});
+    
+    // Agent ID for knowledge base (set after agent creation)
+    const [createdAgentId, setCreatedAgentId] = useState<string | null>(null);
+    
+    // File upload state
+    const [dragActive, setDragActive] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    
+    // Knowledge base source type: "upload" or "mcp"
+    const [knowledgeBaseSource, setKnowledgeBaseSource] = useState<"upload" | "mcp" | null>(null);
+    
+    // Fetch user's Nango connections
+    const { data: connections = [], refetch: refetchConnections } = useNangoConnections();
+    const queryClient = useQueryClient();
+    
+    // Fetch agent documents if agent is created
+    const { data: agentDocuments = [], isLoading: isLoadingDocuments } = useAgentDocuments(createdAgentId);
+    const uploadMutation = useUploadAgentDocument();
+    const deleteMutation = useDeleteAgentDocument();
 
     // Update model when provider changes
     useEffect(() => {
@@ -813,6 +859,501 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                         </div>
                     )}
 
+                    {/* Selected Subagents Summary */}
+                    {selectedSubagents.length > 0 && (
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Selected Subagents ({selectedSubagents.length})
+                            </label>
+                            <div className="space-y-2">
+                                {selectedSubagents.map((subagent) => (
+                                    <div key={subagent.id} className="px-3 py-2 bg-purple-50 border border-purple-200 rounded-lg text-sm">
+                                        <div className="flex items-center gap-2 mb-1">
+                                            <Bot size={14} className="text-purple-600" />
+                                            <span className="font-medium text-purple-900">{subagent.name}</span>
+                                            <span className="text-xs text-gray-500 ml-auto">{subagent.tools.length} tools</span>
+                                        </div>
+                                        {subagent.description && (
+                                            <p className="text-xs text-purple-700 mt-1">{subagent.description}</p>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Connection Mappings for MCP Tools */}
+                    {(() => {
+                        // Group tools by MCP server and find which ones require OAuth
+                        const toolsByServer = new Map<string, SelectedTool[]>();
+                        selectedTools.forEach(tool => {
+                            if (tool.server && tool.server !== "system" && tool.requiresOAuth) {
+                                if (!toolsByServer.has(tool.server)) {
+                                    toolsByServer.set(tool.server, []);
+                                }
+                                toolsByServer.get(tool.server)!.push(tool);
+                            }
+                        });
+                        
+                        // Also check subagents
+                        selectedSubagents.forEach(subagent => {
+                            subagent.tools.forEach(tool => {
+                                if (tool.server && tool.server !== "system" && tool.requiresOAuth) {
+                                    if (!toolsByServer.has(tool.server)) {
+                                        toolsByServer.set(tool.server, []);
+                                    }
+                                    if (!toolsByServer.get(tool.server)!.find(t => t.toolName === tool.toolName)) {
+                                        toolsByServer.get(tool.server)!.push(tool);
+                                    }
+                                }
+                            });
+                        });
+
+                        if (toolsByServer.size === 0) {
+                            console.log("[OAuth Connections] No OAuth tools found, section hidden");
+                            return null;
+                        }
+
+                        console.log("[OAuth Connections] Rendering section with servers:", Array.from(toolsByServer.keys()));
+
+                        return (
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    OAuth Connection Settings
+                                </label>
+                                <p className="text-xs text-gray-500 mb-3">
+                                    Select which OAuth connection to use for each MCP service. Each agent can use a different connection for isolation.
+                                </p>
+                                <div className="space-y-3">
+                                    {Array.from(toolsByServer.entries()).map(([serverName, tools]) => {
+                                        const providerKey = getNangoProviderKey(serverName);
+                                        if (!providerKey) return null;
+
+                                        // Find available connections for this provider
+                                        const availableConnections = connections.filter(
+                                            (c: NangoConnection) => 
+                                                c.provider === providerKey || 
+                                                c.provider_config_key === providerKey
+                                        );
+
+                                        // Get current selection or default to first connection
+                                        const currentConnectionId = connectionMappings[serverName] || availableConnections[0]?.connectionId || "";
+                                        const isConnected = availableConnections.length > 0;
+                                        
+                                        // Debug logging
+                                        console.log(`[Connection Mapping] ${serverName}:`, {
+                                            providerKey,
+                                            availableConnections: availableConnections.length,
+                                            isConnected,
+                                            connections: connections.length,
+                                            allConnections: connections.map(c => ({
+                                                connectionId: c.connectionId,
+                                                provider: c.provider,
+                                                provider_config_key: c.provider_config_key,
+                                                email: c.email
+                                            }))
+                                        });
+
+                                        // Handle OAuth connection
+                                        const handleConnect = async () => {
+                                            if (!user?.id || !providerKey) {
+                                                console.log(`[Connect] Missing user or providerKey: user=${!!user?.id}, providerKey=${providerKey}`);
+                                                return;
+                                            }
+                                            console.log(`[Connect] Starting OAuth flow for ${serverName} with provider ${providerKey}`);
+                                            setConnecting(true);
+                                            try {
+                                                const sessionResponse = await fetch("/api/nango/session", {
+                                                    method: "POST",
+                                                    headers: { "Content-Type": "application/json" },
+                                                    body: JSON.stringify({ 
+                                                        userId: user.id,
+                                                        provider: providerKey 
+                                                    }),
+                                                });
+                                                
+                                                const sessionData = await sessionResponse.json();
+                                                
+                                                // Check if connection already exists
+                                                if (sessionData.existing_connection) {
+                                                    // Connection already exists, just refresh
+                                                    await queryClient.invalidateQueries({ queryKey: ["nango", "connections", user.id] });
+                                                    await refetchConnections();
+                                                    return;
+                                                }
+                                                
+                                                if (!sessionResponse.ok) {
+                                                    // Handle resource_capped error
+                                                    if (sessionData.code === "resource_capped") {
+                                                        // Check if connection exists for this provider
+                                                        const connectionsResponse = await fetch(`/api/nango/connections?userId=${user.id}`);
+                                                        if (connectionsResponse.ok) {
+                                                            const connectionsData = await connectionsResponse.json();
+                                                            const existingConnection = connectionsData.connections?.find(
+                                                                (c: any) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                            );
+                                                            
+                                                            if (existingConnection) {
+                                                                // Connection exists, just refresh
+                                                                await queryClient.invalidateQueries({ queryKey: ["nango", "connections", user.id] });
+                                                                await refetchConnections();
+                                                                return;
+                                                            }
+                                                        }
+                                                        throw new Error(sessionData.message || "Connection limit reached. Please disconnect an existing connection first.");
+                                                    }
+                                                    throw new Error(sessionData.error || "Failed to create session");
+                                                }
+                                                
+                                                const { token } = sessionData;
+                                                if (!token) throw new Error("No session token received");
+                                                
+                                                const nango = new Nango({ connectSessionToken: token });
+                                                await nango.auth(providerKey);
+                                                
+                                                // Refresh connections after successful OAuth
+                                                await queryClient.invalidateQueries({ queryKey: ["nango", "connections", user.id] });
+                                                const refreshedData = await refetchConnections();
+                                                
+                                                // Auto-select the newly connected connection
+                                                if (refreshedData.data && refreshedData.data.length > 0) {
+                                                    const newConnection = refreshedData.data.find(
+                                                        (c: NangoConnection) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                    );
+                                                    if (newConnection) {
+                                                        setConnectionMappings(prev => ({
+                                                            ...prev,
+                                                            [serverName]: newConnection.connectionId,
+                                                        }));
+                                                    }
+                                                }
+                                            } catch (err: any) {
+                                                console.error("OAuth error:", err);
+                                                if (err.message !== "User cancelled") {
+                                                    alert(err.message || "Failed to connect");
+                                                }
+                                            } finally {
+                                                setConnecting(false);
+                                            }
+                                        };
+
+                                        return (
+                                            <div key={serverName} className="px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg">
+                                                <div className="flex items-center justify-between mb-1">
+                                                    <label className="block text-xs font-medium text-blue-900">
+                                                        {serverName.replace("-mcp", "").replace(/-/g, " ").replace(/\b\w/g, l => l.toUpperCase())}
+                                                        <span className="text-blue-600 ml-1">({tools.length} tool{tools.length > 1 ? "s" : ""})</span>
+                                                    </label>
+                                                    <div className="flex items-center gap-2">
+                                                        {isConnected ? (
+                                                            <>
+                                                                <CheckCircle2 size={14} className="text-green-600" />
+                                                                <span className="text-xs text-green-700">Connected</span>
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <XCircle size={14} className="text-gray-400" />
+                                                                <span className="text-xs text-gray-600">Not connected</span>
+                                                            </>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                
+                                                {isConnected ? (
+                                                    <select
+                                                        value={currentConnectionId}
+                                                        onChange={(e) => {
+                                                            setConnectionMappings(prev => ({
+                                                                ...prev,
+                                                                [serverName]: e.target.value,
+                                                            }));
+                                                        }}
+                                                        className="w-full mt-1 px-2 py-1.5 text-sm border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white"
+                                                    >
+                                                        {availableConnections.map((conn: NangoConnection) => (
+                                                            <option key={conn.connectionId} value={conn.connectionId}>
+                                                                {conn.email || conn.connectionId} {conn.connectionId === currentConnectionId ? "(default)" : ""}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                ) : (
+                                                    <div className="mt-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                console.log(`[Click] Connect button clicked for ${serverName}`);
+                                                                handleConnect();
+                                                            }}
+                                                            disabled={connecting}
+                                                            className="w-full px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 shadow-md hover:shadow-lg"
+                                                            style={{ display: 'block' }}
+                                                        >
+                                                            {connecting ? (
+                                                                <>
+                                                                    <Loader2 size={16} className="animate-spin" />
+                                                                    <span>Connecting...</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <LinkIcon size={16} />
+                                                                    <span>Connect {serverName.replace("-mcp", "").replace(/-/g, " ").replace(/\b\w/g, l => l.toUpperCase())}</span>
+                                                                </>
+                                                            )}
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        );
+                    })()}
+
+                    {/* Knowledge Base Section */}
+                    <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                            Knowledge Base
+                        </label>
+                        <p className="text-xs text-gray-500 mb-3">
+                            Choose how to provide knowledge for this agent. The agent will only access knowledge from the source you configure here.
+                        </p>
+
+                        {createdAgentId ? (
+                            <>
+                                {/* Knowledge Base Source Selection */}
+                                <div className="mb-4 space-y-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setKnowledgeBaseSource("upload")}
+                                        className={`w-full px-4 py-3 text-left border-2 rounded-lg transition-all ${
+                                            knowledgeBaseSource === "upload"
+                                                ? "border-indigo-500 bg-indigo-50"
+                                                : "border-gray-200 bg-white hover:border-indigo-300 hover:bg-gray-50"
+                                        }`}
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <div className={`p-2 rounded-lg ${
+                                                knowledgeBaseSource === "upload"
+                                                    ? "bg-indigo-100"
+                                                    : "bg-gray-100"
+                                            }`}>
+                                                <Upload size={18} className={knowledgeBaseSource === "upload" ? "text-indigo-600" : "text-gray-600"} />
+                                            </div>
+                                            <div className="flex-1">
+                                                <p className="text-sm font-medium text-gray-900">
+                                                    Upload Documents
+                                                </p>
+                                                <p className="text-xs text-gray-500 mt-0.5">
+                                                    Upload files (PDF, DOCX, TXT, etc.) to build the knowledge base
+                                                </p>
+                                            </div>
+                                            {knowledgeBaseSource === "upload" && (
+                                                <CheckCircle2 size={18} className="text-indigo-600 shrink-0" />
+                                            )}
+                                        </div>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setKnowledgeBaseSource("mcp")}
+                                        className={`w-full px-4 py-3 text-left border-2 rounded-lg transition-all ${
+                                            knowledgeBaseSource === "mcp"
+                                                ? "border-indigo-500 bg-indigo-50"
+                                                : "border-gray-200 bg-white hover:border-indigo-300 hover:bg-gray-50"
+                                        }`}
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <div className={`p-2 rounded-lg ${
+                                                knowledgeBaseSource === "mcp"
+                                                    ? "bg-indigo-100"
+                                                    : "bg-gray-100"
+                                            }`}>
+                                                <Wrench size={18} className={knowledgeBaseSource === "mcp" ? "text-indigo-600" : "text-gray-600"} />
+                                            </div>
+                                            <div className="flex-1">
+                                                <p className="text-sm font-medium text-gray-900">
+                                                    Select MCP Knowledge Source
+                                                </p>
+                                                <p className="text-xs text-gray-500 mt-0.5">
+                                                    Connect databases, filesystems, or vector stores as knowledge sources
+                                                </p>
+                                            </div>
+                                            {knowledgeBaseSource === "mcp" && (
+                                                <CheckCircle2 size={18} className="text-indigo-600 shrink-0" />
+                                            )}
+                                        </div>
+                                    </button>
+                                </div>
+
+                                {/* Upload Documents Option */}
+                                {knowledgeBaseSource === "upload" && (
+                                    <div className="mb-4">
+                                        <div
+                                        onClick={() => fileInputRef.current?.click()}
+                                        onDragEnter={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setDragActive(true);
+                                        }}
+                                        onDragLeave={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setDragActive(false);
+                                        }}
+                                        onDragOver={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                        }}
+                                        onDrop={(e) => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            setDragActive(false);
+                                            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                                                const file = e.dataTransfer.files[0];
+                                                uploadMutation.mutate({ file, agentId: createdAgentId });
+                                            }
+                                        }}
+                                        className={`border-2 border-dashed rounded-lg p-4 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all ${
+                                            dragActive
+                                                ? "border-indigo-500 bg-indigo-50"
+                                                : "border-gray-200 bg-gray-50 hover:bg-gray-100 hover:border-indigo-300"
+                                        }`}
+                                    >
+                                        <input
+                                            ref={fileInputRef}
+                                            type="file"
+                                            accept="*/*"
+                                            onChange={(e) => {
+                                                if (e.target.files && e.target.files.length > 0) {
+                                                    const file = e.target.files[0];
+                                                    uploadMutation.mutate({ file, agentId: createdAgentId });
+                                                    e.target.value = ""; // Reset input
+                                                }
+                                            }}
+                                            className="hidden"
+                                        />
+                                        <Upload size={20} className={`${dragActive ? "text-indigo-600" : "text-gray-400"}`} />
+                                        <div className="text-center">
+                                            <p className="text-xs font-medium text-gray-700">
+                                                {dragActive ? "Drop file to upload" : "Click or drag to upload"}
+                                            </p>
+                                            <p className="text-xs text-gray-500 mt-0.5">
+                                                Any file type supported
+                                            </p>
+                                        </div>
+                                    </div>
+                                    </div>
+                                )}
+
+                                {/* MCP Knowledge Source Option */}
+                                {knowledgeBaseSource === "mcp" && (
+                                    <div className="mb-4 px-4 py-4 bg-blue-50 border border-blue-200 rounded-lg">
+                                        <p className="text-xs font-medium text-blue-900 mb-2">
+                                            How to add MCP knowledge sources:
+                                        </p>
+                                        <ol className="text-xs text-blue-800 space-y-1.5 list-decimal list-inside">
+                                            <li>Click the <strong>+</strong> icon in the left panel&apos;s Tools section</li>
+                                            <li>Browse and select MCP knowledge sources (databases, filesystems, vector stores)</li>
+                                            <li>Selected tools will be added to this agent and isolated for knowledge retrieval</li>
+                                        </ol>
+                                    </div>
+                                )}
+
+                                {/* Upload Progress */}
+                                {uploadMutation.isPending && (
+                                    <div className="mt-3 px-3 py-2 bg-blue-50 border border-blue-200 rounded-lg flex items-center gap-2">
+                                        <Loader2 size={14} className="animate-spin text-blue-600" />
+                                        <span className="text-xs text-blue-800">Uploading document...</span>
+                                    </div>
+                                )}
+
+                                {/* Upload Error */}
+                                {uploadMutation.isError && (
+                                    <div className="mt-3 px-3 py-2 bg-red-50 border border-red-200 rounded-lg">
+                                        <p className="text-xs text-red-800">
+                                            Upload failed: {uploadMutation.error instanceof Error ? uploadMutation.error.message : "Unknown error"}
+                                        </p>
+                                    </div>
+                                )}
+
+                                {/* Upload Success */}
+                                {uploadMutation.isSuccess && (
+                                    <div className="mt-3 px-3 py-2 bg-green-50 border border-green-200 rounded-lg">
+                                        <p className="text-xs text-green-800">
+                                            Document uploaded! {uploadMutation.data.chunks_created} chunks indexed.
+                                        </p>
+                                    </div>
+                                )}
+
+                                {/* Documents List */}
+                                {isLoadingDocuments ? (
+                                    <div className="mt-4 flex items-center justify-center py-4">
+                                        <Loader2 size={16} className="animate-spin text-gray-400" />
+                                    </div>
+                                ) : agentDocuments.length > 0 ? (
+                                    <div className="mt-4 space-y-2">
+                                        <p className="text-xs font-medium text-gray-600 mb-2">
+                                            Uploaded Documents ({agentDocuments.length})
+                                        </p>
+                                        {agentDocuments.map((doc) => (
+                                            <div
+                                                key={doc.document_id}
+                                                className="flex items-center justify-between px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg"
+                                            >
+                                                <div className="flex items-center gap-2 flex-1 min-w-0">
+                                                    <FileText size={14} className="text-gray-400 shrink-0" />
+                                                    <div className="flex-1 min-w-0">
+                                                        <p className="text-xs font-medium text-gray-900 truncate">
+                                                            {doc.filename}
+                                                        </p>
+                                                        <p className="text-xs text-gray-500">
+                                                            {doc.chunks_count} chunks • {doc.status}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    onClick={() => {
+                                                        if (confirm(`Delete ${doc.filename}?`)) {
+                                                            deleteMutation.mutate({
+                                                                documentId: doc.document_id,
+                                                                agentId: createdAgentId,
+                                                            });
+                                                        }
+                                                    }}
+                                                    disabled={deleteMutation.isPending}
+                                                    className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors disabled:opacity-50"
+                                                    title="Delete document"
+                                                >
+                                                    {deleteMutation.isPending ? (
+                                                        <Loader2 size={14} className="animate-spin" />
+                                                    ) : (
+                                                        <Trash2 size={14} />
+                                                    )}
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="mt-4 px-3 py-4 bg-gray-50 border border-gray-200 rounded-lg text-center">
+                                        <p className="text-xs text-gray-500">No documents uploaded yet</p>
+                                    </div>
+                                )}
+                            </>
+                        ) : (
+                            <div className="px-3 py-4 bg-blue-50 border border-blue-200 rounded-lg">
+                                <p className="text-xs text-blue-800 mb-2">
+                                    <strong>Note:</strong> Create the agent first to configure its knowledge base. After creation, you can:
+                                </p>
+                                <ul className="text-xs text-blue-700 space-y-1 list-disc list-inside">
+                                    <li>Upload documents of any file type</li>
+                                    <li>Connect MCP knowledge sources (databases, filesystems, etc.) as tools</li>
+                                </ul>
+                            </div>
+                        )}
+                    </div>
+
                     {/* Create Agent Button */}
                     <div className="pt-4 border-t border-gray-200">
                         <button
@@ -838,6 +1379,39 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                                         tools,
                                     }));
 
+                                    // Format subagents for backend
+                                    // Backend expects tools as array of tool names (strings)
+                                    // The backend will resolve MCP tools from the tool names
+                                    const subAgentsFormat = selectedSubagents.map(sa => ({
+                                        name: sa.name,
+                                        description: sa.description,
+                                        system_prompt: sa.system_prompt,
+                                        tools: sa.tools.map(t => t.toolName), // Just tool names as strings
+                                    }));
+
+                                    // Format connection mappings for backend
+                                    const connectionMappingsFormat = Object.entries(connectionMappings)
+                                        .filter(([serverName]) => {
+                                            // Only include if there are tools from this server
+                                            const hasTools = selectedTools.some(t => t.server === serverName) ||
+                                                selectedSubagents.some(sa => sa.tools.some(t => t.server === serverName));
+                                            return hasTools;
+                                        })
+                                        .map(([serverName, connectionId]) => {
+                                            const providerKey = getNangoProviderKey(serverName);
+                                            if (!providerKey) return null;
+                                            return {
+                                                mcp_server_name: serverName,
+                                                nango_provider_key: providerKey,
+                                                nango_connection_id: connectionId,
+                                            };
+                                        })
+                                        .filter(Boolean) as Array<{
+                                            mcp_server_name: string;
+                                            nango_provider_key: string;
+                                            nango_connection_id: string;
+                                        }>;
+
                                     const response = await createAgentDirect(
                                         {
                                             name: agentName,
@@ -852,11 +1426,15 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                                             selected_tools: selectedToolsFormat,
                                             custom_tools: [],
                                             memory: { enable_memory: false },
-                                            sub_agents: [],
+                                            sub_agents: subAgentsFormat,
+                                            connection_mappings: connectionMappingsFormat.length > 0 ? connectionMappingsFormat : undefined,
                                         },
                                         user?.id
                                     );
 
+                                    // Store agent_id for knowledge base
+                                    setCreatedAgentId(response.agent_id);
+                                    
                                     alert(`Agent "${agentName}" created successfully!`);
                                     onAgentCreated?.(response.agent_id);
                                     // Optionally switch to agents mode

@@ -26,6 +26,8 @@ import DailyBriefing from "@/components/studio/DailyBriefing";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import { SelectedTool, SelectedSubagent } from "@/components/studio/AgentBuilderExplorer";
 import { suggestTools, createAgentDirect } from "@/lib/api/agent-factory";
+import { useMCPServers } from "@/lib/hooks/use-mcp";
+import { getNangoProviderKey, useNangoConnections } from "@/lib/hooks/use-nango-connections";
 import {
     listSessions,
     createSession,
@@ -73,6 +75,8 @@ function KnowledgePageContent({
     const { isSignedIn, isLoaded, user } = useUser();
     const router = useRouter();
     const queryClient = useQueryClient();
+    const { data: mcpServers = [] } = useMCPServers();
+    const { data: nangoConnections = [] } = useNangoConnections();
 
     // Panel state
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -899,8 +903,9 @@ function KnowledgePageContent({
                                     userId={user?.id || "user-123"}
                                     onAgentCreated={(agentId) => {
                                         console.log("Agent created:", agentId);
-                                        // Switch to agents mode after creation
-                                        setSidebarMode("agents");
+                                        // Keep in create-agent mode so user can configure knowledge base
+                                        // User can manually switch to agents mode when done
+                                        // setSidebarMode("agents");
                                     }}
                                     selectedTools={selectedTools}
                                     onToolsChange={setSelectedTools}
@@ -944,15 +949,31 @@ function KnowledgePageContent({
                                             });
 
                                             // Convert suggested tools to SelectedTool format
-                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => ({
-                                                server: tool.server,
-                                                toolName: tool.toolName,
-                                                description: tool.description,
-                                                inputSchema: tool.inputSchema,
-                                                requiresOAuth: tool.requiresOAuth,
-                                                oauthProvider: tool.oauthProvider,
-                                                connected: tool.connected || false, // Use connected from response if available
-                                            }));
+                                            // Enrich with OAuth requirement from server metadata
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => {
+                                                // Find the server metadata to check if it requires OAuth
+                                                const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                
+                                                // Get OAuth provider key from server name
+                                                const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                
+                                                // Check actual connection status
+                                                const providerKey = getNangoProviderKey(tool.server);
+                                                const isConnected = providerKey ? nangoConnections.some(
+                                                    (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                ) : false;
+                                                
+                                                return {
+                                                    server: tool.server,
+                                                    toolName: tool.toolName,
+                                                    description: tool.description,
+                                                    inputSchema: tool.inputSchema,
+                                                    requiresOAuth: requiresOAuth,
+                                                    oauthProvider: oauthProvider,
+                                                    connected: isConnected,
+                                                };
+                                            });
 
                                             console.log("🔧 [AgentBuilder] Converted Suggested Tools:", {
                                                 count: suggestedToolsList.length,
@@ -1071,15 +1092,32 @@ function KnowledgePageContent({
                                                 agent_description: response.agent_description,
                                                 system_prompt: response.system_prompt,
                                             });
-                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => ({
-                                                server: tool.server,
-                                                toolName: tool.toolName,
-                                                description: tool.description,
-                                                inputSchema: tool.inputSchema,
-                                                requiresOAuth: tool.requiresOAuth,
-                                                oauthProvider: tool.oauthProvider,
-                                                connected: false,
-                                            }));
+                                            // Convert suggested tools to SelectedTool format
+                                            // Enrich with OAuth requirement from server metadata
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => {
+                                                // Find the server metadata to check if it requires OAuth
+                                                const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                
+                                                // Get OAuth provider key from server name
+                                                const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                
+                                                // Check actual connection status
+                                                const providerKey = getNangoProviderKey(tool.server);
+                                                const isConnected = providerKey ? nangoConnections.some(
+                                                    (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                ) : false;
+                                                
+                                                return {
+                                                    server: tool.server,
+                                                    toolName: tool.toolName,
+                                                    description: tool.description,
+                                                    inputSchema: tool.inputSchema,
+                                                    requiresOAuth: requiresOAuth,
+                                                    oauthProvider: oauthProvider,
+                                                    connected: isConnected,
+                                                };
+                                            });
                                             setSuggestedTools(suggestedToolsList);
                                             setSelectedTools(suggestedToolsList);
                                             setChatMessages((prev) => [
@@ -1222,12 +1260,14 @@ function KnowledgePageContent({
                             sidebarMode={sidebarMode}
                             selectedTool={selectedTool}
                             selectedTools={selectedTools}
+                            selectedSubagents={selectedSubagents}
                             onToolSelect={setSelectedTool}
                             suggestedAgentConfig={suggestedAgentConfig}
                             onAgentCreated={(agentId) => {
                                 console.log("Agent created:", agentId);
-                                // Switch to agents mode after creation
-                                setSidebarMode("agents");
+                                // Keep in create-agent mode so user can configure knowledge base
+                                // User can manually switch to agents mode when done
+                                // setSidebarMode("agents");
                             }}
                         />
                     </div>
