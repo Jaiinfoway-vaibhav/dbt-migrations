@@ -108,6 +108,29 @@ async def process_meeting_chunks(session_id: str) -> None:
                         "total_chunks": len(chunks),
                     })
                     
+                    # Build partial transcript and broadcast update
+                    partial_transcript = " ".join(transcript_parts)
+                    await update_session_field(session_id, "transcript", partial_transcript)
+                    
+                    # Broadcast transcript update via WebSocket
+                    try:
+                        message = {
+                            "type": "transcript_update",
+                            "event": "transcript_updated",
+                            "session_id": session_id,
+                            "content": partial_transcript,
+                            "metadata": {
+                                "chunks_processed": chunks_processed,
+                                "total_chunks": len(chunks),
+                                "transcript_length": len(partial_transcript),
+                            },
+                            "timestamp": arrow.utcnow().isoformat(),
+                        }
+                        await manager.broadcast_to_session(message, session_id)
+                        logger.debug(f"Broadcasted transcript update for session {session_id} (chunk {chunk_index})")
+                    except Exception as e:
+                        logger.warning(f"Failed to broadcast transcript update: {e}")
+                    
                     logger.info(f"Processed chunk {chunk_index}/{len(chunks)} for session {session_id}")
                 finally:
                     # Cleanup temp file
@@ -128,6 +151,25 @@ async def process_meeting_chunks(session_id: str) -> None:
         await update_session_field(session_id, "chunks_processed", chunks_processed)
         await update_session_field(session_id, "total_chunks", len(chunks))
         
+        # Broadcast final transcript update
+        try:
+            message = {
+                "type": "transcript_update",
+                "event": "transcript_updated",
+                "session_id": session_id,
+                "content": final_transcript,
+                "metadata": {
+                    "chunks_processed": chunks_processed,
+                    "total_chunks": len(chunks),
+                    "transcript_length": len(final_transcript),
+                },
+                "timestamp": arrow.utcnow().isoformat(),
+            }
+            await manager.broadcast_to_session(message, session_id)
+            logger.debug(f"Broadcasted final transcript update for session {session_id}")
+        except Exception as e:
+            logger.warning(f"Failed to broadcast final transcript update: {e}")
+        
         # Clear chunk queue
         await clear_chunk_queue(session_id)
         
@@ -137,6 +179,20 @@ async def process_meeting_chunks(session_id: str) -> None:
         # Mark as completed
         await update_session_field(session_id, "status", "completed")
         await update_session_field(session_id, "completed_at", arrow.utcnow().isoformat())
+        
+        # Broadcast completion event
+        await manager.broadcast_to_session({
+            "type": "system",
+            "event": "meeting_completed",
+            "session_id": session_id,
+            "content": "Meeting processing completed",
+            "metadata": {
+                "status": "completed",
+                "chunks_processed": chunks_processed,
+                "total_chunks": len(chunks),
+            },
+            "timestamp": arrow.utcnow().isoformat(),
+        }, session_id)
         
         logger.info(f"Background processing completed for session {session_id}")
         

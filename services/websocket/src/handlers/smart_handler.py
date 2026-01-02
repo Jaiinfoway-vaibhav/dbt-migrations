@@ -518,15 +518,19 @@ async def persist_message(
             # It's a UUID, save to conversations.messages table
             db = SessionLocal()
             try:
-                # Get or create conversation
+                # Get conversation - it MUST exist for shared conversations
                 conversation = db.query(Conversation).filter(Conversation.id == conv_uuid).first()
                 if not conversation:
-                    # Use provided user_id or get from metadata or use default
-                    conv_user_id = user_id or (metadata.get("user_id") if metadata else None) or "unknown_user"
-                    conversation = Conversation(id=conv_uuid, user_id=conv_user_id, title="Shared Chat")
-                    db.add(conversation)
-                    db.commit()
-                    logger.info(f"Created conversation {conv_uuid} for user {conv_user_id}")
+                    # This should not happen for shared conversations - log error
+                    logger.error(f"❌ Conversation {conv_uuid} not found! Cannot save message. This indicates a data integrity issue.")
+                    logger.error(f"   Message details: role={role}, user_id={user_id}, content_length={len(content)}")
+                    # Don't create a new conversation - this would break shared conversations
+                    # Instead, log the error and return False
+                    db.close()
+                    return False
+                
+                # Verify conversation exists before saving message
+                logger.debug(f"✅ Found conversation {conv_uuid} (owner: {conversation.user_id}, title: {conversation.title})")
                 
                 # Save message to conversations.messages
                 msg = Message(
@@ -537,7 +541,7 @@ async def persist_message(
                 )
                 db.add(msg)
                 db.commit()
-                logger.debug(f"Saved message to conversations.messages table for conversation {conv_uuid}")
+                logger.info(f"✅ Saved {role} message to conversation {conv_uuid} (message_id: {message_id})")
                 success = True
             finally:
                 db.close()
@@ -567,14 +571,18 @@ async def handle_smart_message(
         chat_message = ChatMessage(**message_data)
 
         # Persist user message
-        user_message_id = f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
-        await persist_message(
+        # Use message_id from message_data if provided (from broadcast), otherwise generate one
+        user_message_id = message_data.get("message_id") or f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
+        logger.info(f"💾 Persisting user message: session_id={session_id}, user_id={chat_message.user_id}, message_id={user_message_id}, content_length={len(chat_message.content)}")
+        persist_result = await persist_message(
             session_id=session_id,
             message_id=user_message_id,
             role="user",
             content=chat_message.content,
             user_id=chat_message.user_id,
         )
+        if not persist_result:
+            logger.warning(f"⚠️ Failed to persist user message for session {session_id}")
 
         # Process with smart handler
         response = await process_smart_message(chat_message, websocket)
@@ -589,7 +597,8 @@ async def handle_smart_message(
             intent_confidence = response.metadata.get("intent_confidence") if response.metadata else None
             rag_used = response.metadata.get("rag_used", False) if response.metadata else False
 
-            await persist_message(
+            logger.info(f"💾 Persisting assistant message: session_id={session_id}, message_id={response.message_id}, content_length={len(response.content)}")
+            persist_result = await persist_message(
                 session_id=session_id,
                 message_id=response.message_id,
                 role="assistant",
@@ -602,6 +611,8 @@ async def handle_smart_message(
                 metadata=response.metadata,
                 user_id=chat_message.user_id,
             )
+            if not persist_result:
+                logger.warning(f"⚠️ Failed to persist assistant message for session {session_id}")
 
         return response
 

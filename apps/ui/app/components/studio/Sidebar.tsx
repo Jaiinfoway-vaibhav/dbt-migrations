@@ -16,7 +16,11 @@ import {
     Upload,
     AlertTriangle,
     ServerCrash,
-    Bot} from "lucide-react";
+    Bot,
+    Sparkles,
+    MessageSquare,
+    Clock
+} from "lucide-react";
 import { ConversationalAgentCreation } from "./agent-creation/ConversationalAgentCreation";
 import AgentListPanel from "./AgentListPanel";
 import AgentBuilderExplorer, { SelectedTool, SelectedSubagent } from "./AgentBuilderExplorer";
@@ -42,7 +46,15 @@ interface Source {
     status?: string;
 }
 
-type SidebarMode = "sources" | "create-agent" | "agents";
+type SidebarMode = "sources" | "create-agent" | "agents" | "conversations";
+
+interface Conversation {
+    id: string;
+    title: string | null;
+    created_at: string;
+    updated_at: string;
+    messages?: Array<{ id: string; role: string; content: string; created_at: string }>;
+}
 
 interface SidebarProps {
     isCollapsed: boolean;
@@ -76,6 +88,7 @@ interface SidebarProps {
     isProcessingChat?: boolean;
     selectedSubagents?: SelectedSubagent[];
     onSubagentsChange?: (subagents: SelectedSubagent[]) => void;
+    onConversationSelect?: (conversationId: string) => void;
 }
 
 const Sidebar: FC<SidebarProps> = ({
@@ -123,6 +136,40 @@ const Sidebar: FC<SidebarProps> = ({
         }
     }, [showModeDropdown]);
 
+    // Fetch conversations when in conversations mode
+    useEffect(() => {
+        const fetchConversations = async () => {
+            if (mode !== "conversations" || !userId) return;
+            
+            setIsLoadingConversations(true);
+            try {
+                const response = await fetch("http://localhost:8004/api/conversations/", {
+                    headers: { "X-User-Id": userId }
+                });
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    console.log(`[Sidebar] Loaded ${data.length} conversations`);
+                    // Sort by updated_at descending (most recent first)
+                    const sorted = data.sort((a: Conversation, b: Conversation) => {
+                        const aTime = new Date(a.updated_at || a.created_at).getTime();
+                        const bTime = new Date(b.updated_at || b.created_at).getTime();
+                        return bTime - aTime;
+                    });
+                    setConversations(sorted);
+                } else {
+                    console.error(`[Sidebar] Failed to load conversations: ${response.status}`);
+                }
+            } catch (error) {
+                console.error("[Sidebar] Error loading conversations:", error);
+            } finally {
+                setIsLoadingConversations(false);
+            }
+        };
+
+        fetchConversations();
+    }, [mode, userId]);
+
     const handleClearKnowledgeBase = async () => {
         if (!onClearKnowledgeBase) return;
         setIsClearingKB(true);
@@ -162,10 +209,25 @@ const Sidebar: FC<SidebarProps> = ({
     }
 
     return (
-        <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
+        <div className="w-full h-full bg-white border border-gray-200 rounded-xl md:rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
             {/* Header */}
-            <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
+            <div className="flex items-center justify-between p-3 md:p-4 border-b border-gray-100 shrink-0 gap-2">
                 <div className="flex items-center gap-2 flex-1 min-w-0">
+                    {/* Mobile close button - only visible on mobile */}
+                    <button 
+                        onClick={() => {
+                            // Switch back to sources mode instead of just closing
+                            if (mode && mode !== "sources" && onModeChange) {
+                                onModeChange("sources");
+                            } else {
+                                onToggle();
+                            }
+                        }}
+                        className="md:hidden p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
+                        aria-label="Close sidebar"
+                    >
+                        <X size={18} />
+                    </button>
                     {/* Mode Selector Dropdown */}
                     <div className="relative flex-1" ref={dropdownRef}>
                         <button
@@ -182,6 +244,11 @@ const Sidebar: FC<SidebarProps> = ({
                                     <Bot size={16} className="text-indigo-600 shrink-0" />
                                     <span className="font-semibold text-gray-700 truncate text-sm">Create Agent</span>
                                 </>
+                            ) : mode === "conversations" ? (
+                                <>
+                                    <MessageSquare size={16} className="text-green-600 shrink-0" />
+                                    <span className="font-semibold text-gray-700 truncate text-sm">Chats</span>
+                                </>
                             ) : (
                                 <>
                                     <Bot size={16} className="text-blue-600 shrink-0" />
@@ -196,25 +263,25 @@ const Sidebar: FC<SidebarProps> = ({
 
                         {/* Dropdown Menu */}
                         {showModeDropdown && (
-                            <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-50 overflow-hidden">
+                            <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-[100] overflow-hidden">
                                 <button
                                     onClick={() => {
                                         onModeChange?.("sources");
                                         setShowModeDropdown(false);
                                     }}
-                                    className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors ${
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors touch-manipulation ${
                                         mode === "sources" ? "bg-purple-50" : ""
                                     }`}
                                 >
-                                    <div className={`p-1.5 rounded-lg ${mode === "sources" ? "bg-purple-100" : "bg-gray-100"}`}>
-                                        <BookOpen size={16} className={mode === "sources" ? "text-purple-600" : "text-gray-600"} />
+                                    <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "sources" ? "bg-purple-100" : "bg-gray-100"}`}>
+                                        <BookOpen size={14} className={`md:w-4 md:h-4 ${mode === "sources" ? "text-purple-600" : "text-gray-600"}`} />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="font-medium text-sm text-gray-900">Sources</div>
-                                        <div className="text-xs text-gray-500">Upload and manage documents</div>
+                                        <div className="font-medium text-xs md:text-sm text-gray-900 truncate">Sources</div>
+                                        <div className="text-[10px] md:text-xs text-gray-500 line-clamp-1">Upload and manage documents</div>
                                     </div>
                                     {mode === "sources" && (
-                                        <CheckCircle size={16} className="text-purple-600 shrink-0" />
+                                        <CheckCircle size={14} className="md:w-4 md:h-4 text-purple-600 shrink-0" />
                                     )}
                                 </button>
                                 <button
@@ -222,19 +289,19 @@ const Sidebar: FC<SidebarProps> = ({
                                         onModeChange?.("create-agent");
                                         setShowModeDropdown(false);
                                     }}
-                                    className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 ${
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${
                                         mode === "create-agent" ? "bg-indigo-50" : ""
                                     }`}
                                 >
-                                    <div className={`p-1.5 rounded-lg ${mode === "create-agent" ? "bg-indigo-100" : "bg-gray-100"}`}>
-                                        <Bot size={16} className={mode === "create-agent" ? "text-indigo-600" : "text-gray-600"} />
+                                    <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "create-agent" ? "bg-indigo-100" : "bg-gray-100"}`}>
+                                        <Bot size={14} className={`md:w-4 md:h-4 ${mode === "create-agent" ? "text-indigo-600" : "text-gray-600"}`} />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="font-medium text-sm text-gray-900">Create Agent</div>
-                                        <div className="text-xs text-gray-500">Build custom AI agents</div>
+                                        <div className="font-medium text-xs md:text-sm text-gray-900 truncate">Create Agent</div>
+                                        <div className="text-[10px] md:text-xs text-gray-500 line-clamp-1">Build custom AI agents</div>
                                     </div>
                                     {mode === "create-agent" && (
-                                        <CheckCircle size={16} className="text-indigo-600 shrink-0" />
+                                        <CheckCircle size={14} className="md:w-4 md:h-4 text-indigo-600 shrink-0" />
                                     )}
                                 </button>
                                 <button
@@ -242,19 +309,39 @@ const Sidebar: FC<SidebarProps> = ({
                                         onModeChange?.("agents");
                                         setShowModeDropdown(false);
                                     }}
-                                    className={`w-full flex items-center gap-3 px-4 py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 ${
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${
                                         mode === "agents" ? "bg-blue-50" : ""
                                     }`}
                                 >
-                                    <div className={`p-1.5 rounded-lg ${mode === "agents" ? "bg-blue-100" : "bg-gray-100"}`}>
-                                        <Bot size={16} className={mode === "agents" ? "text-blue-600" : "text-gray-600"} />
+                                    <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "agents" ? "bg-blue-100" : "bg-gray-100"}`}>
+                                        <Bot size={14} className={`md:w-4 md:h-4 ${mode === "agents" ? "text-blue-600" : "text-gray-600"}`} />
                                     </div>
                                     <div className="flex-1 min-w-0">
-                                        <div className="font-medium text-sm text-gray-900">My Agents</div>
-                                        <div className="text-xs text-gray-500">View and execute your agents</div>
+                                        <div className="font-medium text-xs md:text-sm text-gray-900 truncate">My Agents</div>
+                                        <div className="text-[10px] md:text-xs text-gray-500 line-clamp-1">View and execute your agents</div>
                                     </div>
                                     {mode === "agents" && (
-                                        <CheckCircle size={16} className="text-blue-600 shrink-0" />
+                                        <CheckCircle size={14} className="md:w-4 md:h-4 text-blue-600 shrink-0" />
+                                    )}
+                                </button>
+                                <button
+                                    onClick={() => {
+                                        onModeChange?.("conversations");
+                                        setShowModeDropdown(false);
+                                    }}
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${
+                                        mode === "conversations" ? "bg-green-50" : ""
+                                    }`}
+                                >
+                                    <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "conversations" ? "bg-green-100" : "bg-gray-100"}`}>
+                                        <MessageSquare size={14} className={`md:w-4 md:h-4 ${mode === "conversations" ? "text-green-600" : "text-gray-600"}`} />
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                        <div className="font-medium text-xs md:text-sm text-gray-900 truncate">All Chats</div>
+                                        <div className="text-[10px] md:text-xs text-gray-500 line-clamp-1">View all saved conversations</div>
+                                    </div>
+                                    {mode === "conversations" && (
+                                        <CheckCircle size={14} className="md:w-4 md:h-4 text-green-600 shrink-0" />
                                     )}
                                 </button>
                             </div>
@@ -268,7 +355,7 @@ const Sidebar: FC<SidebarProps> = ({
                         </span>
                     )}
                 </div>
-                <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0 ml-2">
+                <button onClick={onToggle} className="hidden md:flex p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0 ml-2">
                     <PanelLeftClose size={18} />
                 </button>
             </div>
@@ -308,6 +395,71 @@ const Sidebar: FC<SidebarProps> = ({
                             console.log("Agent executed:", agentId, result);
                         }}
                     />
+                ) : mode === "conversations" ? (
+                    <div className="flex-1 overflow-y-auto p-3 md:p-4">
+                        {isLoadingConversations ? (
+                            <div className="flex items-center justify-center py-8">
+                                <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
+                            </div>
+                        ) : conversations.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center py-8 text-center">
+                                <MessageSquare className="w-12 h-12 text-gray-300 mb-3" />
+                                <p className="text-sm font-medium text-gray-600 mb-1">No conversations yet</p>
+                                <p className="text-xs text-gray-400">Start a new chat to see it here</p>
+                            </div>
+                        ) : (
+                            <div className="space-y-1">
+                                {conversations.map((conv) => {
+                                    const lastMessage = conv.messages && conv.messages.length > 0 
+                                        ? conv.messages[conv.messages.length - 1] 
+                                        : null;
+                                    const messagePreview = lastMessage 
+                                        ? (lastMessage.content.length > 50 
+                                            ? lastMessage.content.substring(0, 50) + "..." 
+                                            : lastMessage.content)
+                                        : "No messages yet";
+                                    const updatedTime = new Date(conv.updated_at || conv.created_at);
+                                    const timeAgo = updatedTime.toLocaleDateString() === new Date().toLocaleDateString()
+                                        ? updatedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                        : updatedTime.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                                    
+                                    return (
+                                        <button
+                                            key={conv.id}
+                                            onClick={() => {
+                                                onConversationSelect?.(conv.id);
+                                                onModeChange?.("sources"); // Switch back to sources to show chat
+                                            }}
+                                            className="w-full flex items-start gap-3 p-3 rounded-lg hover:bg-gray-50 transition-colors text-left group border border-transparent hover:border-gray-200"
+                                        >
+                                            <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center shrink-0">
+                                                <MessageSquare className="w-5 h-5 text-white" />
+                                            </div>
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center justify-between gap-2 mb-1">
+                                                    <p className="text-sm font-medium text-gray-900 truncate">
+                                                        {conv.title || "Untitled Chat"}
+                                                    </p>
+                                                    <div className="flex items-center gap-1 text-xs text-gray-400 shrink-0">
+                                                        <Clock size={12} />
+                                                        <span>{timeAgo}</span>
+                                                    </div>
+                                                </div>
+                                                <p className="text-xs text-gray-500 truncate line-clamp-1">
+                                                    {messagePreview}
+                                                </p>
+                                                {conv.messages && conv.messages.length > 0 && (
+                                                    <p className="text-[10px] text-gray-400 mt-1">
+                                                        {conv.messages.length} message{conv.messages.length !== 1 ? 's' : ''}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
                 ) : sources.length === 0 && !isUploading && uploadProgress.length === 0 ? (
                     // Empty state with welcome message
                     <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
@@ -409,7 +561,7 @@ const Sidebar: FC<SidebarProps> = ({
                                 <div className="p-1.5 bg-white rounded-lg shadow-sm border border-blue-50 shrink-0">
                                     <Icons.Search size={16} className="text-blue-500" />
                                 </div>
-                                <p className="text-xs text-blue-900 leading-normal font-medium">
+                                <p className="text-xs text-blue-900 leading-normal font-medium line-clamp-2">
                                     Try <span className="font-semibold text-blue-600">Deep Research</span> for an in-depth report and new sources!
                                 </p>
                             </div>
@@ -423,7 +575,7 @@ const Sidebar: FC<SidebarProps> = ({
                                     <input
                                         type="text"
                                         placeholder="Search your sources..."
-                                        className="w-full bg-[#f8fafc] border border-gray-100 focus:border-purple-200 hover:border-gray-200 focus:bg-white focus:ring-4 focus:ring-purple-500/5 rounded-xl py-2.5 pl-10 pr-8 text-sm outline-none transition-all truncate"
+                                        className="w-full bg-[#f8fafc] border border-gray-100 focus:border-purple-200 hover:border-gray-200 focus:bg-white focus:ring-4 focus:ring-purple-500/5 rounded-xl py-2.5 pl-10 pr-8 text-sm outline-none transition-all"
                                     />
                                 </div>
                             </div>
