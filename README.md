@@ -4,6 +4,7 @@ AI-powered knowledge management platform with RAG, MCP integrations, and knowled
 
 ## Features
 
+- **Daily Briefing & Intelligence** - Automated collection from 6+ sources with cross-tool insights and correlation
 - **RAG Pipeline** - Multi-format document processing with semantic chunking, vector search via pgvector, and reranking
 - **20+ MCP Integrations** - GitHub, Slack, Jira, Notion, Teams, Google Drive, Neo4j, Hugging Face, Kaggle, and more
 - **Knowledge Graphs** - Entity extraction with relationship mapping and Neo4j-powered graph storage
@@ -80,12 +81,14 @@ Wait 2-3 minutes for services to initialize.
 |---------|------|-------------|
 | UI (Next.js) | 3000 | Main frontend application |
 | Documentation | 3030 | Docusaurus documentation site |
+| Agents | 8001 | Agent execution service |
 | RAG Service | 8002 | Document processing & search |
 | WebSocket | 8004 | Real-time chat & streaming |
 | MCP Gateway | 8005 | MCP server orchestration |
 | Context Aggregator | 8006 | Multi-source context building |
 | Agent Factory | 8007 | Dynamic agent creation |
-| PostgreSQL | 5433 | Primary database |
+| **Daily Briefing** | **8008** | **Intelligence & insights** |
+| PostgreSQL | 5432 | Primary database |
 | Redis | 6379 | Caching & sessions |
 | ChromaDB | 8000 | Vector database |
 | Neo4j | 7474/7687 | Graph database |
