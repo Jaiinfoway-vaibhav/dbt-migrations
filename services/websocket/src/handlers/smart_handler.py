@@ -62,30 +62,73 @@ except ImportError as e:
     AnalyticsAgent = None
     ANALYTICS_AGENT_AVAILABLE = False
 
+try:
+    from services.agents.src.agents.intelligence_query_agent import IntelligenceQueryAgent
+    INTELLIGENCE_AGENT_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"IntelligenceQueryAgent not available: {e}")
+    IntelligenceQueryAgent = None
+    INTELLIGENCE_AGENT_AVAILABLE = False
+
 
 class MessageIntent(Enum):
     """Detected intent for a message."""
     GENERAL_CHAT = "general_chat"
     KNOWLEDGE_QUERY = "knowledge_query"
     ANALYTICS_QUERY = "analytics_query"
+    INTELLIGENCE_QUERY = "intelligence_query"  # Queries stored briefing data (fast)
     HYBRID = "hybrid"
 
 
+# Keywords and patterns that suggest INTELLIGENCE queries (use stored data from Daily Briefing - FAST)
+# These queries can be answered using the Daily Briefing database without live MCP calls
+INTELLIGENCE_QUERY_PATTERNS = [
+    # Recent activity queries (last N days/hours)
+    r"\b(recent|today|yesterday|this week|last week|past|last \d+ (days|hours))\b.*\b(activity|activities|emails|messages|tasks|meetings)\b",
+    r"\b(what (did|have) (i|we)|what's|what is)\b.*\b(recent|today|yesterday|this week)\b",
+
+    # Priority and task queries
+    r"\b(priority|priorities|urgent|important|high priority)\b.*\b(tasks|emails|items)\b",
+    r"\b(my|show|list)\b.*\b(tasks|to-dos|action items)\b",
+    r"\b(pending|overdue|due|deadline)\b.*\b(tasks|items)\b",
+
+    # Collaboration and people queries
+    r"\b(who|collaborated|working with|team|colleagues)\b.*\b(on|about|regarding)\b",
+    r"\b(interactions|communications|messages)\b.*\b(with|from|to)\b.*\b(person|people|team)\b",
+
+    # Document and project queries (if referenced in stored activities)
+    r"\b(documents|files|attachments)\b.*\b(about|related to|regarding)\b",
+    r"\b(project|projects|client|clients)\b.*\b(mentioned|discussed|worked on)\b",
+
+    # Summary and insight queries
+    r"\b(summarize|summary|overview|recap)\b.*\b(my|today|yesterday|this week)\b",
+    r"\b(insights|trends|patterns|highlights)\b.*\b(from|in|about)\b.*\b(my (day|week|activity))\b",
+
+    # Planning queries
+    r"\b(plan|schedule|organize)\b.*\b(my|the|today)\b.*\b(day|week|time)\b",
+    r"\b(help me)\b.*\b(plan|schedule|prioritize)\b",
+
+    # Specific integrations when asking about recent data
+    r"\b(recent|today|yesterday)\b.*\b(emails|messages|meetings|calls)\b",
+    r"\b(my day|prioritize my day|daily briefing|daily summary)\b",
+]
+
 # Keywords and patterns that suggest MCP/integration queries (Gmail, GitHub, Zoho, etc.)
-# These should be checked BEFORE analytics patterns
+# These require LIVE API calls and should use Research Agent
 MCP_INTEGRATION_PATTERNS = [
-    # Email integrations
-    r"\b(email|emails|mail|inbox|gmail|zoho mail|outlook)\b",
-    r"\b(unread|read|sent|received|from|to)\b.*\b(email|mail|message)\b",
-    # GitHub integration
+    # Specific current/unread status (requires live call)
+    r"\b(unread|new)\b.*\b(email|mail|message)\b",
+    r"\b(current|latest|newest)\b.*\b(from|in)\b.*\b(inbox|gmail|zoho)\b",
+
+    # GitHub integration (always live)
     r"\b(github|repo|repos|repository|repositories|pull request|pr|issue|issues)\b",
     r"\b(my|list|show|get)\b.*\b(repos|repositories)\b",
-    # Calendar/meeting integrations
-    r"\b(calendar|meeting|meetings|event|events|schedule)\b",
-    # Slack integration
-    r"\b(slack|channel|channels|dm|direct message)\b",
-    # Generic integration patterns
-    r"\b(my|list|show|get|fetch)\b.*\b(emails|messages|repos)\b",
+
+    # Calendar/meeting integrations (if asking for future or specific details)
+    r"\b(next|upcoming|scheduled)\b.*\b(meeting|event|calendar)\b",
+
+    # Slack integration (if asking for very recent/current)
+    r"\b(slack|channel|channels|dm|direct message)\b.*\b(now|currently|right now)\b",
 ]
 
 # Keywords and patterns that suggest analytics/database queries
@@ -152,32 +195,50 @@ def detect_intent(message: str) -> Tuple[MessageIntent, float]:
     """
     Detect the intent of a message.
 
-    Simplified approach: Use Research agent for almost everything, letting the LLM
-    choose the appropriate tools (knowledge_search, list_gmail_messages, etc.).
-    Only use Chat agent for simple greetings/acknowledgments.
+    Priority order:
+    1. General chat (greetings, acknowledgments)
+    2. Intelligence queries (use stored briefing data - FAST)
+    3. MCP integration queries (require live API calls - SLOWER)
+    4. Knowledge queries (RAG/document search)
 
     Returns:
         Tuple of (intent, confidence)
     """
     message_lower = message.lower().strip()
 
-    # Check for general chat patterns ONLY for simple greetings/acknowledgments
+    # 1. Check for general chat patterns ONLY for simple greetings/acknowledgments
     for pattern in GENERAL_CHAT_PATTERNS:
         if re.search(pattern, message_lower, re.IGNORECASE):
             return MessageIntent.GENERAL_CHAT, 0.9
 
-    # For everything else, use the Research agent which has access to:
-    # - Knowledge base (RAG)
-    # - MCP integrations (Gmail, GitHub, Zoho, etc.)
-    # - Filesystem tools (memory)
-    # Let the LLM decide which tools to use based on the query
-    return MessageIntent.KNOWLEDGE_QUERY, 0.95
+    # 2. Check for INTELLIGENCE queries (stored data - fast path)
+    # These can be answered using Daily Briefing database without live MCP calls
+    if INTELLIGENCE_AGENT_AVAILABLE:
+        for pattern in INTELLIGENCE_QUERY_PATTERNS:
+            if re.search(pattern, message_lower, re.IGNORECASE):
+                logger.info(f"Matched intelligence pattern: {pattern}")
+                return MessageIntent.INTELLIGENCE_QUERY, 0.95
+
+    # 3. Check for MCP integration patterns (require live calls - slower)
+    # Only use Research Agent if query specifically needs live/current data
+    for pattern in MCP_INTEGRATION_PATTERNS:
+        if re.search(pattern, message_lower, re.IGNORECASE):
+            logger.info(f"Matched MCP pattern: {pattern}")
+            return MessageIntent.KNOWLEDGE_QUERY, 0.90
+
+    # 4. For everything else, try Intelligence Agent first (if available),
+    # then fall back to Research Agent
+    if INTELLIGENCE_AGENT_AVAILABLE:
+        return MessageIntent.INTELLIGENCE_QUERY, 0.85
+    else:
+        return MessageIntent.KNOWLEDGE_QUERY, 0.85
 
 
 def get_intent_description(intent: MessageIntent) -> str:
     """Get a human-readable description of what the system is doing."""
     descriptions = {
         MessageIntent.GENERAL_CHAT: "Thinking...",
+        MessageIntent.INTELLIGENCE_QUERY: "Analyzing your activities...",
         MessageIntent.KNOWLEDGE_QUERY: "Connecting to tools...",
         MessageIntent.ANALYTICS_QUERY: "Querying database...",
         MessageIntent.HYBRID: "Processing request...",
@@ -325,8 +386,60 @@ async def process_with_analytics_agent(message: ChatMessage, db_config: Optional
         )
 
 
+async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
+    """Process message with intelligence query agent (uses stored Daily Briefing data - FAST)."""
+    if not INTELLIGENCE_AGENT_AVAILABLE or IntelligenceQueryAgent is None:
+        logger.warning("Intelligence agent not available, falling back to research agent")
+        return await process_with_research_agent(message)
+
+    try:
+        # Get user_id from message metadata or use default
+        user_id = message.user_id or message.metadata.get("user_id") if message.metadata else None
+
+        if not user_id:
+            logger.warning("No user_id provided for intelligence query, falling back to research agent")
+            return await process_with_research_agent(message)
+
+        # Create intelligence agent and query stored data
+        intelligence_agent = IntelligenceQueryAgent()
+        result = await intelligence_agent.query(
+            user_id=user_id,
+            question=message.content,
+            context=None
+        )
+
+        if result and result.get("answer"):
+            return ChatResponse(
+                type="message",
+                content=result["answer"],
+                role="assistant",
+                session_id=message.session_id,
+                message_id=str(uuid4()),
+                timestamp=datetime.utcnow(),
+                metadata={
+                    "intent": "intelligence_query",
+                    "query_type": result.get("query_type"),
+                    "context_summary": result.get("context_summary"),
+                    "sources": result.get("sources", []),
+                    "sources_count": len(result.get("sources", [])),
+                    "agent_id": "intelligence-query-agent",
+                    "fast_path": True,  # Indicates this used stored data
+                },
+            )
+        else:
+            # No data found in stored activities, fall back to live MCP search
+            logger.info("No stored data found, falling back to research agent for live search")
+            return await process_with_research_agent(message)
+
+    except Exception as e:
+        logger.exception(f"Error in intelligence agent: {e}")
+        # Fall back to research agent on error
+        logger.info("Intelligence agent error, falling back to research agent")
+        return await process_with_research_agent(message)
+
+
 async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
-    """Process message with research agent (RAG enabled)."""
+    """Process message with research agent (RAG + live MCP calls)."""
     if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
         return ChatResponse(
             type="message",
@@ -372,6 +485,7 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
                 "sources_count": len(sources),
                 "confidence": confidence,
                 "agent_id": agent_result.metadata.get("agent_id", "research-agent") if agent_result.metadata else "research-agent",
+                "fast_path": False,  # Indicates this used live MCP calls
             },
         )
     else:
@@ -405,6 +519,9 @@ async def process_smart_message(
     try:
         if intent == MessageIntent.GENERAL_CHAT:
             response = await process_with_chat_agent(message)
+        elif intent == MessageIntent.INTELLIGENCE_QUERY:
+            # Use Intelligence Query Agent (fast path - stored data)
+            response = await process_with_intelligence_agent(message)
         elif intent == MessageIntent.ANALYTICS_QUERY:
             # Get database config from Redis storage
             db_config = None
@@ -415,20 +532,29 @@ async def process_smart_message(
                     logger.warning(f"No database configuration found for session {message.session_id}")
             except Exception as e:
                 logger.warning(f"Failed to retrieve database config: {e}")
-            
+
             response = await process_with_analytics_agent(message, db_config)
         elif intent == MessageIntent.KNOWLEDGE_QUERY:
+            # Use Research Agent (live MCP calls)
             response = await process_with_research_agent(message)
         else:  # HYBRID
-            # Try research first, if no good results fall back to chat
-            response = await process_with_research_agent(message)
+            # Try intelligence agent first (fast), if no good results try research agent
+            if INTELLIGENCE_AGENT_AVAILABLE:
+                response = await process_with_intelligence_agent(message)
+
+                # If no answer from stored data, fall back to live search
+                if not response.content or response.metadata.get("error"):
+                    logger.info("Intelligence query failed or empty, trying research agent")
+                    response = await process_with_research_agent(message)
+            else:
+                response = await process_with_research_agent(message)
 
             # If no sources found or low confidence, enhance with chat
             sources = response.metadata.get("sources", []) if response.metadata else []
             rag_confidence = response.metadata.get("confidence", 0) if response.metadata else 0
 
             if len(sources) == 0 or rag_confidence < 0.3:
-                logger.info("Low RAG confidence, using chat agent for hybrid response")
+                logger.info("Low confidence, using chat agent for hybrid response")
                 chat_response = await process_with_chat_agent(message)
                 # Combine responses if both have content
                 if chat_response.content and response.content:
@@ -568,7 +694,14 @@ async def handle_smart_message(
         if "type" not in message_data:
             message_data["type"] = "message"
 
+        # DEBUG: Log message_data to see if user_id is present
+        logger.info(f"🔍 DEBUG: message_data keys: {list(message_data.keys())}")
+        logger.info(f"🔍 DEBUG: message_data.user_id = {message_data.get('user_id')}")
+
         chat_message = ChatMessage(**message_data)
+
+        # DEBUG: Log chat_message to see if user_id was set
+        logger.info(f"🔍 DEBUG: chat_message.user_id = {chat_message.user_id}")
 
         # Persist user message
         # Use message_id from message_data if provided (from broadcast), otherwise generate one

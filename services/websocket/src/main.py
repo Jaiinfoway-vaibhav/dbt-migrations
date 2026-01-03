@@ -1,5 +1,24 @@
 """WebSocket Service Main Application."""
 
+# Apply Python 3.12 compatibility patch for Pydantic v1
+import sys
+if sys.version_info >= (3, 12):
+    try:
+        import pydantic.v1.typing as pydantic_typing
+        from typing import ForwardRef, Any, cast
+
+        def patched_evaluate_forwardref(type_, globalns, localns):
+            if isinstance(type_, ForwardRef):
+                try:
+                    return cast(Any, type_)._evaluate(globalns, localns, set(), recursive_guard=frozenset())
+                except TypeError:
+                    return cast(Any, type_)._evaluate(globalns, localns, set())
+            return type_
+
+        pydantic_typing.evaluate_forwardref = patched_evaluate_forwardref
+    except Exception:
+        pass
+
 import json
 import logging
 import sys
@@ -589,9 +608,10 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                 )
                 logger.info(f"📤 Broadcasted user message from {user_id} to other users in session {session_id} (message_id: {user_message_id})")
                 
-                # Add the message_id to message_data so handle_smart_message can use it
+                # Add the message_id and user_id to message_data so handle_smart_message can use it
                 message_data["message_id"] = user_message_id
-                
+                message_data["user_id"] = user_id  # Add user_id for Intelligence Query Agent
+
                 # Process with smart handler (auto-detects intent)
                 response = await handle_smart_message(websocket, message_data, session_id)
 

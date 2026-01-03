@@ -5,7 +5,8 @@
     "websocket": 8004,
     "mcp-gateway": 8005,
     "context-aggregator": 8006,
-    "agent-factory": 8007
+    "agent-factory": 8007,
+    "daily-briefing": 8008
   },
   "apps": {
     "ui": 3001,

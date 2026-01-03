@@ -17,12 +17,14 @@ dependencies = [
     "python-multipart>=0.0.9",
     "websockets>=13.0",
 
-    # LangChain & LangGraph
-    "langchain>=0.3.0",
-    "langchain-openai>=0.2.0",
-    "langchain-anthropic>=0.2.0",
-    "langchain-community>=0.3.0",
-    "langgraph>=0.2.0",
+    # LangChain & LangGraph - Updated to versions compatible with Pydantic v2
+    "langchain>=0.3.7",
+    "langchain-openai>=0.2.9",
+    "langchain-anthropic>=0.3.0",
+    "langchain-community>=0.3.7",
+    "langchain-core>=0.3.15",
+    "langgraph>=0.2.45",
+    "langsmith>=0.2.0",  # Explicitly require Pydantic v2 compatible version
     "deepagents>=0.1.0",
     
     # OpenAI client for direct API access (needed for audio transcription)
