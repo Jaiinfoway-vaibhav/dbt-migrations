@@ -408,7 +408,8 @@ class DeepAgentFactory:
                     kwargs["user_id"] = user_id
                     logger.info(f"   ✅ Added user_id: {user_id}")
                 
-                async with httpx.AsyncClient() as client:
+                # Use a longer timeout for MCP calls (some operations like ClickUp can take 5-10 seconds)
+                async with httpx.AsyncClient(timeout=30.0) as client:
                     request_payload = {
                         "tool": tool_name,
                         "arguments": kwargs,
@@ -432,7 +433,66 @@ class DeepAgentFactory:
                     response.raise_for_status()
                     result = response.json()
                     logger.info(f"   📥 Gateway response: {result}")
-                    return result.get("result")
+                    logger.info(f"   📊 Response keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
+                    logger.info(f"   ✅ Success: {result.get('success') if isinstance(result, dict) else 'N/A'}")
+                    logger.info(f"   📦 Result type: {type(result.get('result')) if isinstance(result, dict) else 'N/A'}")
+                    
+                    # Check if the call was successful
+                    if not result.get("success", False):
+                        error_msg = result.get("error", "Unknown error")
+                        logger.error(f"   ❌ MCP Gateway reported failure: {error_msg}")
+                        return {"error": error_msg}
+                    
+                    # Parse the result - MCP Gateway returns result as a list of content items
+                    # Each item has {"type": "text", "text": "..."} or {"type": "json", "text": "..."}
+                    raw_result = result.get("result")
+                    if raw_result is None:
+                        logger.warning(f"   ⚠️  No result in response")
+                        return None
+                    
+                    logger.info(f"   📋 Raw result content: {raw_result}")
+                    logger.info(f"   📋 Raw result length: {len(raw_result) if isinstance(raw_result, list) else 'N/A'}")
+                    
+                    # If result is a list of content items, extract and parse the text
+                    if isinstance(raw_result, list) and len(raw_result) > 0:
+                        # Check if it's MCP content format
+                        if isinstance(raw_result[0], dict) and "type" in raw_result[0] and "text" in raw_result[0]:
+                            logger.info(f"   📋 MCP content format detected")
+                            logger.info(f"   📋 Content items: {len(raw_result)}")
+                            # Extract text from all content items
+                            texts = [item.get("text", "") for item in raw_result if item.get("type") in ("text", "json")]
+                            if texts:
+                                logger.info(f"   📋 Extracted {len(texts)} text items")
+                                # Combine all text items
+                                combined_text = " ".join(texts)
+                                logger.info(f"   📋 Combined text (first 500 chars): {combined_text[:500]}")
+                                # Try to parse as JSON if it looks like JSON
+                                try:
+                                    import json
+                                    parsed = json.loads(combined_text)
+                                    logger.info(f"   ✅ Parsed JSON result type: {type(parsed)}")
+                                    logger.info(f"   📋 Parsed result content: {parsed}")
+                                    return parsed
+                                except (json.JSONDecodeError, ValueError) as e:
+                                    # Not JSON, return as string
+                                    logger.info(f"   ✅ Returning text result (not JSON, error: {e})")
+                                    logger.info(f"   📋 Text result: {combined_text[:500]}")
+                                    return combined_text
+                            else:
+                                # No text items, return the raw result
+                                logger.info(f"   ✅ Returning raw result (no text items)")
+                                logger.info(f"   📋 Raw result: {raw_result}")
+                                return raw_result
+                        else:
+                            # Not in MCP content format, return as-is
+                            logger.info(f"   ✅ Returning result as-is (not MCP content format)")
+                            logger.info(f"   📋 Result content: {raw_result}")
+                            return raw_result
+                    else:
+                        # Result is not a list, return as-is
+                        logger.info(f"   ✅ Returning result as-is (not a list)")
+                        logger.info(f"   📋 Result content: {raw_result}")
+                        return raw_result
             except httpx.HTTPStatusError as e:
                 error_msg = f"MCP tool {tool_name} failed: HTTP {e.response.status_code}"
                 try:
@@ -441,13 +501,15 @@ class DeepAgentFactory:
                         error_msg += f". The MCP server '{server_name}' is not running. Please start it."
                 except:
                     pass
-                logger.error(error_msg)
+                logger.error(f"   ❌ {error_msg}")
+                logger.exception("   📋 Full traceback:")
                 return {"error": error_msg}
             except Exception as e:
-                error_msg = str(e)
+                error_msg = str(e) if str(e) else f"Unknown error: {type(e).__name__}"
                 if "not available" in error_msg.lower():
                     error_msg = f"MCP server '{server_name}' is not available. Please ensure the server is running. Original error: {e}"
-                logger.error(f"MCP tool {tool_name} failed: {error_msg}")
+                logger.error(f"   ❌ MCP tool {tool_name} failed: {error_msg}")
+                logger.exception("   📋 Full traceback:")
                 return {"error": error_msg}
 
         mcp_tool.__name__ = tool_name

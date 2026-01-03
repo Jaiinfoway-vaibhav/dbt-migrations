@@ -1,6 +1,6 @@
 "use client";
 
-import { FC, useState, useEffect } from "react";
+import { FC, useState, useEffect, useRef } from "react";
 import { X, Loader2, Wrench, Plus, Trash2, FileText, LinkIcon } from "lucide-react";
 import { useAgent, useUpdateAgent } from "@/lib/hooks/use-agents";
 import { useAgentDocuments } from "@/lib/hooks/use-agent-documents";
@@ -40,60 +40,75 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
     const [showKnowledgeSourceBrowser, setShowKnowledgeSourceBrowser] = useState(false);
     const [activeTab, setActiveTab] = useState<"config" | "tools" | "knowledge">("config");
 
+    // Track if we've initialized to prevent infinite loops
+    const prevAgentIdRef = useRef<string | null>(null);
+    const initializedAgentIdRef = useRef<string | null>(null);
+
     // Convert agent details to form format when loaded
     useEffect(() => {
-        if (agentDetails && isOpen) {
-            // Use queueMicrotask to defer state updates
-            queueMicrotask(() => {
-                const agent = agentDetails as any;
-                
-                // Convert tools to SelectedTool format
-                const tools: SelectedTool[] = ((agent.tools || []) as any[]).map((tool: any) => {
-                    const mcpTool = allTools.find((t: any) => t.name === tool.name && t.server === tool.server);
-                    const providerKey = tool.server ? getNangoProviderKey(tool.server) : undefined;
-                    const connection = providerKey ? connections.find((c: any) => 
-                        c.provider === providerKey || c.provider_config_key === providerKey
-                    ) : undefined;
-                    
-                    return {
-                        toolName: tool.name,
-                        server: tool.server || "system",
-                        description: tool.description || mcpTool?.description || "",
-                        inputSchema: mcpTool?.inputSchema || {},
-                        requiresOAuth: (mcpTool as any)?.requiresOAuth || false,
-                        oauthProvider: providerKey || undefined,
-                        connected: !!connection,
-                    };
-                });
-
-                // Extract knowledge source tools (tools used for knowledge base)
-                const knowledgeTools = tools.filter(t => 
-                    t.server !== "system" && 
-                    (t.toolName.includes("search") || t.toolName.includes("query") || t.toolName.includes("retrieve"))
-                );
-                const regularTools = tools.filter(t => !knowledgeTools.includes(t));
-
-                // Convert sub-agents
-                const subagents = ((agent.sub_agents || []) as any[]).map((sa: any, index: number) => ({
-                    id: `subagent-${index}`,
-                    name: sa.name || "",
-                    description: sa.description || "",
-                    system_prompt: sa.system_prompt || "",
-                    tools: (sa.tools || []).map((toolName: string) => ({
-                        toolName,
-                        server: "system",
-                        description: "",
-                        inputSchema: {},
-                        requiresOAuth: false,
-                    })),
-                }));
-
-                setSelectedTools(regularTools);
-                setSelectedKnowledgeSourceTools(knowledgeTools);
-                setSelectedSubagents(subagents);
-            });
+        // Reset initialization when agentId changes or modal closes
+        if (agentId !== prevAgentIdRef.current) {
+            initializedAgentIdRef.current = null;
+            prevAgentIdRef.current = agentId;
+            // Reset state when agent changes
+            if (!isOpen) {
+                setSelectedTools([]);
+                setSelectedKnowledgeSourceTools([]);
+                setSelectedSubagents([]);
+            }
         }
-    }, [agentDetails, isOpen, allTools, connections]);
+
+        // Only initialize once per agentId when agent details are loaded and modal is open
+        if (agentDetails && isOpen && initializedAgentIdRef.current !== agentId && allTools.length > 0) {
+            const agent = agentDetails as any;
+            
+            // Convert tools to SelectedTool format
+            const tools: SelectedTool[] = ((agent.tools || []) as any[]).map((tool: any) => {
+                const mcpTool = allTools.find((t: any) => t.name === tool.name && t.server === tool.server);
+                const providerKey = tool.server ? getNangoProviderKey(tool.server) : undefined;
+                const connection = providerKey ? connections.find((c: any) => 
+                    c.provider === providerKey || c.provider_config_key === providerKey
+                ) : undefined;
+                
+                return {
+                    toolName: tool.name,
+                    server: tool.server || "system",
+                    description: tool.description || mcpTool?.description || "",
+                    inputSchema: mcpTool?.inputSchema || {},
+                    requiresOAuth: (mcpTool as any)?.requiresOAuth || false,
+                    oauthProvider: providerKey || undefined,
+                    connected: !!connection,
+                };
+            });
+
+            // Extract knowledge source tools (tools used for knowledge base)
+            const knowledgeTools = tools.filter(t => 
+                t.server !== "system" && 
+                (t.toolName.includes("search") || t.toolName.includes("query") || t.toolName.includes("retrieve"))
+            );
+            const regularTools = tools.filter(t => !knowledgeTools.includes(t));
+
+            // Convert sub-agents
+            const subagents = ((agent.sub_agents || []) as any[]).map((sa: any, index: number) => ({
+                id: `subagent-${index}`,
+                name: sa.name || "",
+                description: sa.description || "",
+                system_prompt: sa.system_prompt || "",
+                tools: (sa.tools || []).map((toolName: string) => ({
+                    toolName,
+                    server: "system",
+                    description: "",
+                    inputSchema: {},
+                    requiresOAuth: false,
+                })),
+            }));
+
+            setSelectedTools(regularTools);
+            setSelectedKnowledgeSourceTools(knowledgeTools);
+            setSelectedSubagents(subagents);
+            initializedAgentIdRef.current = agentId;
+        }
+    }, [agentDetails, isOpen, agentId, allTools, connections]);
 
     if (!isOpen) return null;
 

@@ -82,6 +82,25 @@ export interface AgentInfo {
     tools_count: number;
     sub_agents_count: number;
     execution_count: number;
+    metadata?: {
+        input_placeholder?: string;
+        conversation_starter?: string;
+        [key: string]: any;
+    };
+    // Full agent details (from getAgentDetails)
+    llm_config?: {
+        provider: string;
+        model: string;
+        temperature: number;
+        max_tokens: number;
+    };
+    tools?: any[];
+    sub_agents?: any[];
+    memory?: {
+        enable_memory: boolean;
+        backend_type?: string;
+    };
+    knowledge_base_config?: any;
 }
 
 export interface CreateAgentResponse {
@@ -296,6 +315,8 @@ export interface CreateDirectAgentRequest {
     name: string;
     description: string;
     system_prompt: string;
+    input_placeholder?: string;
+    conversation_starter?: string;
     llm_config: {
         provider: "openrouter" | "openai" | "anthropic";
         model: string;

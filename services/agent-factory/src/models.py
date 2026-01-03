@@ -164,6 +164,8 @@ class AgentInfo(BaseModel):
     tools_count: int = 0
     sub_agents_count: int = 0
     execution_count: int = 0
+    system_prompt: Optional[str] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
 
 class CreateAgentResponse(BaseModel):

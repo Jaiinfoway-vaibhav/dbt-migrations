@@ -314,7 +314,10 @@ async def list_user_agents(user_id: str) -> List[Dict[str, Any]]:
             SELECT 
                 da.agent_id,
                 da.name,
+                da.name as agent_name,
                 da.description,
+                da.description as agent_description,
+                da.system_prompt,
                 da.status,
                 da.created_at,
                 da.created_by,
@@ -329,7 +332,8 @@ async def list_user_agents(user_id: str) -> List[Dict[str, Any]]:
                     (SELECT COUNT(*)::int FROM agent_tool_usage WHERE agent_id = da.agent_id),
                     0
                 ) as tools_count,
-                COALESCE((SELECT COUNT(*)::int FROM agent_subagents WHERE agent_id = da.agent_id), 0) as sub_agents_count
+                COALESCE((SELECT COUNT(*)::int FROM agent_subagents WHERE agent_id = da.agent_id), 0) as sub_agents_count,
+                da.metadata
             FROM dynamic_agents da
             LEFT JOIN (
                 SELECT agent_id, is_owner, has_custom_credentials

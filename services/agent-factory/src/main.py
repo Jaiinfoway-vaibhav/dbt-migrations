@@ -801,6 +801,8 @@ class CreateDirectAgentRequest(BaseModel):
     name: str
     description: str
     system_prompt: str
+    input_placeholder: Optional[str] = Field(default=None, description="Placeholder text for input field")
+    conversation_starter: Optional[str] = Field(default=None, description="Suggested first message for users")
     llm_config: Dict[str, Any] = Field(default_factory=lambda: {
         "provider": "openrouter",
         "model": "anthropic/claude-sonnet-4",
@@ -913,7 +915,12 @@ async def create_agent_direct(
             created_by=user_id,
             enable_memory=enable_memory,
             memory_backend_type=memory_backend_type,
-            metadata={"tools_count": len(tools_config), "sub_agents_count": len(request.sub_agents or [])},
+            metadata={
+                "tools_count": len(tools_config),
+                "sub_agents_count": len(request.sub_agents or []),
+                "input_placeholder": request.input_placeholder,
+                "conversation_starter": request.conversation_starter,
+            },
         )
         
         # Store tools separately
@@ -1238,6 +1245,15 @@ async def list_user_agents_endpoint(
         agent_list = []
         for a in agents:
             try:
+                # Parse metadata if it's a string
+                metadata = a.get("metadata", {})
+                if isinstance(metadata, str):
+                    import json
+                    try:
+                        metadata = json.loads(metadata)
+                    except:
+                        metadata = {}
+                
                 agent_info = AgentInfo(
                     agent_id=str(a["agent_id"]),
                     name=str(a["name"]),
@@ -1250,6 +1266,8 @@ async def list_user_agents_endpoint(
                     tools_count=int(a.get("tools_count", 0) or 0),
                     sub_agents_count=int(a.get("sub_agents_count", 0) or 0),
                     execution_count=int(a.get("execution_count", 0) or 0),
+                    system_prompt=str(a.get("system_prompt", "") or ""),
+                    metadata=metadata,
                 )
                 agent_list.append(agent_info)
             except Exception as e:
@@ -1469,11 +1487,22 @@ async def update_agent(
                 enable_memory = $8,
                 memory_backend_type = $9,
                 metadata = jsonb_set(
-                    COALESCE(metadata, '{}'::jsonb),
-                    '{tools_count}',
-                    to_jsonb($10::int)
-                ) || jsonb_build_object('sub_agents_count', $11::int),
-                updated_at = CURRENT_TIMESTAMP
+                    jsonb_set(
+                        jsonb_set(
+                            jsonb_set(
+                                COALESCE(metadata, '{}'::jsonb),
+                                '{tools_count}',
+                                to_jsonb($10::int)
+                            ),
+                            '{sub_agents_count}',
+                            to_jsonb($11::int)
+                        ),
+                        '{input_placeholder}',
+                        CASE WHEN $13::text = '' THEN 'null'::jsonb ELSE to_jsonb($13::text) END
+                    ),
+                    '{conversation_starter}',
+                    CASE WHEN $14::text = '' THEN 'null'::jsonb ELSE to_jsonb($14::text) END
+                )
             WHERE agent_id = $12
             """,
             request.name,
@@ -1488,6 +1517,8 @@ async def update_agent(
             len(tools_config),
             len(request.sub_agents or []),
             agent_id,
+            request.input_placeholder or "",
+            request.conversation_starter or "",
         )
         
         # Delete old tools

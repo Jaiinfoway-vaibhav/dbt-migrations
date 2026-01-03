@@ -17,6 +17,8 @@ interface CreateAgentButtonProps {
     agentName: string;
     agentDescription: string;
     systemPrompt: string;
+    inputPlaceholder?: string;
+    conversationStarter?: string;
     llmProvider: "openrouter" | "openai" | "anthropic";
     llmModel: string;
     selectedTools: SelectedTool[];
@@ -37,6 +39,8 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
     agentName,
     agentDescription,
     systemPrompt,
+    inputPlaceholder = "",
+    conversationStarter = "",
     llmProvider,
     llmModel,
     selectedTools,
@@ -128,6 +132,8 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
                     name: agentName,
                     description: agentDescription,
                     system_prompt: systemPrompt || `You are ${agentName}. ${agentDescription}`,
+                    input_placeholder: inputPlaceholder || undefined,
+                    conversation_starter: conversationStarter || undefined,
                     llm_config: {
                         provider: llmProvider,
                         model: llmModel,

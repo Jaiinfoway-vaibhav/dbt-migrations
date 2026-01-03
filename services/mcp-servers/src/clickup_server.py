@@ -110,17 +110,20 @@ class ClickUpMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_my_tasks",
-                description="RECOMMENDED: Get all tasks assigned to you across a workspace. This is simpler than list_tasks because it only requires team_id (get from list_workspaces). Returns all your assigned tasks without needing to navigate spaces/lists.",
+                description="RECOMMENDED: Get all tasks assigned to you across a workspace. This is simpler than list_tasks because team_id is optional - if not provided, it will automatically use your first workspace. Returns all your assigned tasks without needing to navigate spaces/lists.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                    "team_id": {"type": "string", "description": "Workspace/Team ID (get from list_workspaces tool)"},
+                    "team_id": {"type": "string", "description": "Workspace/Team ID (optional - will auto-select first workspace if not provided)"},
                 },
-                required=["user_id", "team_id"],
+                required=["user_id"],
             ),
         ]
 
     async def handle_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Route tool calls to appropriate handlers."""
+        logger.info(f"🔧 [handle_tool] Received tool call: {tool_name}")
+        logger.info(f"   📋 Arguments: {arguments}")
+        
         handlers = {
             "list_workspaces": self._list_workspaces,
             "list_spaces": self._list_spaces,
@@ -135,7 +138,11 @@ class ClickUpMCPServer(BaseMCPServer):
 
         handler = handlers.get(tool_name)
         if not handler:
+            logger.error(f"❌ [handle_tool] Unknown tool: {tool_name}")
+            logger.error(f"   📋 Available tools: {', '.join(handlers.keys())}")
             return {"error": f"Unknown tool: {tool_name}. Available tools: {', '.join(handlers.keys())}"}
+        
+        logger.info(f"   ✅ Routing to handler: {handler.__name__}")
         
         # Define valid parameters for each tool
         valid_params = {
@@ -211,6 +218,18 @@ class ClickUpMCPServer(BaseMCPServer):
                 return {
                     "error": f"Invalid parameter '{param}' for {tool_name}. Valid parameters: {', '.join(valid_args)}"
                 }
+            elif "missing" in error_msg and "required positional argument" in error_msg:
+                # Extract the missing parameter name
+                missing_param = error_msg.split("'")[1] if "'" in error_msg else "unknown"
+                logger.error(f"❌ [handle_tool] Missing required parameter '{missing_param}' for {tool_name}")
+                logger.error(f"   📋 Provided arguments: {list(filtered_args.keys())}")
+                logger.error(f"   📋 Valid parameters: {valid_args}")
+                return {
+                    "error": f"Missing required parameter '{missing_param}' for {tool_name}. Required parameters: {', '.join([p for p in valid_args if p not in filtered_args])}"
+                }
+            # Re-raise if it's a different TypeError
+            logger.error(f"❌ [handle_tool] TypeError for {tool_name}: {error_msg}")
+            logger.error(f"   📋 Arguments provided: {filtered_args}")
             raise
 
     async def _get_token(self, user_id: str) -> str | None:
@@ -252,7 +271,7 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.exception(f"Error getting connection_id: {e}")
             return None
     
-    async def _call_nango_proxy(self, user_id: str, endpoint: str, connection_id: str | None = None) -> dict[str, Any] | None:
+    async def _call_nango_proxy(self, user_id: str, endpoint: str, connection_id: str | None = None, params: dict | None = None) -> dict[str, Any] | None:
         """Call ClickUp API via Nango proxy (like context aggregator does)."""
         if not NANGO_SECRET_KEY:
             logger.error("NANGO_SECRET_KEY not configured")
@@ -267,6 +286,8 @@ class ClickUpMCPServer(BaseMCPServer):
         
         logger.info(f"🌐 [Nango Proxy] Calling ClickUp API: {endpoint}")
         logger.info(f"   🔑 Connection ID: {connection_id}")
+        if params:
+            logger.info(f"   📋 Params: {params}")
         
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
@@ -276,7 +297,8 @@ class ClickUpMCPServer(BaseMCPServer):
                         "Authorization": f"Bearer {NANGO_SECRET_KEY}",
                         "Connection-Id": connection_id,
                         "Provider-Config-Key": "clickup",
-                    }
+                    },
+                    params=params
                 )
                 
                 logger.info(f"   ✅ Nango proxy response: {response.status_code}")
@@ -382,7 +404,9 @@ class ClickUpMCPServer(BaseMCPServer):
     async def _list_spaces(self, user_id: str, team_id: str) -> dict[str, Any]:
         """List spaces in a workspace."""
         try:
-            logger.info(f"📋 [list_spaces] Starting for user_id: {user_id}, team_id: {team_id}")
+            logger.info(f"📋 [list_spaces] ===== STARTING list_spaces =====")
+            logger.info(f"   👤 user_id: {user_id}")
+            logger.info(f"   🏢 team_id: {team_id}")
             
             # Use Nango proxy like context aggregator does (it works there)
             result = await self._call_nango_proxy(user_id, f"/api/v2/team/{team_id}/space?archived=false")
@@ -651,39 +675,195 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.exception(f"Error updating task: {e}")
             return {"error": str(e)}
 
-    async def _get_my_tasks(self, user_id: str, team_id: str) -> dict[str, Any]:
+    async def _get_my_tasks(self, user_id: str, team_id: str | None = None) -> dict[str, Any]:
         """Get tasks assigned to the user."""
         try:
-            token = await self._get_token(user_id)
-            if not token:
-                return {"error": "No ClickUp connection found for user"}
-
-            # First get the authorized user
-            user_result = await self._clickup_api(token, "GET", "user")
+            logger.info(f"📋 [get_my_tasks] ===== STARTING get_my_tasks =====")
+            logger.info(f"   👤 user_id: {user_id}")
+            logger.info(f"   🏢 team_id: {team_id}")
+            
+            # If team_id is not provided, fetch it automatically
+            if not team_id:
+                logger.info(f"   ⚠️  team_id not provided, fetching from list_workspaces...")
+                workspaces_result = await self._list_workspaces(user_id)
+                if "error" in workspaces_result:
+                    return {"error": f"Could not get team_id: {workspaces_result['error']}. Please call list_workspaces first to get team_id."}
+                
+                workspaces = workspaces_result.get("workspaces", [])
+                if not workspaces:
+                    return {"error": "No workspaces found. Please ensure you have access to at least one ClickUp workspace."}
+                
+                # Use the first workspace
+                team_id = workspaces[0].get("id")
+                logger.info(f"   ✅ Auto-selected team_id: {team_id} (from first workspace)")
+            
+            # Use Nango proxy like context aggregator does
+            logger.info(f"   🔍 Getting ClickUp user ID...")
+            user_result = await self._call_nango_proxy(user_id, "/api/v2/user")
+            if not user_result:
+                return {"error": "Could not get ClickUp user information"}
+            
             clickup_user_id = user_result.get("user", {}).get("id")
-
             if not clickup_user_id:
                 return {"error": "Could not get ClickUp user ID"}
 
-            # Get tasks filtered by assignee
-            # Use 'archived' parameter like context aggregator does (it works there)
-            result = await self._clickup_api(
-                token, "GET", f"team/{team_id}/task",
-                params={"assignees[]": [clickup_user_id], "archived": "false"}
+            logger.info(f"   ✅ ClickUp user ID: {clickup_user_id}")
+            logger.info(f"   📥 Fetching tasks for team_id: {team_id}...")
+            
+            # Get tasks filtered by assignee using Nango proxy
+            # Note: assignees[] should be an array, but httpx might need special handling
+            params = {
+                "assignees[]": [clickup_user_id],
+                "archived": "false"
+            }
+            logger.info(f"   📋 Request params: {params}")
+            
+            result = await self._call_nango_proxy(
+                user_id, 
+                f"/api/v2/team/{team_id}/task",
+                params=params
             )
 
+            if not result:
+                logger.error(f"   ❌ No result from API call")
+                return {"error": "Failed to fetch tasks from ClickUp"}
+
+            logger.info(f"   📋 API response keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
+            logger.info(f"   📋 API response (first 500 chars): {str(result)[:500]}")
+            
             tasks = []
-            for task in result.get("tasks", []):
+            tasks_data = result.get("tasks", [])
+            logger.info(f"   📊 Found {len(tasks_data)} tasks in API response")
+            
+            # If no tasks found with assignee filter, try getting all tasks and filter manually
+            # This matches the context-aggregator approach
+            sample_tasks_for_debug = []  # Store sample tasks for debugging
+            if len(tasks_data) == 0:
+                logger.info(f"   ⚠️  No tasks found with assignee filter, trying alternative approach...")
+                logger.info(f"   📋 Navigating: team -> spaces -> lists -> tasks")
+                
+                # Get spaces
+                spaces_result = await self._call_nango_proxy(
+                    user_id,
+                    f"/api/v2/team/{team_id}/space",
+                    params={"archived": "false"}
+                )
+                
+                if spaces_result and "spaces" in spaces_result:
+                    spaces = spaces_result.get("spaces", [])
+                    logger.info(f"   📋 Found {len(spaces)} spaces")
+                    
+                    for space in spaces[:3]:  # Limit to 3 spaces
+                        space_id = space.get("id")
+                        space_name = space.get("name", "Unknown")
+                        logger.info(f"   📋 Checking space: {space_name} (ID: {space_id})")
+                        
+                        # Get lists in space
+                        lists_result = await self._call_nango_proxy(
+                            user_id,
+                            f"/api/v2/space/{space_id}/list",
+                            params={"archived": "false"}
+                        )
+                        
+                        if lists_result and "lists" in lists_result:
+                            lists = lists_result.get("lists", [])
+                            logger.info(f"   📋 Found {len(lists)} lists in space {space_name}")
+                            
+                            for lst in lists[:3]:  # Limit to 3 lists
+                                list_id = lst.get("id")
+                                list_name = lst.get("name", "Unknown")
+                                logger.info(f"   📋 Checking list: {list_name} (ID: {list_id})")
+                                
+                                # Get tasks in list
+                                list_tasks_result = await self._call_nango_proxy(
+                                    user_id,
+                                    f"/api/v2/list/{list_id}/task",
+                                    params={"archived": "false"}
+                                )
+                                
+                                if list_tasks_result and "tasks" in list_tasks_result:
+                                    list_tasks = list_tasks_result.get("tasks", [])
+                                    logger.info(f"   📋 Found {len(list_tasks)} tasks in list {list_name}")
+                                    
+                                    # Store sample tasks for debugging
+                                    if not sample_tasks_for_debug and list_tasks:
+                                        sample_tasks_for_debug = list_tasks[:3]
+                                    
+                                    # Filter by assignee
+                                    for task in list_tasks:
+                                        assignees = task.get("assignees", [])
+                                        task_name = task.get("name", "Unknown")
+                                        
+                                        # Log assignee structure for debugging (first task only)
+                                        if len(tasks_data) == 0 and task == list_tasks[0]:
+                                            logger.info(f"   🔍 First task: {task_name}")
+                                            logger.info(f"      Assignees: {assignees}")
+                                            logger.info(f"      Looking for user ID: {clickup_user_id} (type: {type(clickup_user_id)})")
+                                            if assignees:
+                                                for idx, assignee in enumerate(assignees[:2]):  # First 2 assignees
+                                                    logger.info(f"         Assignee {idx}: {assignee} (type: {type(assignee)})")
+                                                    if isinstance(assignee, dict):
+                                                        logger.info(f"            Keys: {list(assignee.keys())}")
+                                                        logger.info(f"            ID value: {assignee.get('id')}")
+                                        
+                                        # Check if user is assigned - assignees can be:
+                                        # 1. List of dicts with "id" field: [{"id": 123, ...}]
+                                        # 2. List of integers: [123, 456]
+                                        # 3. List of dicts with "user" field: [{"user": {"id": 123}, ...}]
+                                        is_assigned = False
+                                        for assignee in assignees:
+                                            if isinstance(assignee, dict):
+                                                # Try different possible field names
+                                                assignee_id = assignee.get("id") or (assignee.get("user", {}).get("id") if isinstance(assignee.get("user"), dict) else None)
+                                                if assignee_id and str(assignee_id) == str(clickup_user_id):
+                                                    is_assigned = True
+                                                    logger.info(f"   ✅ Match found! assignee_id={assignee_id} == clickup_user_id={clickup_user_id}")
+                                                    break
+                                            elif isinstance(assignee, (int, str)):
+                                                # Direct ID value
+                                                if str(assignee) == str(clickup_user_id):
+                                                    is_assigned = True
+                                                    logger.info(f"   ✅ Match found! assignee={assignee} == clickup_user_id={clickup_user_id}")
+                                                    break
+                                        
+                                        if is_assigned:
+                                            logger.info(f"   ✅ Found assigned task: {task_name}")
+                                            tasks_data.append(task)
+                                        elif len(tasks_data) == 0 and task == list_tasks[0]:
+                                            logger.info(f"   ❌ Task '{task_name}' not assigned to user {clickup_user_id}")
+                
+                logger.info(f"   📊 After alternative approach: Found {len(tasks_data)} tasks")
+            
+            # If we still have no tasks after fallback, log sample tasks to debug assignee structure
+            if len(tasks_data) == 0 and sample_tasks_for_debug:
+                logger.warning(f"   ⚠️  No tasks found after filtering. Debugging assignee structure...")
+                logger.warning(f"   📋 Looking for user ID: {clickup_user_id} (type: {type(clickup_user_id)})")
+                logger.warning(f"   📋 Sample tasks from list (before filtering):")
+                for sample in sample_tasks_for_debug:
+                    logger.warning(f"      Task: {sample.get('name', 'Unknown')}")
+                    assignees = sample.get('assignees', [])
+                    logger.warning(f"      Assignees: {assignees}")
+                    logger.warning(f"      Assignees type: {type(assignees)}")
+                    if assignees:
+                        for idx, assignee in enumerate(assignees):
+                            logger.warning(f"         Assignee {idx}: {assignee} (type: {type(assignee)})")
+                            if isinstance(assignee, dict):
+                                logger.warning(f"            Assignee dict keys: {list(assignee.keys())}")
+                                logger.warning(f"            Assignee 'id' value: {assignee.get('id')}")
+                                logger.warning(f"            Assignee 'user' value: {assignee.get('user')}")
+            
+            for task in tasks_data:
                 tasks.append({
                     "id": task.get("id"),
                     "name": task.get("name"),
-                    "status": task.get("status", {}).get("status"),
-                    "priority": task.get("priority", {}).get("priority"),
+                    "status": task.get("status", {}).get("status") if isinstance(task.get("status"), dict) else None,
+                    "priority": task.get("priority", {}).get("priority") if isinstance(task.get("priority"), dict) else None,
                     "due_date": task.get("due_date"),
-                    "list": task.get("list", {}).get("name"),
+                    "list": task.get("list", {}).get("name") if isinstance(task.get("list"), dict) else None,
                     "url": task.get("url"),
                 })
 
+            logger.info(f"   ✅ Returning {len(tasks)} tasks")
             return {"tasks": tasks, "count": len(tasks)}
 
         except Exception as e:

@@ -6,11 +6,15 @@ interface AgentBasicFormProps {
     systemPrompt: string;
     llmProvider: "openrouter" | "openai" | "anthropic";
     llmModel: string;
+    inputPlaceholder?: string;
+    conversationStarter?: string;
     onAgentNameChange: (value: string) => void;
     onAgentDescriptionChange: (value: string) => void;
     onSystemPromptChange: (value: string) => void;
     onLlmProviderChange: (value: "openrouter" | "openai" | "anthropic") => void;
     onLlmModelChange: (value: string) => void;
+    onInputPlaceholderChange?: (value: string) => void;
+    onConversationStarterChange?: (value: string) => void;
     modelOptions: Record<"openrouter" | "openai" | "anthropic", Array<{ value: string; label: string }>>;
 }
 
@@ -20,11 +24,15 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     systemPrompt,
     llmProvider,
     llmModel,
+    inputPlaceholder = "",
+    conversationStarter = "",
     onAgentNameChange,
     onAgentDescriptionChange,
     onSystemPromptChange,
     onLlmProviderChange,
     onLlmModelChange,
+    onInputPlaceholderChange,
+    onConversationStarterChange,
     modelOptions,
 }) => {
     return (
@@ -64,6 +72,40 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                     rows={6}
                 />
             </div>
+
+            {/* Input Placeholder */}
+            {onInputPlaceholderChange && (
+                <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Input Placeholder
+                        <span className="text-xs text-gray-500 ml-2">(Shown in the input field when empty)</span>
+                    </label>
+                    <input
+                        type="text"
+                        placeholder="e.g., Ask me anything about your emails..."
+                        value={inputPlaceholder}
+                        onChange={(e) => onInputPlaceholderChange(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                    />
+                </div>
+            )}
+
+            {/* Conversation Starter */}
+            {onConversationStarterChange && (
+                <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Conversation Starter
+                        <span className="text-xs text-gray-500 ml-2">(Suggested first message for users)</span>
+                    </label>
+                    <textarea
+                        placeholder="e.g., Hi! I can help you manage your emails. What would you like to do?"
+                        value={conversationStarter}
+                        onChange={(e) => onConversationStarterChange(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent resize-none"
+                        rows={2}
+                    />
+                </div>
+            )}
 
             {/* LLM Configuration */}
             <div className="grid grid-cols-2 gap-4">

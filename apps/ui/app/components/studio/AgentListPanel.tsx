@@ -12,7 +12,7 @@ import {
     Edit,
     Trash2,
 } from "lucide-react";
-import { useAgents, useExecuteAgent, useUpdateAgent, useDeleteAgent } from "@/lib/hooks/use-agents";
+import { useAgents, useExecuteAgent, useUpdateAgent, useDeleteAgent, useAgent } from "@/lib/hooks/use-agents";
 import { useUser } from "@clerk/nextjs";
 import type { AgentInfo } from "@/lib/api/agent-factory";
 import { useAgentConnections, useSetAgentConnection } from "@/lib/hooks/use-agent-connections";
@@ -35,6 +35,14 @@ const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute
     // Fetch agents using TanStack Query
     const { data: agentsData, isLoading, error, refetch } = useAgents(userId);
     const agents = agentsData?.agents || [];
+
+    // Fetch full agent details only for the selected agent
+    const { data: selectedAgentDetails } = useAgent(selectedAgentId || "", !!selectedAgentId);
+    
+    // Extract input placeholder for selected agent
+    const selectedAgentPlaceholder = selectedAgentDetails?.metadata?.input_placeholder || 
+                                     agents.find(a => a.agent_id === selectedAgentId)?.metadata?.input_placeholder ||
+                                     "Enter a task for this agent to execute...";
 
     // Debug logging
     useEffect(() => {
@@ -167,6 +175,7 @@ const AgentListPanel: FC<AgentListPanelProps> = ({ onAgentSelect, onAgentExecute
                                     ? executeMutation.data
                                     : null
                             }
+                            inputPlaceholder={selectedAgentId === agent.agent_id ? selectedAgentPlaceholder : undefined}
                         />
                     ))
                 )}
@@ -185,6 +194,7 @@ interface AgentCardProps {
     setTaskInput: (value: string) => void;
     isExecuting: boolean;
     executionResult: any;
+    inputPlaceholder?: string;
 }
 
 const AgentCard: FC<AgentCardProps> = ({
@@ -197,9 +207,13 @@ const AgentCard: FC<AgentCardProps> = ({
     setTaskInput,
     isExecuting,
     executionResult,
+    inputPlaceholder,
 }) => {
     const { user } = useUser();
     const userId = user?.id;
+    
+    // Use provided placeholder or fallback to default
+    const placeholder = inputPlaceholder || agent.metadata?.input_placeholder || "Enter a task for this agent to execute...";
     
     // Fetch agent connections and available Nango connections
     const { data: agentConnections = [] } = useAgentConnections(agent.agent_id, userId);
@@ -395,7 +409,7 @@ const AgentCard: FC<AgentCardProps> = ({
                             <textarea
                                 value={taskInput}
                                 onChange={(e) => setTaskInput(e.target.value)}
-                                placeholder="Enter a task for this agent to execute..."
+                                placeholder={placeholder}
                                 className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 outline-none resize-none"
                                 rows={3}
                                 onClick={(e) => e.stopPropagation()}
