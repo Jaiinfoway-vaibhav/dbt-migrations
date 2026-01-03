@@ -4,7 +4,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import "highlight.js/styles/github-dark.css";
-import { useUser } from "@clerk/nextjs";
+import { useAppSelector } from "@/lib/store/hooks";
+import { selectUserId } from "@/lib/store/selectors";
 
 interface Message {
     id: string;
@@ -295,8 +296,8 @@ export const MessageList: FC<MessageListProps> = ({
 }): React.ReactElement => {
     // Use sessionId if provided, otherwise fallback to conversationId for backward compatibility
     const effectiveSessionId = sessionId || conversationId;
-    const { user } = useUser();
-    const currentUserId = user?.id || "";
+    // Use Redux for user state - ensures each user has their own isolated UI
+    const currentUserId = useAppSelector(selectUserId) || "";
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
     const [localFeedback, setLocalFeedback] = useState<Record<string, Record<string, "like" | "dislike">>>({});
 

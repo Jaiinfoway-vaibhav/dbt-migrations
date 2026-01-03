@@ -95,7 +95,13 @@ export async function transcribeAudio(audioBlob: Blob): Promise<string> {
   const formData = new FormData();
   formData.append("file", audioBlob, "audio.wav");
 
-  const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+  // Convert WebSocket URL to HTTP URL if needed
+  let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+  if (websocketUrl.startsWith("ws://")) {
+    websocketUrl = websocketUrl.replace("ws://", "http://");
+  } else if (websocketUrl.startsWith("wss://")) {
+    websocketUrl = websocketUrl.replace("wss://", "https://");
+  }
   
   const response = await axios.post(
     `${websocketUrl}/api/transcription/transcribe`,
@@ -111,7 +117,12 @@ export async function transcribeAudio(audioBlob: Blob): Promise<string> {
   if (response.data.success && response.data.text) {
     return response.data.text;
   } else {
-    throw new Error(response.data.error || "Transcription failed");
+    const errorMessage = response.data.error || "Transcription failed";
+    // Provide user-friendly error messages
+    if (errorMessage.includes("Deepgram") || errorMessage.includes("API key")) {
+      throw new Error("Transcription service is not configured. Please contact your administrator.");
+    }
+    throw new Error(errorMessage);
   }
 }
 

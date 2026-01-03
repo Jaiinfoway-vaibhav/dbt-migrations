@@ -71,12 +71,15 @@ export interface SessionsResponse {
  * List all sessions, optionally filtered by user
  */
 export async function listSessions(userId?: string): Promise<SessionsResponse> {
-    const url = userId
-        ? `${WS_API_URL}/api/sessions?user_id=${encodeURIComponent(userId)}`
-        : `${WS_API_URL}/api/sessions`;
+    const url = `${WS_API_URL}/api/sessions`;
+    
+    const headers: Record<string, string> = {};
+    if (userId) {
+        headers["X-User-Id"] = userId;
+    }
 
     try {
-        const response = await fetch(url);
+        const response = await fetch(url, { headers });
         if (!response.ok) {
             console.warn(`[listSessions] Failed to list sessions: ${response.status} ${response.statusText}`);
             // Return empty result instead of throwing
