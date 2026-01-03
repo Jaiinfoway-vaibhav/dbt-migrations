@@ -14,7 +14,7 @@ interface ProcessingStatus {
 interface WebSocketContextValue {
   status: WebSocketStatus;
   error: string | null;
-  sendMessage: (content: string, sessionId?: string) => boolean;
+  sendMessage: (content: string, sessionId?: string, metadata?: { agent_id?: string }) => boolean;
   // Keep sendResearchMessage for backwards compatibility - now just calls sendMessage
   sendResearchMessage: (content: string, sessionId?: string, researchParams?: { top_k?: number; filters?: Record<string, unknown>; use_rag?: boolean }) => boolean;
   messages: Message[];
@@ -255,7 +255,7 @@ export function WebSocketProvider({
   });
 
   const sendMessage = useCallback(
-    (content: string, targetSessionId?: string) => {
+    (content: string, targetSessionId?: string, metadata?: { agent_id?: string }) => {
       const targetId = targetSessionId || sessionId;
       if (!targetId) {
         console.error("No session ID available");
@@ -274,6 +274,7 @@ export function WebSocketProvider({
         timestamp: userMessageTimestamp,
         metadata: {
           localMessage: true, // Mark as locally added message
+          ...metadata, // Include agent_id if provided
         },
       };
 
@@ -303,12 +304,13 @@ export function WebSocketProvider({
         return updated;
       });
 
-      // Send via WebSocket
+      // Send via WebSocket with metadata
       const success = wsSendMessage({
         type: WebSocketMessageType.MESSAGE,
         content,
         session_id: targetId,
         message_id: messageId, // Include message_id so backend can use it
+        metadata: metadata || {}, // Include metadata (agent_id) if provided
       });
 
       return success;

@@ -14,6 +14,7 @@ import { GeneratingItem } from "./components/GeneratingItem";
 import { StudioItem } from "./components/StudioItem";
 import { NoteItem } from "./components/NoteItem";
 import AgentBuilderConfigPanel from "./components/AgentBuilderConfigPanel";
+import AgentStudioView from "./AgentStudioView";
 
 interface StudioPanelProps {
     isCollapsed: boolean;
@@ -40,6 +41,10 @@ interface StudioPanelProps {
         agent_description?: string;
         system_prompt?: string;
     } | null;
+    selectedAgentId?: string | null;
+    onAgentSelect?: (agentId: string) => void;
+    onAgentEdit?: (agentId: string) => void;
+    onAgentDelete?: (agentId: string) => void;
 }
 
 // Static configuration for studio items
@@ -90,6 +95,10 @@ const StudioPanel: FC<StudioPanelProps> = ({
     onAgentCreated,
     onToolSelect,
     suggestedAgentConfig,
+    selectedAgentId,
+    onAgentSelect,
+    onAgentEdit,
+    onAgentDelete,
 }) => {
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
@@ -172,6 +181,46 @@ const StudioPanel: FC<StudioPanelProps> = ({
                 onToolSelect={onToolSelect}
                 suggestedAgentConfig={suggestedAgentConfig}
             />
+        );
+    }
+
+    // Show agents view when in sources mode (default) or agents mode
+    if (sidebarMode === "sources" || sidebarMode === "agents") {
+        if (isCollapsed) {
+            return (
+                <div className="w-12 bg-white border-l border-gray-200 flex flex-col items-center py-2 gap-2 transition-all duration-300 shrink-0 relative overflow-visible">
+                    <button onClick={onToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg mb-1 shrink-0">
+                        <PanelRight size={20} />
+                    </button>
+                    <div className="flex-1 overflow-y-auto overflow-x-visible w-full flex flex-col items-center gap-2 px-1 pt-1">
+                        <AgentStudioView
+                            selectedAgentId={selectedAgentId}
+                            onAgentSelect={onAgentSelect}
+                            onAgentEdit={onAgentEdit}
+                            onAgentDelete={onAgentDelete}
+                            isCollapsed={true}
+                        />
+                    </div>
+                </div>
+            );
+        }
+        return (
+            <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
+                <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
+                    <span className="font-semibold text-gray-700 truncate mr-2">Studio</span>
+                    <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                        <PanelRightClose size={18} />
+                    </button>
+                </div>
+                <div className="flex-1 overflow-hidden">
+                    <AgentStudioView
+                        selectedAgentId={selectedAgentId}
+                        onAgentSelect={onAgentSelect}
+                        onAgentEdit={onAgentEdit}
+                        onAgentDelete={onAgentDelete}
+                    />
+                </div>
+            </div>
         );
     }
 

@@ -36,6 +36,7 @@ interface ChatPanelProps {
     useWebSocket?: boolean;
     sessionId?: string;
     readOnly?: boolean;
+    selectedAgentId?: string;
 }
 
 // Internal component that uses WebSocket context
@@ -51,6 +52,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     wsContext = null,
     readOnly = false,
     sessionId,
+    selectedAgentId,
 }) => {
     const [input, setInput] = useState("");
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -207,7 +209,9 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
         if (shouldUseWebSocket && wsContext) {
             const sessionId = wsContext.sessionId || undefined;
             if (sessionId) {
-                wsContext.sendMessage(trimmedInput, sessionId);
+                // Include agent_id in metadata if an agent is selected
+                const metadata = selectedAgentId ? { agent_id: selectedAgentId } : undefined;
+                wsContext.sendMessage(trimmedInput, sessionId, metadata);
             }
         } else if (onSendMessage) {
             onSendMessage(trimmedInput);
@@ -292,14 +296,14 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
 
 // Main component - always call hook (React requirement)
 const ChatPanel: FC<ChatPanelProps> = (props) => {
-    const { useWebSocket = true } = props;
+    const { useWebSocket = true, selectedAgentId } = props;
     // Always call the hook unconditionally (required by React rules)
     const wsContextRaw = useWebSocketContext();
 
     // Only use WebSocket if explicitly enabled
     const wsContext = useWebSocket ? wsContextRaw : null;
 
-    return <ChatPanelInternal {...props} wsContext={wsContext} sessionId={props.sessionId} />;
+    return <ChatPanelInternal {...props} selectedAgentId={selectedAgentId} wsContext={wsContext} sessionId={props.sessionId} />;
 };
 
 export default ChatPanel;

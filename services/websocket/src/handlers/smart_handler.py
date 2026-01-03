@@ -280,6 +280,19 @@ async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
             metadata={"intent": "general_chat", "rag_used": False},
         )
 
+    # Check if a specific agent is requested
+    agent_id = None
+    if message.metadata and isinstance(message.metadata, dict):
+        agent_id = message.metadata.get("agent_id")
+        if agent_id:
+            logger.info(f"Using custom agent for chat: {agent_id}")
+            # TODO: Load agent from agent-factory service and use it
+            # For now, log and use default agent
+            # Future implementation:
+            # 1. Load agent config from agent-factory service
+            # 2. Create agent instance with that config (system prompt, tools, etc.)
+            # 3. Use agent's system prompt and tools instead of default ChatAgent
+
     chat_agent = ChatAgent()
     agent_result = await chat_agent.safe_execute({
         "message": message.content,
@@ -298,7 +311,8 @@ async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
             metadata={
                 "intent": "general_chat",
                 "rag_used": False,
-                "agent_id": agent_result.metadata.get("agent_id", "chat-agent") if agent_result.metadata else "chat-agent",
+                "agent_id": agent_id or (agent_result.metadata.get("agent_id", "chat-agent") if agent_result.metadata else "chat-agent"),
+                "custom_agent_requested": agent_id is not None,
             },
         )
     else:
@@ -703,6 +717,16 @@ async def handle_smart_message(
         # DEBUG: Log chat_message to see if user_id was set
         logger.info(f"🔍 DEBUG: chat_message.user_id = {chat_message.user_id}")
 
+        # Check if a specific agent is requested - if so, route to chat_handler
+        agent_id = None
+        if chat_message.metadata and isinstance(chat_message.metadata, dict):
+            agent_id = chat_message.metadata.get("agent_id")
+            if agent_id:
+                logger.info(f"🎯 Agent ID detected in metadata: {agent_id}. Routing to chat_handler for custom agent execution.")
+                # Import and use chat_handler instead
+                from .chat_handler import handle_chat_message
+                return await handle_chat_message(websocket, message_data, session_id)
+
         # Persist user message
         # Use message_id from message_data if provided (from broadcast), otherwise generate one
         user_message_id = message_data.get("message_id") or f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
@@ -717,7 +741,7 @@ async def handle_smart_message(
         if not persist_result:
             logger.warning(f"⚠️ Failed to persist user message for session {session_id}")
 
-        # Process with smart handler
+        # Process with smart handler (intent-based routing)
         response = await process_smart_message(chat_message, websocket)
 
         # Calculate processing time

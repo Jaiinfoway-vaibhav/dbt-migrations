@@ -206,6 +206,9 @@ function KnowledgePageContent({
         system_prompt?: string;
     } | null>(null);
 
+    // Agent selection state for Studio panel
+    const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+
     // Reset role and messages when switching to a normal session (not UUID)
     useEffect(() => {
         if (!currentSessionId) return;
@@ -616,6 +619,27 @@ function KnowledgePageContent({
         } else {
             console.warn("WebSocket not connected, cannot send query");
         }
+    };
+
+    // Agent selection handlers
+    const handleAgentSelect = (agentId: string) => {
+        setSelectedAgentId(agentId || null);
+        console.log("Agent selected for chat:", agentId);
+    };
+
+    const handleAgentEdit = (agentId: string) => {
+        // Switch to create-agent mode to edit the agent
+        // The Sidebar component will handle loading agent data
+        setSidebarMode("create-agent");
+        console.log("Editing agent:", agentId);
+    };
+
+    const handleAgentDelete = (agentId: string) => {
+        // Clear selection if deleted agent was selected
+        if (selectedAgentId === agentId) {
+            setSelectedAgentId(null);
+        }
+        console.log("Agent deleted:", agentId);
     };
 
     // Delete document
@@ -1351,6 +1375,7 @@ function KnowledgePageContent({
                                             isUploading={isUploading}
                                             stats={stats}
                                             sessionId={currentSessionId || undefined}
+                                            selectedAgentId={selectedAgentId || undefined}
                                             messages={
                                             // For shared conversations (UUID), merge conversation messages with WebSocket messages
                                             // For regular sessions, let WebSocket handle messages
@@ -1504,6 +1529,10 @@ function KnowledgePageContent({
                                 // User can manually switch to agents mode when done
                                 // setSidebarMode("agents");
                             }}
+                            selectedAgentId={selectedAgentId}
+                            onAgentSelect={handleAgentSelect}
+                            onAgentEdit={handleAgentEdit}
+                            onAgentDelete={handleAgentDelete}
                         />
                     </div>
                 </div>
