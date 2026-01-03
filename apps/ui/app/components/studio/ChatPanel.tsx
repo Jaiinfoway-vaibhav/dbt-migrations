@@ -83,25 +83,26 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                 ))
             : false;
 
-    // Use external messages if provided (for shared conversations), otherwise use WebSocket messages
+    // Use external messages if provided (for shared conversations and loaded sessions), otherwise use WebSocket messages
     // External messages take precedence when provided (they're already merged with WebSocket messages)
     // For UUID conversations (shared), externalMessages is always provided (even if empty array)
-    // Check if sessionId is a UUID to determine if this is a shared conversation
+    // For regular sessions with loaded messages, also use external messages to ensure persistence
     const isUUIDConversation = effectiveSessionId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(effectiveSessionId);
     
     let messages: Message[];
-    if (isUUIDConversation && externalMessages.length >= 0) {
-        // For UUID conversations (shared), always use external messages (even if empty)
-        // This ensures the chat panel displays correctly for shared conversations
-        console.log(`[ChatPanel] ✅ Using ${externalMessages.length} external messages for UUID conversation (merged from conversation + WebSocket)`);
+    if (externalMessages.length > 0) {
+        // External messages provided (from database or shared conversation)
+        // ALWAYS use external messages when provided, regardless of session type
+        // This ensures messages loaded from database are displayed correctly
+        console.log(`[ChatPanel] ✅ Using ${externalMessages.length} external messages (loaded from database)`);
         messages = externalMessages;
-    } else if (externalMessages.length > 0) {
-        // External messages provided and not empty (non-UUID case)
-        console.log(`[ChatPanel] ✅ Using ${externalMessages.length} external messages`);
-        messages = externalMessages;
+    } else if (isUUIDConversation && externalMessages.length === 0) {
+        // UUID conversation but no external messages yet (still loading)
+        console.log(`[ChatPanel] UUID conversation, waiting for external messages (currently empty)`);
+        messages = externalMessages; // Use empty array while loading
     } else if (shouldUseWebSocket && wsContext) {
         // No external messages provided, use WebSocket messages for regular sessions
-        console.log(`[ChatPanel] Using ${wsMessages.length} WebSocket messages`);
+        console.log(`[ChatPanel] Using ${wsMessages.length} WebSocket messages (no external messages)`);
         messages = wsMessages
             .filter((msg) => msg.role === "user" || msg.role === "assistant")
             .map((msg) => ({
@@ -120,10 +121,31 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                 metadata: msg.metadata || {},
             }))
             // Sort by timestamp to ensure chronological order
-            .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+            // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
+            .sort((a, b) => {
+                // Primary: Timestamp (chronological order)
+                const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+                
+                // If timestamps differ significantly (>1ms), use timestamp
+                if (Math.abs(timeDiff) > 1) {
+                    return timeDiff;
+                }
+                
+                // Secondary: Role (user before assistant) for logical conversation flow
+                if (a.role === "user" && b.role === "assistant") return -1;
+                if (a.role === "assistant" && b.role === "user") return 1;
+                
+                // Tertiary: Message ID (lexicographic) for stable ordering when timestamps/roles are identical
+                if (a.id && b.id) {
+                    return a.id.localeCompare(b.id);
+                }
+                
+                // Fallback to timestamp if IDs are missing
+                return timeDiff;
+            });
     } else {
         // Fallback: use empty external messages
-        console.log(`[ChatPanel] Using empty external messages`);
+        console.log(`[ChatPanel] Using empty external messages (fallback)`);
         messages = externalMessages;
     }
 
@@ -156,19 +178,13 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
         setIsTranscribing(true);
         try {
             const transcribedText = await transcribeAudio(audioBlobToTranscribe);
-            if (transcribedText) {
+            if (transcribedText && transcribedText.trim()) {
                 setInput((prev) => (prev ? `${prev} ${transcribedText}` : transcribedText));
             }
         } catch (error) {
             console.error("Transcription error:", error);
-            const errorMessage =
-                error instanceof Error ? error.message : "Failed to transcribe audio";
-            setInput(
-                (prev) =>
-                    prev
-                        ? `${prev} [Transcription failed: ${errorMessage}]`
-                        : `[Transcription failed: ${errorMessage}]`
-            );
+            // Don't set error message in input field - just log it
+            // The error will be shown via audioError state from useAudioRecorder
         } finally {
             setIsTranscribing(false);
         }
@@ -260,7 +276,8 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                         isQuerying={isQuerying}
                         processingStatus={wsProcessingStatus}
                         messagesEndRef={messagesEndRef}
-                        conversationId={isUUIDConversation ? effectiveSessionId : undefined}
+                        sessionId={effectiveSessionId}
+                        conversationId={isUUIDConversation ? effectiveSessionId : undefined}  // Keep for backward compatibility
                     />
                 )}
             </div>

@@ -91,15 +91,42 @@ class SessionRepository:
 
     async def list_all(
         self,
+        user_id: Optional[str] = None,
         include_inactive: bool = False,
         limit: int = 50,
         offset: int = 0,
     ) -> List[Dict[str, Any]]:
-        """List all sessions with document and message counts."""
+        """
+        List sessions with document and message counts.
+        
+        If user_id is provided, returns:
+        - Sessions owned by the user (chat_sessions.user_id = user_id)
+        - Sessions shared with the user (via chat_session_permissions)
+        
+        If user_id is None, returns all sessions (for backward compatibility).
+        """
         try:
             async with self.pool.acquire() as conn:
+                # Build WHERE clause based on filters
+                where_conditions = []
+                params = []
+                param_num = 1
+                
+                # Filter by user_id if provided
+                if user_id:
+                    where_conditions.append(
+                        f"(s.user_id = ${param_num} OR EXISTS (SELECT 1 FROM chat_session_permissions p WHERE p.session_id = s.id AND p.user_id = ${param_num}))"
+                    )
+                    params.append(user_id)
+                    param_num += 1
+                
+                # Filter by active status
+                if not include_inactive:
+                    where_conditions.append("s.is_active = true")
+                
+                # Build the query
                 query = """
-                    SELECT s.*,
+                    SELECT DISTINCT s.*,
                            COUNT(DISTINCT d.id) as document_count,
                            COUNT(DISTINCT m.id) as message_count,
                            MAX(m.created_at) as last_message_at
@@ -107,14 +134,18 @@ class SessionRepository:
                     LEFT JOIN documents d ON s.id = d.session_id
                     LEFT JOIN chat_messages m ON s.id = m.session_id
                 """
-                if not include_inactive:
-                    query += " WHERE s.is_active = true"
-                query += """
+                
+                if where_conditions:
+                    query += " WHERE " + " AND ".join(where_conditions)
+                
+                query += f"""
                     GROUP BY s.id
                     ORDER BY COALESCE(MAX(m.created_at), s.updated_at) DESC
-                    LIMIT $1 OFFSET $2
+                    LIMIT ${param_num} OFFSET ${param_num + 1}
                 """
-                rows = await conn.fetch(query, limit, offset)
+                params.extend([limit, offset])
+                
+                rows = await conn.fetch(query, *params)
                 return [dict(row) for row in rows]
         except Exception as e:
             logger.error(f"Failed to list sessions: {e}")

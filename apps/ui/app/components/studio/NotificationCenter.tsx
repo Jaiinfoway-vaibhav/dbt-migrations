@@ -14,10 +14,10 @@ interface Notification {
 
 interface NotificationCenterProps {
     currentUserId: string;
-    onConversationSelect?: (conversationId: string) => void;
+    onSessionSelect?: (sessionId: string) => void;
 }
 
-const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConversationSelect: _onConversationSelect }) => {
+const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onSessionSelect: _onSessionSelect }) => {
     const router = useRouter();
     const [notifications, setNotifications] = useState<Notification[]>([]);
     const [isOpen, setIsOpen] = useState(false);
@@ -244,15 +244,15 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConv
                                                 
                                                 setIsOpen(false);
                                                 
-                                                // Extract conversation ID from link
-                                                // Link format: /studio?conversationId={id} or /dashboard/v2?chatId={id}
+                                                // Extract session ID from link
+                                                // Link format: /studio?sessionId={id} or legacy /studio?conversationId={id}
                                                 try {
                                                     const url = new URL(notif.link, window.location.origin);
-                                                    const conversationId = url.searchParams.get('chatId') || url.searchParams.get('conversationId');
+                                                    const sessionId = url.searchParams.get('sessionId') || url.searchParams.get('conversationId'); // Support both for backward compatibility
                                                     
-                                                    if (conversationId) {
-                                                        // Open in new tab with conversationId
-                                                        const targetUrl = `${window.location.origin}/studio?conversationId=${conversationId}`;
+                                                    if (sessionId) {
+                                                        // Open in new tab with sessionId
+                                                        const targetUrl = `${window.location.origin}/studio?sessionId=${sessionId}`;
                                                         console.log(`[NotificationCenter] 🚀 Opening in new tab: ${targetUrl}`);
                                                         window.open(targetUrl, '_blank');
                                                     } else {
@@ -260,7 +260,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onConv
                                                         const fullLink = notif.link.startsWith('http') 
                                                             ? notif.link 
                                                             : `${window.location.origin}${notif.link}`;
-                                                        console.log(`[NotificationCenter] No conversationId, opening original link in new tab: ${fullLink}`);
+                                                        console.log(`[NotificationCenter] No sessionId, opening original link in new tab: ${fullLink}`);
                                                         window.open(fullLink, '_blank');
                                                     }
                                                 } catch (err) {

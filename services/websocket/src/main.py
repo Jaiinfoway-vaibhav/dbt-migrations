@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Optional
 from uuid import uuid4
 from datetime import datetime
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Body
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Body, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from contextlib import asynccontextmanager
@@ -39,7 +39,7 @@ from .handlers.chat_handler import handle_chat_message
 from .utils.permissions import get_user_role
 from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
-from .models.routes import transcription, meetings, conversations, notifications, users
+from .models.routes import transcription, meetings, conversations, notifications, users, sessions_sharing
 
 # Configure logging
 logging.basicConfig(
@@ -194,6 +194,7 @@ app.include_router(meetings.router)
 app.include_router(conversations.router)
 app.include_router(notifications.router)
 app.include_router(users.router)
+app.include_router(sessions_sharing.router)
 
 
 @app.get("/api/health")
@@ -212,19 +213,28 @@ async def health_check():
 
 
 @app.get("/api/sessions")
-async def list_sessions():
-    """List all sessions (from database if available, otherwise active WebSocket sessions)."""
+async def list_sessions(x_user_id: Optional[str] = Header(None, alias="X-User-Id")):
+    """
+    List sessions accessible to the user.
+    
+    If x_user_id is provided, returns:
+    - Sessions owned by the user
+    - Sessions shared with the user (via chat_session_permissions)
+    
+    If x_user_id is None, returns all sessions (for backward compatibility).
+    """
     # Get active WebSocket sessions
     active_sessions = manager.get_all_sessions()
 
-    # If we have database persistence, return persisted sessions
+    # If we have database persistence, return persisted sessions filtered by user
     if session_repo:
-        db_sessions = await session_repo.list_all()
+        db_sessions = await session_repo.list_all(user_id=x_user_id)
         return {
             "sessions": [
                 {
                     "session_id": session["session_id"],
                     "title": session["title"],
+                    "user_id": session.get("user_id"),  # Include user_id in response
                     "document_count": session.get("document_count", 0),
                     "message_count": session.get("message_count", 0),
                     "is_active": session["is_active"],
@@ -303,8 +313,18 @@ async def get_session(session_id: str, include_messages: bool = False):
     # Include messages if requested
     if include_messages and message_repo:
         messages = await message_repo.get_by_session(session_id)
-        result["messages"] = [
-            {
+        result["messages"] = []
+        for msg in messages:
+            # Parse metadata JSON if it's a string
+            metadata = msg.get("metadata", {})
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except:
+                    metadata = {}
+            
+            msg_dict = {
+                "id": str(msg.get("id", "")),
                 "message_id": msg["message_id"],
                 "role": msg["role"],
                 "content": msg["content"],
@@ -312,9 +332,9 @@ async def get_session(session_id: str, include_messages: bool = False):
                 "intent": msg.get("intent"),
                 "rag_used": msg.get("rag_used", False),
                 "created_at": msg["created_at"].isoformat() if msg.get("created_at") else None,
+                "metadata": metadata
             }
-            for msg in messages
-        ]
+            result["messages"].append(msg_dict)
 
     # Include documents if available
     if document_repo:
@@ -381,6 +401,85 @@ async def get_session_messages(session_id: str, limit: int = 100, offset: int = 
         ],
         "total": len(messages),
     }
+
+
+class FeedbackRequest(BaseModel):
+    feedback_type: str  # "like", "dislike", or "none"
+
+
+@app.put("/api/sessions/{session_id}/messages/{message_id}/feedback")
+async def update_message_feedback(
+    session_id: str,
+    message_id: str,
+    request: FeedbackRequest = Body(...),
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
+    """Update feedback (like/dislike) for a message."""
+    if not message_repo:
+        raise HTTPException(status_code=503, detail="Message persistence not enabled")
+    
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
+    feedback_type = request.feedback_type
+    if feedback_type not in ["like", "dislike", "none"]:
+        raise HTTPException(status_code=400, detail="Invalid feedback_type. Must be 'like', 'dislike', or 'none'")
+    
+    try:
+        from intellibooks_db.database import get_db_pool
+        pool = await get_db_pool()
+        if not pool:
+            raise HTTPException(status_code=503, detail="Database connection not available")
+        
+        async with pool.acquire() as conn:
+            # Get the message to verify it exists and belongs to the session
+            message = await conn.fetchrow(
+                """
+                SELECT m.*, cs.session_id as session_id_str
+                FROM chat_messages m
+                JOIN chat_sessions cs ON m.session_id = cs.id
+                WHERE m.message_id = $1 AND cs.session_id = $2
+                """,
+                message_id,
+                session_id
+            )
+            
+            if not message:
+                raise HTTPException(status_code=404, detail="Message not found in this session")
+            
+            # Get or create feedback in metadata
+            metadata = json.loads(message["metadata"]) if isinstance(message.get("metadata"), str) else (message.get("metadata") or {})
+            if "feedback" not in metadata:
+                metadata["feedback"] = {}
+            
+            # Update feedback for this user
+            if feedback_type == "none":
+                metadata["feedback"].pop(x_user_id, None)
+            else:
+                metadata["feedback"][x_user_id] = feedback_type
+            
+            # Update message metadata
+            await conn.execute(
+                """
+                UPDATE chat_messages
+                SET metadata = $1
+                WHERE message_id = $2
+                """,
+                json.dumps(metadata),
+                message_id
+            )
+            
+            return {
+                "success": True,
+                "message_id": message_id,
+                "session_id": session_id,
+                "feedback": metadata["feedback"]
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to update message feedback: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to update feedback: {str(e)}")
 
 
 # Database configuration endpoints for analytics agent
@@ -581,12 +680,11 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
             message_type = message_data.get("type", "message")
 
             if message_type in ("message", "research", "smart"):
-                # Generate a consistent message_id that will be used for both broadcasting and saving
-                # This ensures the message_id matches between broadcast and database
-                user_message_id = f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
+                # Use message_id from frontend if provided, otherwise generate one
+                # This ensures the message_id matches between frontend and backend for consistency
+                user_message_id = message_data.get("message_id") or f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
                 
-                # First, broadcast the user's message to all other users in the session (for shared chats)
-                # This ensures all collaborators see the message in real-time
+                # Create the user message response for broadcasting
                 user_message_response = ChatResponse(
                     type="message",
                     content=message_data.get("content", ""),
@@ -600,15 +698,16 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                     }
                 )
                 
-                # Broadcast user message to all other users in the session
+                # Broadcast user message to all OTHER users in the session (exclude sender)
+                # The sender already has the message locally, so they don't need to receive it via WebSocket
                 await manager.broadcast_to_session(
                     user_message_response.model_dump(mode="json"),
                     session_id,
-                    exclude=websocket,
+                    exclude=websocket,  # Exclude sender - they already have the message locally
                 )
                 logger.info(f"📤 Broadcasted user message from {user_id} to other users in session {session_id} (message_id: {user_message_id})")
                 
-                # Add the message_id and user_id to message_data so handle_smart_message can use it
+                # Ensure message_id and user_id is in message_data for handle_smart_message
                 message_data["message_id"] = user_message_id
                 message_data["user_id"] = user_id  # Add user_id for Intelligence Query Agent
 

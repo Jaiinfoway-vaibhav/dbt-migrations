@@ -79,6 +79,7 @@ data/
 
 # Docker Compose overrides (per-developer customizations)
 infrastructure/docker/docker-compose.override.yml
+infrastructure/docker/docker-compose.yaml
 
 # Jupyter Notebook
 .ipynb_checkpoints

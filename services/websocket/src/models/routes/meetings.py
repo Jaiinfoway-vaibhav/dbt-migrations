@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional
 import arrow
 from uuid import uuid4
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Header, Query
 from pydantic import BaseModel
 
 from ...config import get_settings
@@ -121,15 +121,23 @@ class MeetingStatusResponse(BaseModel):
 
 
 @router.get("/")
-async def list_meetings():
+async def list_meetings(
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
     """
-    List all past meetings.
+    List all past meetings for the authenticated user.
+    
+    Args:
+        x_user_id: User ID from header (required for filtering)
     
     Returns:
-        List of all meeting sessions, sorted by date (newest first)
+        List of meeting sessions for the user, sorted by date (newest first)
     """
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
     try:
-        sessions = await list_all_sessions()
+        sessions = await list_all_sessions(user_id=x_user_id)
         
         # Format sessions for response
         meetings = []
@@ -186,13 +194,21 @@ async def list_meetings():
 
 
 @router.post("/start", response_model=MeetingSessionResponse)
-async def start_meeting_session():
+async def start_meeting_session(
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
     """
     Start a new meeting recording session.
+    
+    Args:
+        x_user_id: User ID from header (required for user-specific meetings)
     
     Returns:
         Session ID and status
     """
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
     try:
         import time
         
@@ -200,6 +216,7 @@ async def start_meeting_session():
         
         session_data = {
             "session_id": session_id,
+            "user_id": x_user_id,  # Store user_id with the session
             "status": "recording",
             "created_at": arrow.utcnow().isoformat(),
             "transcript": "",
@@ -211,7 +228,7 @@ async def start_meeting_session():
         await save_session(session_id, session_data)
         _last_activity[session_id] = time.time()
         
-        logger.info(f"Started meeting session: {session_id}")
+        logger.info(f"Started meeting session: {session_id} for user: {x_user_id}")
         
         return MeetingSessionResponse(
             session_id=session_id,
@@ -472,3 +489,191 @@ async def get_meeting_session(session_id: str):
         raise HTTPException(status_code=404, detail="Session not found")
     
     return session
+
+
+@router.post("/{session_id}/convert-to-chat")
+async def convert_meeting_to_chat(
+    session_id: str,
+    target_session_id: Optional[str] = Query(None, description="Target chat session ID to add transcript to (optional)"),
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
+    """
+    Convert a meeting transcript to a chat session.
+    If target_session_id is provided, adds the transcript as a message to the existing session.
+    Otherwise, creates a new chat_session with the transcript as the first user message.
+    
+    Args:
+        session_id: Meeting session ID
+        target_session_id: Optional chat session ID to add transcript to (query parameter)
+        x_user_id: User ID from header
+    
+    Returns:
+        Chat session details (existing or newly created)
+    """
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
+    # Get meeting session
+    session = await get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Meeting session not found")
+    
+    # Check if user owns this session
+    if session.get("user_id") != x_user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    transcript = session.get("transcript", "")
+    if not transcript:
+        raise HTTPException(status_code=400, detail="No transcript available for this meeting")
+    
+    # Get meeting title (use stored title if available, otherwise generate from transcript)
+    meeting_title = session.get("title", "Meeting")
+    if not meeting_title or meeting_title == "Meeting":
+        if transcript:
+            meeting_title = transcript.strip().split("\n")[0][:50]
+            if len(transcript.strip().split("\n")[0]) > 50:
+                meeting_title += "..."
+    
+    try:
+        from intellibooks_db.database import get_db_pool, SessionRepository, MessageRepository
+        from uuid import uuid4
+        import httpx
+        import io
+        
+        pool = await get_db_pool()
+        if not pool:
+            raise HTTPException(status_code=503, detail="Database not available")
+        
+        message_repo = MessageRepository(pool)
+        message_id = f"msg-{uuid4().hex[:12]}"
+        
+        # If target_session_id is provided, add transcript to existing session
+        if target_session_id:
+            session_repo = SessionRepository(pool)
+            existing_session = await session_repo.get_by_session_id(target_session_id)
+            
+            if not existing_session:
+                raise HTTPException(status_code=404, detail="Target chat session not found")
+            
+            # Add transcript as user message to existing session
+            message = await message_repo.create(
+                message_id=message_id,
+                session_id=target_session_id,
+                role="user",
+                content=transcript
+            )
+            
+            if not message:
+                raise HTTPException(status_code=500, detail="Failed to add transcript to chat session")
+            
+            # Upload transcript to RAG for searchability
+            try:
+                rag_service_url = os.getenv("RAG_SERVICE_URL", "http://localhost:8002")
+                document_id = f"meeting-{session_id}"
+                
+                # Create a text file in memory
+                transcript_bytes = transcript.encode('utf-8')
+                files = {
+                    'file': (f"meeting_{session_id}.txt", io.BytesIO(transcript_bytes), 'text/plain')
+                }
+                data = {
+                    'document_id': document_id,
+                    'session_id': target_session_id,
+                }
+                
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    response = await client.post(
+                        f"{rag_service_url}/api/rag/upload",
+                        files=files,
+                        data=data
+                    )
+                    if response.status_code == 200:
+                        logger.info(f"Successfully indexed meeting transcript for session {target_session_id}")
+                    else:
+                        logger.warning(f"Failed to index transcript in RAG: {response.status_code} - {response.text}")
+            except Exception as e:
+                logger.warning(f"Failed to upload transcript to RAG (non-critical): {e}")
+            
+            logger.info(f"Added meeting {session_id} transcript to existing chat session {target_session_id}")
+            
+            return {
+                "success": True,
+                "session_id": target_session_id,
+                "id": str(existing_session["id"]),
+                "title": existing_session.get("title", "Chat"),
+                "created_at": existing_session.get("created_at").isoformat() if existing_session.get("created_at") else None,
+                "message_added": True,
+            }
+        
+        # Otherwise, create a new chat session
+        # Generate a unique session_id for the new chat session
+        new_session_id = f"session-{uuid4().hex[:12]}"
+        
+        # Create chat session with meeting title
+        session_repo = SessionRepository(pool)
+        chat_session = await session_repo.create(
+            session_id=new_session_id,
+            title=meeting_title,  # Use the meeting title
+            user_id=x_user_id
+        )
+        
+        if not chat_session:
+            raise HTTPException(status_code=500, detail="Failed to create chat session")
+        
+        # Get the UUID id from the created session
+        session_uuid_id = chat_session["id"]
+        
+        # Add transcript as user message
+        message = await message_repo.create(
+            message_id=message_id,
+            session_id=new_session_id,  # Use session_id string, repo will resolve to UUID
+            role="user",
+            content=transcript
+        )
+        
+        if not message:
+            logger.warning(f"Failed to create message for session {new_session_id}, but session was created")
+        
+        # Upload transcript to RAG for searchability
+        try:
+            rag_service_url = os.getenv("RAG_SERVICE_URL", "http://localhost:8002")
+            document_id = f"meeting-{session_id}"
+            
+            # Create a text file in memory
+            transcript_bytes = transcript.encode('utf-8')
+            files = {
+                'file': (f"meeting_{session_id}.txt", io.BytesIO(transcript_bytes), 'text/plain')
+            }
+            data = {
+                'document_id': document_id,
+                'session_id': new_session_id,
+            }
+            
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                response = await client.post(
+                    f"{rag_service_url}/api/rag/upload",
+                    files=files,
+                    data=data
+                )
+                if response.status_code == 200:
+                    logger.info(f"Successfully indexed meeting transcript for session {new_session_id}")
+                else:
+                    logger.warning(f"Failed to index transcript in RAG: {response.status_code} - {response.text}")
+        except Exception as e:
+            logger.warning(f"Failed to upload transcript to RAG (non-critical): {e}")
+        
+        logger.info(f"Converted meeting {session_id} to new chat session {new_session_id} (UUID: {session_uuid_id})")
+        
+        return {
+            "success": True,
+            "session_id": new_session_id,
+            "id": str(session_uuid_id),
+            "title": meeting_title,  # Return the meeting title
+            "created_at": chat_session.get("created_at").isoformat() if chat_session.get("created_at") else None,
+            "message_added": True,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to convert meeting to chat: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to convert meeting to chat: {str(e)}")

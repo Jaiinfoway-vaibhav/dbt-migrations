@@ -21,19 +21,17 @@ interface Collaborator {
 interface ShareModalProps {
     isOpen: boolean;
     onClose: () => void;
-    conversationId?: string;
+    sessionId?: string;  // Changed from conversationId to sessionId
     shareToken?: string;
     currentUserId?: string;
-    onConversationCreated?: (conversationId: string) => void; // Callback when a new conversation is created
 }
 
 const ShareModal: FC<ShareModalProps> = ({
     isOpen,
     onClose,
-    conversationId,
+    sessionId,
     shareToken: initialShareToken,
     currentUserId,
-    onConversationCreated
 }) => {
     const [shareToken, setShareToken] = useState(initialShareToken || "");
     const [loading, setLoading] = useState(false);
@@ -54,81 +52,14 @@ const ShareModal: FC<ShareModalProps> = ({
     const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
 
-    const [actualConversationId, setActualConversationId] = useState<string | undefined>(undefined);
-    const [isInitializing, setIsInitializing] = useState(false);
-
-    // Create or get conversation from session ID
+    // Load collaborators when modal opens
     useEffect(() => {
-        if (isOpen && conversationId) {
+        if (isOpen && sessionId && currentUserId) {
             // Reset state when modal opens
-            setActualConversationId(undefined);
             setError("");
-            ensureConversation();
+            fetchCollaborators(sessionId);
         }
-    }, [isOpen, conversationId]);
-
-    const ensureConversation = async () => {
-        if (!conversationId || !currentUserId) return;
-
-        setIsInitializing(true);
-        setError("");
-
-        // Check if conversationId is a UUID
-        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId);
-        
-        if (isUUID) {
-            // Already a UUID, use it directly
-            setActualConversationId(conversationId);
-            await fetchCollaborators(conversationId);
-            setIsInitializing(false);
-            return;
-        }
-
-        // Session ID - need to create or get conversation
-        try {
-            const res = await fetch(`http://localhost:8004/api/conversations/`, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-User-Id": currentUserId
-                },
-                body: JSON.stringify({
-                    user_id: currentUserId,
-                    title: "Shared Chat",
-                    document_ids: [] as string[]
-                })
-            });
-
-            if (res.ok) {
-                const data = await res.json();
-                // Extract UUID from response - it might be in different formats
-                const convId = data.id || data.conversation_id || data.uuid;
-                if (!convId) {
-                    throw new Error("No conversation ID in response");
-                }
-                console.log("Created conversation with ID:", convId);
-                setActualConversationId(convId);
-                await fetchCollaborators(convId);
-                
-                // CRITICAL: Notify parent to switch to this conversation ID
-                // This ensures User A switches from session-* to UUID when sharing
-                if (onConversationCreated) {
-                    console.log(`[ShareModal] Notifying parent to switch to conversation: ${convId}`);
-                    onConversationCreated(convId);
-                }
-            } else {
-                const errorData = await res.json().catch(() => ({ detail: "Failed to create conversation" }));
-                const errorMsg = errorData.detail || errorData.message || JSON.stringify(errorData);
-                console.error("Failed to create conversation:", errorMsg);
-                setError(errorMsg);
-            }
-        } catch (err: any) {
-            const errorMessage = err.message || "Failed to initialize conversation";
-            setError(errorMessage);
-        } finally {
-            setIsInitializing(false);
-        }
-    };
+    }, [isOpen, sessionId, currentUserId]);
 
     // User search with debounce
     useEffect(() => {
@@ -180,22 +111,15 @@ const ShareModal: FC<ShareModalProps> = ({
         searchInputRef.current?.blur();
     };
 
-    const fetchCollaborators = async (convId?: string) => {
-        const id = convId || actualConversationId;
+    const fetchCollaborators = async (sessionIdParam?: string) => {
+        const id = sessionIdParam || sessionId;
         if (!id) {
-            console.warn("No conversation ID available for fetching collaborators");
-            return;
-        }
-        
-        // Ensure it's a UUID, not a session ID
-        const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-        if (!isUUID) {
-            console.warn("Invalid conversation ID format:", id);
+            console.warn("No session ID available for fetching collaborators");
             return;
         }
         
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${id}/collaborators`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${id}/collaborators`, {
                 headers: { "X-User-Id": currentUserId || "" }
             });
             if (res.ok) {
@@ -204,20 +128,22 @@ const ShareModal: FC<ShareModalProps> = ({
             } else {
                 const errorData = await res.json().catch(() => ({ detail: "Failed to fetch collaborators" }));
                 console.error("Failed to fetch collaborators:", errorData.detail || errorData);
+                setError(errorData.detail || "Failed to fetch collaborators");
             }
         } catch (err) {
             console.error("Failed to fetch collaborators:", err);
+            setError("Failed to fetch collaborators");
         }
     };
 
     const handleAddCollaborator = async () => {
-        if (!newCollaboratorId.trim() || !actualConversationId) return;
+        if (!newCollaboratorId.trim() || !sessionId) return;
 
         setInviteLoading(true);
         setError("");
         const isEmail = newCollaboratorId.includes("@");
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${actualConversationId}/collaborators`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -234,7 +160,6 @@ const ShareModal: FC<ShareModalProps> = ({
                 throw new Error(errorData.detail || errorData.message || "Failed to add collaborator");
             }
 
-            
             setNewCollaboratorId("");
             setSearchQuery("");
             setSearchResults([]);
@@ -248,10 +173,10 @@ const ShareModal: FC<ShareModalProps> = ({
     };
 
     const handleRemoveCollaborator = async (userId: string) => {
-        if (!actualConversationId) return;
+        if (!sessionId) return;
 
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${actualConversationId}/collaborators/${userId}`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators/${userId}`, {
                 method: "DELETE",
                 headers: { "X-User-Id": currentUserId || "" }
             });
@@ -271,8 +196,8 @@ const ShareModal: FC<ShareModalProps> = ({
     if (!isOpen) return null;
 
     const handlePublish = async () => {
-        if (!actualConversationId) {
-            setError("Please wait for conversation to be initialized");
+        if (!sessionId) {
+            setError("Session ID is required");
             return;
         }
 
@@ -280,14 +205,14 @@ const ShareModal: FC<ShareModalProps> = ({
         setError("");
 
         try {
-            const res = await fetch(`http://localhost:8004/api/conversations/${actualConversationId}/publish`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/publish`, {
                 method: "POST",
                 headers: { "X-User-Id": currentUserId || "" }
             });
 
             if (!res.ok) {
-                const errorData = await res.json().catch(() => ({ detail: "Failed to publish conversation" }));
-                throw new Error(errorData.detail || errorData.message || "Failed to publish conversation");
+                const errorData = await res.json().catch(() => ({ detail: "Failed to publish session" }));
+                throw new Error(errorData.detail || errorData.message || "Failed to publish session");
             }
 
             const data = await res.json();
@@ -343,18 +268,11 @@ const ShareModal: FC<ShareModalProps> = ({
                         </div>
                     )}
 
-                    {isInitializing ? (
-                        <div className="flex justify-center">
-                            <div className="flex items-center gap-2 text-gray-500">
-                                <Loader2 className="animate-spin" size={18} />
-                                <span>Initializing...</span>
-                            </div>
-                        </div>
-                    ) : !shareToken ? (
+                    {!shareToken ? (
                         <div className="flex justify-center">
                             <button
                                 onClick={handlePublish}
-                                disabled={loading || !actualConversationId}
+                                disabled={loading || !sessionId}
                                 className="flex items-center justify-center gap-2 px-4 md:px-6 py-2.5 md:py-3 bg-purple-600 hover:bg-purple-700 text-white text-sm md:text-base font-medium rounded-lg md:rounded-xl transition-all shadow-lg shadow-purple-200 disabled:opacity-70 disabled:cursor-not-allowed touch-manipulation w-full"
                             >
                                 {loading ? <Loader2 className="animate-spin" size={18} /> : <LinkIcon size={18} />}
@@ -387,7 +305,6 @@ const ShareModal: FC<ShareModalProps> = ({
                         </div>
                     )}
 
-                    {!isInitializing && (
                     <div className="border-t border-gray-100 pt-6 space-y-4">
                         <div className="flex items-center gap-2 text-gray-900 font-medium">
                             <Users size={18} />
@@ -509,7 +426,6 @@ const ShareModal: FC<ShareModalProps> = ({
                             )}
                         </div>
                     </div>
-                    )}
                 </div>
             </div>
         </div>

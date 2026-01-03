@@ -209,15 +209,28 @@ export function WebSocketProvider({
         console.log(`[WebSocketContext] ✅ Added ${wsMessage.role} message from ${wsMessage.metadata?.user_id || 'unknown'} at ${messageTimestamp.toISOString()}: ${message.content.substring(0, 50)}...`);
         
         // Add message and sort by timestamp to maintain chronological order
+        // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
         const updated = [...prev, message];
         updated.sort((a, b) => {
+          // Primary: Timestamp (chronological order)
           const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
-          // If timestamps are identical (within 1ms), maintain insertion order for user messages, assistant after user
-          if (Math.abs(timeDiff) < 1) {
-            // User messages should come before assistant messages if timestamps are the same
-            if (a.role === "user" && b.role === "assistant") return -1;
-            if (a.role === "assistant" && b.role === "user") return 1;
+          
+          // If timestamps differ significantly (>1ms), use timestamp
+          if (Math.abs(timeDiff) > 1) {
+            return timeDiff;
           }
+          
+          // Secondary: Role (user before assistant) for logical conversation flow
+          if (a.role === "user" && b.role === "assistant") return -1;
+          if (a.role === "assistant" && b.role === "user") return 1;
+          
+          // Tertiary: Message ID (lexicographic) for stable ordering when timestamps/roles are identical
+          // This ensures consistent ordering when multiple users send messages simultaneously
+          if (a.id && b.id) {
+            return a.id.localeCompare(b.id);
+          }
+          
+          // Fallback to timestamp if IDs are missing
           return timeDiff;
         });
         

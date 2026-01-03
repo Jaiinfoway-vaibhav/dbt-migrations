@@ -177,8 +177,8 @@ async def delete_db_config(session_id: str) -> None:
         raise
 
 
-async def list_all_sessions() -> List[Dict[str, Any]]:
-    """List all meeting sessions from Redis."""
+async def list_all_sessions(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """List all meeting sessions from Redis, optionally filtered by user_id."""
     try:
         redis = await get_redis_client()
         pattern = f"{SESSION_PREFIX}*"
@@ -202,6 +202,13 @@ async def list_all_sessions() -> List[Dict[str, Any]]:
                     # Extract session_id from key
                     session_id = key.replace(SESSION_PREFIX, "")
                     session["session_id"] = session_id
+                    
+                    # Filter by user_id if provided
+                    if user_id is not None:
+                        session_user_id = session.get("user_id")
+                        if session_user_id != user_id:
+                            continue  # Skip sessions that don't belong to this user
+                    
                     sessions.append(session)
             except Exception as e:
                 logger.warning(f"Failed to parse session {key}: {e}")

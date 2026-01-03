@@ -1,7 +1,10 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Provider as ReduxProvider } from "react-redux";
 import { WebSocketProvider } from "./lib/websocket";
+import { store } from "./lib/store/store";
+import { UserSync } from "./components/UserSync";
 import { useState } from "react";
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -19,9 +22,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
     );
 
     return (
-        <QueryClientProvider client={queryClient}>
-            <WebSocketProvider>{children}</WebSocketProvider>
-        </QueryClientProvider>
+        <ReduxProvider store={store}>
+            <QueryClientProvider client={queryClient}>
+                <UserSync />
+                <WebSocketProvider>{children}</WebSocketProvider>
+            </QueryClientProvider>
+        </ReduxProvider>
     );
 }
 

@@ -1549,11 +1549,49 @@ Persistent storage at `/memories/`:
 
 Remember: You have access to powerful integrations. Use them intelligently to help users access ALL their connected data sources."""
 
+        # Create session-scoped wrapper functions for knowledge_search and query_knowledge_base
+        # These wrappers automatically include session_id in filters to ensure only documents
+        # from the current session are searched
+        def session_knowledge_search(query: str, top_k: int = 5, filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+            """Session-scoped knowledge search that filters by session_id."""
+            if filters is None:
+                filters = {}
+            # Add session_id filter if session_id is not "default"
+            if self.session_id and self.session_id != "default":
+                filters["session_id"] = self.session_id
+            return knowledge_search(query, top_k=top_k, filters=filters)
+        
+        def session_query_knowledge_base(question: str, max_results: int = 5) -> str:
+            """Session-scoped query_knowledge_base that filters by session_id."""
+            filters = {}
+            if self.session_id and self.session_id != "default":
+                filters["session_id"] = self.session_id
+            result = knowledge_search(question, top_k=max_results, filters=filters if filters else None)
+            
+            if result.get("error"):
+                return result["answer"]
+            
+            # Format response with sources
+            response_parts = [result["answer"]]
+            
+            if result.get("sources"):
+                response_parts.append("\n\n--- Sources ---")
+                for i, source in enumerate(result["sources"][:max_results], 1):
+                    transcript_id = source.get("transcript_id", "unknown")
+                    score = source.get("score", 0.0)
+                    preview = source.get("preview", "")
+                    response_parts.append(
+                        f"\n[{i}] Transcript: {transcript_id} (Relevance: {score:.2f})\n   {preview}"
+                    )
+            
+            return "\n".join(response_parts)
+
         # Create tools list - ALL available integrations
+        # Use session-scoped wrappers for knowledge_search and query_knowledge_base
         tools = [
-            # Knowledge Base & RAG
-            knowledge_search,
-            query_knowledge_base,
+            # Knowledge Base & RAG (session-scoped)
+            session_knowledge_search,
+            session_query_knowledge_base,
             search_vector_store,
             # GitHub
             get_github_repos,
@@ -1661,7 +1699,7 @@ Remember: You have access to powerful integrations. Use them intelligently to he
                 "system_prompt": """You are a specialized deep research agent. Your job is to conduct
 thorough, detailed research on specific topics. Use the knowledge_search tool extensively
 to gather comprehensive information before synthesizing your findings.""",
-                "tools": [knowledge_search, query_knowledge_base],
+                "tools": [session_knowledge_search, session_query_knowledge_base],
             },
             {
                 "name": "synthesis-agent",
@@ -1669,7 +1707,7 @@ to gather comprehensive information before synthesizing your findings.""",
                 "system_prompt": """You are a synthesis specialist. Your job is to take information
 from multiple sources and create coherent, well-structured summaries and analyses.
 Focus on identifying patterns, connections, and key insights across sources.""",
-                "tools": [query_knowledge_base],
+                "tools": [session_query_knowledge_base],
             },
         ]
         
