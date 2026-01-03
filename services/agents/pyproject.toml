@@ -28,7 +28,7 @@ dependencies = [
     "deepagents>=0.1.0",
     
     # OpenAI client for direct API access (needed for audio transcription)
-    "openai>=1.0.0",
+    "openai>=1.0.0,<2.0.0",
 
     # Audio processing
     "openai-whisper>=20231117",

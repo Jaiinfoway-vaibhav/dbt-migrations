@@ -254,6 +254,10 @@ class AgentPlanGenerator:
         system_prompt = f"""You are an expert AI agent configuration specialist. Based on the user's request,
 determine the best configuration for a new AI agent.
 
+IMPORTANT: If the user mentions connecting to external services (email, code repositories, project management, etc.),
+you MUST suggest MCP tools from the appropriate server (gmail-mcp, github-mcp, clickup-mcp, etc.), NOT knowledge_search
+or filesystem tools. Only suggest knowledge_search if the user explicitly needs document/knowledge base search.
+
 Available Tools:
 {tools_list}
 
@@ -271,6 +275,11 @@ CRITICAL RULES:
 5. If a tool is not in the available list, DO NOT suggest it
 6. DO NOT suggest filesystem tools (read_file, write_file, etc.) unless the agent explicitly needs file operations
 7. Be selective - only suggest tools that are directly relevant to the agent's core purpose
+8. **PRIORITY FOR EXTERNAL SERVICES**: If the user mentions email, code repositories, project management, or any external service integration, you MUST suggest MCP tools (not knowledge_search or filesystem tools)
+   - Email → Use MCP tools from "gmail-mcp" or "zoho-mail-mcp" servers (list_messages, get_message, send_email, reply_to_email)
+   - Code repositories → Use MCP tools from "github-mcp" server (list_repos, list_issues, search_code, get_repo)
+   - Project management → Use MCP tools from "clickup-mcp" server (list_workspaces, list_tasks, get_my_tasks, create_task, update_task)
+   - DO NOT default to knowledge_search for productivity/external service agents
 
 Guidelines:
 1. Choose tools that are relevant to the agent's purpose - ONLY suggest tools that are actually needed
@@ -367,6 +376,11 @@ Examples:
   * NOT filesystem tools unless file operations are needed
 - Code generator: Should suggest filesystem tools (read_file, write_file) for reading/writing code files
 - GitHub assistant: Should suggest {{"name": "list_issues", "server": "github-mcp", "type": "mcp"}}
+- **Productivity/Day Planning Agent** (email + code + project management): MUST suggest MCP tools:
+  * Email: {{"name": "list_messages", "server": "gmail-mcp", "type": "mcp"}}, {{"name": "get_message", "server": "gmail-mcp", "type": "mcp"}}
+  * Code Repository: {{"name": "list_issues", "server": "github-mcp", "type": "mcp"}}, {{"name": "list_repos", "server": "github-mcp", "type": "mcp"}}
+  * Project Management: {{"name": "get_my_tasks", "server": "clickup-mcp", "type": "mcp"}}, {{"name": "list_tasks", "server": "clickup-mcp", "type": "mcp"}}
+  * DO NOT suggest knowledge_search unless explicitly needed for document analysis
 
 Examples of when to use sub-agents:
 - "Create a customer support agent": 
@@ -395,6 +409,18 @@ Examples of when to use sub-agents:
     {{"name": "email-management-agent", "description": "Handles all email operations", "system_prompt": "You are an email management specialist. Handle reading, sending, and replying to emails efficiently.", "tools": ["list_messages", "get_message", "send_email", "reply_to_email"], "justification": "Complete email workflow"}},
     {{"name": "task-management-agent", "description": "Manages tasks across project management tools", "system_prompt": "You are a task management specialist. Help users organize and track tasks in ClickUp.", "tools": ["list_workspaces", "list_tasks", "create_task", "update_task"], "justification": "Task management workflow"}}
   ]
+
+- "Create an agent to connect with email, code repository, and project management for day planning":
+  Main agent: day planning and coordination
+  Tools: [
+    {{"name": "list_messages", "server": "gmail-mcp", "type": "mcp", "justification": "Read emails to identify urgent items"}},
+    {{"name": "get_message", "server": "gmail-mcp", "type": "mcp", "justification": "Get email details for prioritization"}},
+    {{"name": "list_issues", "server": "github-mcp", "type": "mcp", "justification": "Check GitHub issues for urgent code tasks"}},
+    {{"name": "get_my_tasks", "server": "clickup-mcp", "type": "mcp", "justification": "Get assigned tasks for day planning"}},
+    {{"name": "list_tasks", "server": "clickup-mcp", "type": "mcp", "justification": "List all tasks to assess workload"}}
+  ]
+  Sub-agents: [] (optional, can use sub-agents for complex workflows)
+  Note: This example shows that for productivity agents connecting to external services, MCP tools are REQUIRED. DO NOT suggest knowledge_search unless the user explicitly needs document/knowledge base search.
 """
 
         try:
@@ -446,6 +472,9 @@ Examples of when to use sub-agents:
             logger.info(f"📋 LLM returned {len(llm_tools)} tools in plan")
             if llm_tools:
                 logger.info(f"   Sample tools from LLM: {[t.get('name') for t in llm_tools[:5]]}")
+                # Log detailed tool info for debugging
+                for tool in llm_tools[:10]:  # Log first 10 tools
+                    logger.info(f"   Tool: {tool.get('name')}, Type: {tool.get('type')}, Server: {tool.get('server')}, Justification: {tool.get('justification', 'N/A')[:50]}")
             
             # Validate and convert to AgentPlan - ONLY include tools that exist in available tools
             validated_tools = []

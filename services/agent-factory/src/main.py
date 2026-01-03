@@ -688,9 +688,19 @@ class SuggestedTool(BaseModel):
     justification: Optional[str] = None
 
 
+class SuggestedSubagent(BaseModel):
+    """A suggested sub-agent with its tools."""
+    name: str
+    description: str
+    system_prompt: str
+    tools: List[SuggestedTool]
+    justification: Optional[str] = None
+
+
 class SuggestToolsResponse(BaseModel):
     """Response with suggested tools and agent configuration."""
     suggested_tools: List[SuggestedTool]
+    suggested_subagents: List[SuggestedSubagent] = []
     agent_name: Optional[str] = None
     agent_description: Optional[str] = None
     system_prompt: Optional[str] = None
@@ -724,17 +734,15 @@ async def suggest_tools(
         
         # Convert plan tools to SuggestedTool format
         suggested_tools = []
-        logger.info(f"Processing {len(plan_dict.get('tools', []))} tools from plan")
-        for tool_info in plan_dict.get("tools", []):
-            tool_name = tool_info.get("name")
-            server = tool_info.get("server")
-            tool_type = tool_info.get("type", "custom")
-            
-            logger.debug(f"Processing tool: {tool_name}, server: {server}, type: {tool_type}")
-            
-            if not tool_name:
-                logger.warning(f"Skipping tool with no name: {tool_info}")
-                continue
+        processed_tools = set()  # Track processed tools to avoid duplicates
+        
+        # Helper function to convert a tool to SuggestedTool format
+        def add_tool_to_suggestions(tool_name: str, server: str = None, tool_type: str = "custom", description: str = None, justification: str = None):
+            """Add a tool to suggested_tools if it's valid and not already processed."""
+            tool_key = f"{server or 'system'}:{tool_name}"
+            if tool_key in processed_tools:
+                logger.debug(f"Skipping duplicate tool: {tool_name} (server: {server})")
+                return
             
             # For MCP tools, find in available tools by server
             if server:
@@ -752,13 +760,16 @@ async def suggest_tools(
                     suggested_tools.append(SuggestedTool(
                         server=server,
                         toolName=tool_name,
-                        description=tool_info.get("description", tool_details.get("description", "")),
+                        description=description or tool_details.get("description", ""),
                         inputSchema=tool_details.get("inputSchema", {}),
                         requiresOAuth=requires_oauth,
                         oauthProvider=oauth_provider,
                         connected=False,  # Will be checked on frontend
-                        justification=tool_info.get("justification"),
+                        justification=justification or f"From {server}",
                     ))
+                    processed_tools.add(tool_key)
+                else:
+                    logger.warning(f"Tool {tool_name} (server: {server}) not found in available tools. Skipping suggestion.")
             else:
                 # For custom/filesystem tools (no server), find in all available tools
                 tool_details = next(
@@ -771,33 +782,157 @@ async def suggest_tools(
                     suggested_tools.append(SuggestedTool(
                         server="system",  # Use "system" as server name for custom/filesystem tools
                         toolName=tool_name,
-                        description=tool_info.get("description", tool_details.get("description", "")),
+                        description=description or tool_details.get("description", ""),
                         inputSchema=tool_details.get("inputSchema") or tool_details.get("input_schema") or {},
                         requiresOAuth=False,
                         oauthProvider=None,
                         connected=True,  # System tools are always "connected"
-                        justification=tool_info.get("justification"),
+                        justification=justification or "System tool",
                     ))
+                    processed_tools.add(tool_key)
                 else:
-                    # Tool not found in available tools - SKIP IT (don't include invalid tools)
                     logger.warning(f"Tool {tool_name} (type: {tool_type}) not found in available tools. Skipping suggestion.")
-                    # Log available tool names for debugging
-                    available_names = [t.get("name") for t in available_tools[:10]]  # First 10 for brevity
-                    logger.debug(f"Available tool names (sample): {available_names}")
+        
+        # Process main agent tools
+        logger.info(f"Processing {len(plan_dict.get('tools', []))} tools from main agent")
+        for tool_info in plan_dict.get("tools", []):
+            tool_name = tool_info.get("name")
+            server = tool_info.get("server")
+            tool_type = tool_info.get("type", "custom")
+            
+            logger.debug(f"Processing main agent tool: {tool_name}, server: {server}, type: {tool_type}")
+            
+            if not tool_name:
+                logger.warning(f"Skipping tool with no name: {tool_info}")
+                continue
+            
+            add_tool_to_suggestions(
+                tool_name=tool_name,
+                server=server,
+                tool_type=tool_type,
+                description=tool_info.get("description"),
+                justification=tool_info.get("justification"),
+            )
+        
+        # Process sub-agents tools (CRITICAL: This was missing!)
+        sub_agents = plan_dict.get("sub_agents", [])
+        logger.info(f"Processing {len(sub_agents)} sub-agents with tools")
+        for sub_agent in sub_agents:
+            sub_agent_name = sub_agent.get("name", "unnamed")
+            sub_agent_tools = sub_agent.get("tools", [])
+            logger.info(f"  Sub-agent '{sub_agent_name}' has {len(sub_agent_tools)} tools: {sub_agent_tools[:5]}")
+            
+            for tool_name in sub_agent_tools:
+                if not isinstance(tool_name, str):
+                    logger.warning(f"Sub-agent {sub_agent_name} has invalid tool format: {tool_name}")
+                    continue
+                
+                # Find the tool in available tools to get server info
+                matching_tool = next(
+                    (t for t in available_tools if t.get("name") == tool_name),
+                    None
+                )
+                
+                if matching_tool:
+                    server = matching_tool.get("server")
+                    tool_type = matching_tool.get("type", "custom")
+                    logger.debug(f"Processing sub-agent tool: {tool_name} (server: {server}, type: {tool_type}) from sub-agent '{sub_agent_name}'")
+                    
+                    add_tool_to_suggestions(
+                        tool_name=tool_name,
+                        server=server,
+                        tool_type=tool_type,
+                        description=matching_tool.get("description"),
+                        justification=f"From sub-agent '{sub_agent_name}'",
+                    )
+                else:
+                    logger.warning(f"Sub-agent {sub_agent_name} references invalid tool '{tool_name}', skipping")
+        
+        logger.info(f"Total unique tools processed: {len(processed_tools)} (main: {len(plan_dict.get('tools', []))}, sub-agents: {sum(len(sa.get('tools', [])) for sa in sub_agents)})")
+        
+        # Convert sub-agents to SuggestedSubagent format
+        suggested_subagents = []
+        for sub_agent in sub_agents:
+            sub_agent_name = sub_agent.get("name", "unnamed")
+            sub_agent_tools = sub_agent.get("tools", [])
+            
+            # Convert sub-agent tools to SuggestedTool format
+            subagent_suggested_tools = []
+            for tool_name in sub_agent_tools:
+                if not isinstance(tool_name, str):
+                    continue
+                
+                # Find the tool in available tools
+                matching_tool = next(
+                    (t for t in available_tools if t.get("name") == tool_name),
+                    None
+                )
+                
+                if matching_tool:
+                    server = matching_tool.get("server")
+                    
+                    # Check OAuth requirements for MCP tools
+                    requires_oauth = False
+                    oauth_provider = None
+                    if server:
+                        server_tools = tools_by_server.get(server, [])
+                        tool_details = next(
+                            (t for t in server_tools if t.get("name") == tool_name),
+                            None
+                        )
+                        if tool_details:
+                            requires_oauth = tool_details.get("metadata", {}).get("requires_auth", False)
+                            oauth_provider = tool_details.get("metadata", {}).get("oauth_provider")
+                    
+                    subagent_suggested_tools.append(SuggestedTool(
+                        server=server or "system",
+                        toolName=tool_name,
+                        description=matching_tool.get("description", ""),
+                        inputSchema=matching_tool.get("inputSchema") or matching_tool.get("input_schema") or {},
+                        requiresOAuth=requires_oauth,
+                        oauthProvider=oauth_provider,
+                        connected=not server or False,  # System tools are connected, MCP tools need OAuth check
+                        justification=f"Tool for {sub_agent_name}",
+                    ))
+            
+            if subagent_suggested_tools:  # Only add sub-agent if it has valid tools
+                suggested_subagents.append(SuggestedSubagent(
+                    name=sub_agent_name,
+                    description=sub_agent.get("description", ""),
+                    system_prompt=sub_agent.get("system_prompt", ""),
+                    tools=subagent_suggested_tools,
+                    justification=sub_agent.get("justification"),
+                ))
+                logger.info(f"✅ Converted sub-agent '{sub_agent_name}' with {len(subagent_suggested_tools)} tools")
         
         # Generate response message
-        logger.info(f"Generated {len(suggested_tools)} suggested tools")
-        tool_names = [f"{t.toolName} ({t.server})" for t in suggested_tools]
-        message = f"I've analyzed your requirements and suggest the following tools for your agent:\n\n"
-        message += "\n".join([f"• {name}" for name in tool_names])
-        message += f"\n\nThese tools will enable your agent to: {plan_dict.get('description', 'accomplish its goals')}"
+        logger.info(f"Generated {len(suggested_tools)} suggested tools and {len(suggested_subagents)} suggested sub-agents")
         
-        if len(suggested_tools) == 0:
-            logger.warning("No suggested tools generated! Plan tools may not match available tools.")
+        message = f"I've analyzed your requirements and suggest the following configuration for your agent:\n\n"
+        
+        if suggested_tools:
+            tool_names = [f"{t.toolName} ({t.server})" for t in suggested_tools]
+            message += f"**Main Agent Tools ({len(suggested_tools)}):**\n"
+            message += "\n".join([f"• {name}" for name in tool_names])
+            message += "\n\n"
+        
+        if suggested_subagents:
+            message += f"**Sub-agents ({len(suggested_subagents)}):**\n"
+            for sa in suggested_subagents:
+                tool_names = [f"{t.toolName} ({t.server})" for t in sa.tools]
+                message += f"• **{sa.name}**: {sa.description}\n"
+                message += f"  Tools: {', '.join([t.toolName for t in sa.tools])}\n"
+            message += "\n"
+        
+        message += f"These tools will enable your agent to: {plan_dict.get('description', 'accomplish its goals')}"
+        
+        if len(suggested_tools) == 0 and len(suggested_subagents) == 0:
+            logger.warning("No suggested tools or sub-agents generated! Plan tools may not match available tools.")
             message += "\n\nNote: No matching tools were found. Please check available tools or try a different description."
         
         return SuggestToolsResponse(
             suggested_tools=suggested_tools,
+            suggested_subagents=suggested_subagents,
             agent_name=plan_dict.get("name"),
             agent_description=plan_dict.get("description"),
             system_prompt=plan_dict.get("system_prompt"),

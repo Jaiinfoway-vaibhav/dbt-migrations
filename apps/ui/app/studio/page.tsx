@@ -1165,12 +1165,59 @@ function KnowledgePageContent({
                                                 };
                                             });
 
+                                            // Convert suggested sub-agents to SelectedSubagent format
+                                            const suggestedSubagentsList: Array<{
+                                                id: string;
+                                                name: string;
+                                                description: string;
+                                                system_prompt: string;
+                                                tools: SelectedTool[];
+                                            }> = (response.suggested_subagents || []).map((subagent, index) => {
+                                                // Convert sub-agent tools to SelectedTool format
+                                                const subagentTools: SelectedTool[] = subagent.tools.map(tool => {
+                                                    const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                    const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                    const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                    const providerKey = getNangoProviderKey(tool.server);
+                                                    const isConnected = providerKey ? nangoConnections.some(
+                                                        (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                    ) : false;
+                                                    
+                                                    return {
+                                                        server: tool.server,
+                                                        toolName: tool.toolName,
+                                                        description: tool.description,
+                                                        inputSchema: tool.inputSchema,
+                                                        requiresOAuth: requiresOAuth,
+                                                        oauthProvider: oauthProvider,
+                                                        connected: isConnected,
+                                                    };
+                                                });
+                                                
+                                                return {
+                                                    id: `suggested-subagent-${index}`,
+                                                    name: subagent.name,
+                                                    description: subagent.description,
+                                                    system_prompt: subagent.system_prompt,
+                                                    tools: subagentTools,
+                                                };
+                                            });
+
                                             console.log("🔧 [AgentBuilder] Converted Suggested Tools:", {
                                                 count: suggestedToolsList.length,
                                                 tools: suggestedToolsList.map(t => ({
                                                     server: t.server,
                                                     toolName: t.toolName,
                                                     connected: t.connected,
+                                                })),
+                                            });
+
+                                            console.log("🔧 [AgentBuilder] Converted Suggested Sub-agents:", {
+                                                count: suggestedSubagentsList.length,
+                                                subagents: suggestedSubagentsList.map(sa => ({
+                                                    name: sa.name,
+                                                    toolsCount: sa.tools.length,
+                                                    tools: sa.tools.map(t => `${t.server}:${t.toolName}`),
                                                 })),
                                             });
 
@@ -1188,8 +1235,16 @@ function KnowledgePageContent({
                                             
                                             // Update suggested tools
                                             setSuggestedTools(suggestedToolsList);
-                                            // Also add to selected tools
-                                            setSelectedTools(suggestedToolsList);
+                                            // Also add to selected tools (only if no sub-agents, or if main agent has tools)
+                                            // If sub-agents exist, we might want to keep main tools separate
+                                            if (suggestedToolsList.length > 0) {
+                                                setSelectedTools(suggestedToolsList);
+                                            }
+                                            
+                                            // Update suggested sub-agents
+                                            if (suggestedSubagentsList.length > 0) {
+                                                setSelectedSubagents(suggestedSubagentsList);
+                                            }
 
                                             // Add assistant message
                                             const assistantMessage = {
@@ -1340,8 +1395,54 @@ function KnowledgePageContent({
                                                     connected: isConnected,
                                                 };
                                             });
+
+                                            // Convert suggested sub-agents to SelectedSubagent format
+                                            const suggestedSubagentsList: Array<{
+                                                id: string;
+                                                name: string;
+                                                description: string;
+                                                system_prompt: string;
+                                                tools: SelectedTool[];
+                                            }> = (response.suggested_subagents || []).map((subagent, index) => {
+                                                // Convert sub-agent tools to SelectedTool format
+                                                const subagentTools: SelectedTool[] = subagent.tools.map(tool => {
+                                                    const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                    const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                    const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                    const providerKey = getNangoProviderKey(tool.server);
+                                                    const isConnected = providerKey ? nangoConnections.some(
+                                                        (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                    ) : false;
+                                                    
+                                                    return {
+                                                        server: tool.server,
+                                                        toolName: tool.toolName,
+                                                        description: tool.description,
+                                                        inputSchema: tool.inputSchema,
+                                                        requiresOAuth: requiresOAuth,
+                                                        oauthProvider: oauthProvider,
+                                                        connected: isConnected,
+                                                    };
+                                                });
+                                                
+                                                return {
+                                                    id: `suggested-subagent-${index}`,
+                                                    name: subagent.name,
+                                                    description: subagent.description,
+                                                    system_prompt: subagent.system_prompt,
+                                                    tools: subagentTools,
+                                                };
+                                            });
+
                                             setSuggestedTools(suggestedToolsList);
-                                            setSelectedTools(suggestedToolsList);
+                                            if (suggestedToolsList.length > 0) {
+                                                setSelectedTools(suggestedToolsList);
+                                            }
+                                            
+                                            // Update suggested sub-agents
+                                            if (suggestedSubagentsList.length > 0) {
+                                                setSelectedSubagents(suggestedSubagentsList);
+                                            }
                                             setChatMessages((prev) => [
                                                 ...prev,
                                                 {

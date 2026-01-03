@@ -280,8 +280,17 @@ export interface SuggestedTool {
     justification?: string;
 }
 
+export interface SuggestedSubagent {
+    name: string;
+    description: string;
+    system_prompt: string;
+    tools: SuggestedTool[];
+    justification?: string;
+}
+
 export interface SuggestToolsResponse {
     suggested_tools: SuggestedTool[];
+    suggested_subagents?: SuggestedSubagent[];
     agent_name?: string;
     agent_description?: string;
     system_prompt?: string;
