@@ -16,6 +16,7 @@ interface AudioViewProps {
     onClose?: () => void;
     sessionId?: string;
     config?: AudioConfig;
+    agentId?: string;
 }
 
 interface AudioData {
@@ -31,7 +32,7 @@ interface AudioData {
     };
 }
 
-const AudioView: React.FC<AudioViewProps> = ({ onExpand, isModal, onClose, sessionId, config }) => {
+const AudioView: React.FC<AudioViewProps> = ({ onExpand, isModal, onClose, sessionId, config, agentId }) => {
     const [isPlaying, setIsPlaying] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -60,6 +61,7 @@ const AudioView: React.FC<AudioViewProps> = ({ onExpand, isModal, onClose, sessi
                     language: config?.language || 'en-US',
                     length: config?.length || 'default',
                     custom_topic: config?.custom_topic,
+                    ...(agentId ? { agent_id: agentId } : {}),
                 }),
             });
 
@@ -74,7 +76,10 @@ const AudioView: React.FC<AudioViewProps> = ({ onExpand, isModal, onClose, sessi
             // Extract filename from path for audio URL
             const pathParts = data.audio_path.split(/[/\\]/);
             const filename = pathParts[pathParts.length - 1];
-            const audioUrl = sessionId
+            // Use agentId if available, otherwise sessionId, otherwise default
+            const audioUrl = agentId
+                ? `${RAG_API_URL}/api/rag/audio/agent/${agentId}/${filename}`
+                : sessionId
                 ? `${RAG_API_URL}/api/rag/audio/${sessionId}/${filename}`
                 : `${RAG_API_URL}/api/rag/audio/default/${filename}`;
 
@@ -138,7 +143,9 @@ const AudioView: React.FC<AudioViewProps> = ({ onExpand, isModal, onClose, sessi
             try {
                 const pathParts = audioData.audio_path.split(/[/\\]/);
                 const filename = pathParts[pathParts.length - 1];
-                const audioUrl = sessionId
+                const audioUrl = agentId
+                    ? `${RAG_API_URL}/api/rag/audio/agent/${agentId}/${filename}`
+                    : sessionId
                     ? `${RAG_API_URL}/api/rag/audio/${sessionId}/${filename}`
                     : `${RAG_API_URL}/api/rag/audio/default/${filename}`;
 
@@ -161,7 +168,9 @@ const AudioView: React.FC<AudioViewProps> = ({ onExpand, isModal, onClose, sessi
                 // Fallback: open in new tab
                 const pathParts = audioData.audio_path.split(/[/\\]/);
                 const filename = pathParts[pathParts.length - 1];
-                const audioUrl = sessionId
+                const audioUrl = agentId
+                    ? `${RAG_API_URL}/api/rag/audio/agent/${agentId}/${filename}`
+                    : sessionId
                     ? `${RAG_API_URL}/api/rag/audio/${sessionId}/${filename}`
                     : `${RAG_API_URL}/api/rag/audio/default/${filename}`;
                 window.open(audioUrl, '_blank');

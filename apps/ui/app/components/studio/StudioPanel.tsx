@@ -45,6 +45,10 @@ interface StudioPanelProps {
     onAgentSelect?: (agentId: string) => void;
     onAgentEdit?: (agentId: string) => void;
     onAgentDelete?: (agentId: string) => void;
+    sessionDocumentsCount?: number;
+    agentFeaturesOnItemClick?: (label: string) => void;
+    agentFeaturesOnNoteClick?: (viewName: string) => void;
+    agentFeaturesPendingGeneration?: string;
 }
 
 // Static configuration for studio items
@@ -99,6 +103,10 @@ const StudioPanel: FC<StudioPanelProps> = ({
     onAgentSelect,
     onAgentEdit,
     onAgentDelete,
+    sessionDocumentsCount = 0,
+    agentFeaturesOnItemClick,
+    agentFeaturesOnNoteClick,
+    agentFeaturesPendingGeneration,
 }) => {
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
@@ -199,6 +207,10 @@ const StudioPanel: FC<StudioPanelProps> = ({
                             onAgentEdit={onAgentEdit}
                             onAgentDelete={onAgentDelete}
                             isCollapsed={true}
+                            sessionDocumentsCount={sessionDocumentsCount}
+                            onItemClick={agentFeaturesOnItemClick}
+                            onNoteClick={agentFeaturesOnNoteClick}
+                            pendingGenerationLabel={agentFeaturesPendingGeneration}
                         />
                     </div>
                 </div>
@@ -218,6 +230,10 @@ const StudioPanel: FC<StudioPanelProps> = ({
                         onAgentSelect={onAgentSelect}
                         onAgentEdit={onAgentEdit}
                         onAgentDelete={onAgentDelete}
+                        sessionDocumentsCount={sessionDocumentsCount}
+                        onItemClick={agentFeaturesOnItemClick}
+                        onNoteClick={agentFeaturesOnNoteClick}
+                        pendingGenerationLabel={agentFeaturesPendingGeneration}
                     />
                 </div>
             </div>

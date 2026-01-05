@@ -15,6 +15,7 @@ interface VideoViewProps {
     onClose?: () => void;
     sessionId?: string;
     config?: VideoConfig;
+    agentId?: string;
 }
 
 interface VideoData {
@@ -30,7 +31,7 @@ interface VideoData {
     };
 }
 
-const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessionId, config }) => {
+const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessionId, config, agentId }) => {
     const [isPlaying, setIsPlaying] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -62,6 +63,7 @@ const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessi
                     orientation: config?.orientation || 'landscape',
                     detail_level: config?.detail_level || 'standard',
                     custom_focus: config?.custom_focus,
+                    ...(agentId ? { agent_id: agentId } : {}),
                 }),
             });
 
@@ -76,7 +78,10 @@ const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessi
             // Extract filename from path for video URL
             const pathParts = data.video_path.split(/[/\\]/);
             const filename = pathParts[pathParts.length - 1];
-            const videoUrl = sessionId
+            // Use agentId if available, otherwise sessionId, otherwise default
+            const videoUrl = agentId
+                ? `${RAG_API_URL}/api/rag/video/agent/${agentId}/${filename}`
+                : sessionId
                 ? `${RAG_API_URL}/api/rag/video/${sessionId}/${filename}`
                 : `${RAG_API_URL}/api/rag/video/default/${filename}`;
 
@@ -159,7 +164,9 @@ const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessi
             try {
                 const pathParts = videoData.video_path.split(/[/\\]/);
                 const filename = pathParts[pathParts.length - 1];
-                const videoUrl = sessionId
+                const videoUrl = agentId
+                    ? `${RAG_API_URL}/api/rag/video/agent/${agentId}/${filename}`
+                    : sessionId
                     ? `${RAG_API_URL}/api/rag/video/${sessionId}/${filename}`
                     : `${RAG_API_URL}/api/rag/video/default/${filename}`;
 
@@ -182,7 +189,9 @@ const VideoView: React.FC<VideoViewProps> = ({ onExpand, isModal, onClose, sessi
                 // Fallback: open in new tab
                 const pathParts = videoData.video_path.split(/[/\\]/);
                 const filename = pathParts[pathParts.length - 1];
-                const videoUrl = sessionId
+                const videoUrl = agentId
+                    ? `${RAG_API_URL}/api/rag/video/agent/${agentId}/${filename}`
+                    : sessionId
                     ? `${RAG_API_URL}/api/rag/video/${sessionId}/${filename}`
                     : `${RAG_API_URL}/api/rag/video/default/${filename}`;
                 window.open(videoUrl, '_blank');

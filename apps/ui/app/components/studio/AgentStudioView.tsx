@@ -13,6 +13,8 @@ import { useAgents, useDeleteAgent } from "@/lib/hooks/use-agents";
 import { useUser } from "@clerk/nextjs";
 import type { AgentInfo } from "@/lib/api/agent-factory";
 import EditAgentModal from "./EditAgentModal";
+import AgentFeaturesView from "./AgentFeaturesView";
+import { useAgentDocuments } from "@/lib/hooks/use-agent-documents";
 
 interface AgentStudioViewProps {
     selectedAgentId?: string | null;
@@ -20,6 +22,10 @@ interface AgentStudioViewProps {
     onAgentEdit?: (agentId: string) => void;
     onAgentDelete?: (agentId: string) => void;
     isCollapsed?: boolean;
+    onItemClick?: (label: string) => void;
+    onNoteClick?: (viewName: string) => void;
+    pendingGenerationLabel?: string;
+    sessionDocumentsCount?: number; // For features when no agent is selected
 }
 
 const AgentStudioView: FC<AgentStudioViewProps> = ({
@@ -28,6 +34,10 @@ const AgentStudioView: FC<AgentStudioViewProps> = ({
     onAgentEdit: _onAgentEdit, // Not used - we use EditAgentModal directly
     onAgentDelete,
     isCollapsed = false,
+    onItemClick,
+    onNoteClick,
+    pendingGenerationLabel,
+    sessionDocumentsCount = 0,
 }) => {
     const { user } = useUser();
     const userId = user?.id;
@@ -39,6 +49,20 @@ const AgentStudioView: FC<AgentStudioViewProps> = ({
     const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const isHoveringCardRef = useRef<boolean>(false);
     const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+    const [activeTab, setActiveTab] = useState<"agents" | "features">("agents");
+
+    // Fetch agent documents to check if agent has knowledge base
+    const { data: agentDocuments = [] } = useAgentDocuments(selectedAgentId);
+    // Use agent documents if agent is selected, otherwise use session documents
+    const hasSources = selectedAgentId ? agentDocuments.length > 0 : sessionDocumentsCount > 0;
+
+    // Auto-switch to Features tab when agent with documents is selected
+    useEffect(() => {
+        if (selectedAgentId && hasSources && activeTab === "agents") {
+            // Only auto-switch if user hasn't manually selected a tab yet
+            // For now, let user manually switch to features tab
+        }
+    }, [selectedAgentId, hasSources, activeTab]);
 
     // Fetch agents using TanStack Query
     const { data: agentsData, isLoading, error, refetch } = useAgents(userId);
@@ -329,30 +353,55 @@ const AgentStudioView: FC<AgentStudioViewProps> = ({
 
     return (
         <div ref={containerRef} className="h-full flex flex-col relative">
-            {/* Header with selected agent info */}
-            <div className="px-3 py-2.5 border-b border-gray-100 shrink-0">
-                {selectedAgent ? (
-                    <div className="space-y-1.5">
-                        <div className="flex items-center gap-2">
-                            <h3 className="text-sm font-semibold text-gray-900 truncate">{selectedAgent.name}</h3>
-                            {selectedAgent.status === "active" && (
-                                <div className="w-2 h-2 bg-green-500 rounded-full shrink-0"></div>
+            {/* Header with tabs */}
+            <div className="border-b border-gray-100 shrink-0">
+                {/* Selected agent info */}
+                {selectedAgent && (
+                    <div className="px-3 py-2 border-b border-gray-50">
+                        <div className="space-y-1.5">
+                            <div className="flex items-center gap-2">
+                                <h3 className="text-sm font-semibold text-gray-900 truncate">{selectedAgent.name}</h3>
+                                {selectedAgent.status === "active" && (
+                                    <div className="w-2 h-2 bg-green-500 rounded-full shrink-0"></div>
+                                )}
+                            </div>
+                            {selectedAgent.description && (
+                                <p className="text-[10px] text-gray-600 line-clamp-2 leading-tight">{selectedAgent.description}</p>
                             )}
-                        </div>
-                        {selectedAgent.description && (
-                            <p className="text-[10px] text-gray-600 line-clamp-2 leading-tight">{selectedAgent.description}</p>
-                        )}
-                        <div className="flex items-center gap-3 text-xs text-gray-600">
-                            <span>{selectedAgent.tools_count} Tools</span>
-                            <span>•</span>
-                            <span>{selectedAgent.sub_agents_count} Sub-agents</span>
-                            <span>•</span>
-                            <span>{selectedAgent.execution_count} Runs</span>
+                            <div className="flex items-center gap-3 text-xs text-gray-600">
+                                <span>{selectedAgent.tools_count} Tools</span>
+                                <span>•</span>
+                                <span>{selectedAgent.sub_agents_count} Sub-agents</span>
+                                <span>•</span>
+                                <span>{selectedAgent.execution_count} Runs</span>
+                            </div>
                         </div>
                     </div>
-                ) : (
-                    <div className="text-xs text-gray-500">Select an agent to view details</div>
                 )}
+                
+                {/* Tabs */}
+                <div className="flex items-center gap-1 px-2">
+                    <button
+                        onClick={() => setActiveTab("agents")}
+                        className={`flex-1 px-3 py-2 text-xs font-medium transition-colors rounded-t-lg ${
+                            activeTab === "agents"
+                                ? "bg-white text-gray-900 border-t border-x border-gray-200"
+                                : "text-gray-500 hover:text-gray-700"
+                        }`}
+                    >
+                        Agents
+                    </button>
+                    <button
+                        onClick={() => setActiveTab("features")}
+                        className={`flex-1 px-3 py-2 text-xs font-medium transition-colors rounded-t-lg ${
+                            activeTab === "features"
+                                ? "bg-white text-gray-900 border-t border-x border-gray-200"
+                                : "text-gray-500 hover:text-gray-700"
+                        }`}
+                    >
+                        Features
+                    </button>
+                </div>
             </div>
 
             {/* Hover card view (shown on left when hovering in narrow mode) */}
@@ -400,35 +449,49 @@ const AgentStudioView: FC<AgentStudioViewProps> = ({
                 </div>
             )}
 
-            {/* Agent List - responsive: vertical list when narrow, 2 columns when wide */}
-            <div className="flex-1 overflow-y-auto p-2">
-                {agents.length === 0 ? (
-                    <div className="text-center py-8 space-y-2">
-                        <Bot size={32} className="text-gray-300 mx-auto" />
-                        <p className="text-xs text-gray-500">
-                            No agents created yet
-                        </p>
-                        <p className="text-[10px] text-gray-400">
-                            Create your first agent using the &quot;Create Agent&quot; option
-                        </p>
+            {/* Tab Content */}
+            <div className="flex-1 overflow-hidden">
+                {activeTab === "agents" ? (
+                    /* Agent List - responsive: vertical list when narrow, 2 columns when wide */
+                    <div className="h-full overflow-y-auto p-2">
+                        {agents.length === 0 ? (
+                            <div className="text-center py-8 space-y-2">
+                                <Bot size={32} className="text-gray-300 mx-auto" />
+                                <p className="text-xs text-gray-500">
+                                    No agents created yet
+                                </p>
+                                <p className="text-[10px] text-gray-400">
+                                    Create your first agent using the &quot;Create Agent&quot; option
+                                </p>
+                            </div>
+                        ) : (
+                            <div className={isNarrow ? "space-y-1.5" : "grid grid-cols-2 gap-2"}>
+                                {agents.map((agent) => (
+                                    <AgentCard
+                                        key={agent.agent_id}
+                                        agent={agent}
+                                        isSelected={selectedAgentId === agent.agent_id}
+                                        isNarrow={isNarrow}
+                                        onSelect={() => onAgentSelect?.(agent.agent_id)}
+                                        onEdit={() => setEditingAgentId(agent.agent_id)}
+                                        onDelete={() => handleDelete(agent)}
+                                        isDeleting={deleteMutation.isPending && selectedAgentId === agent.agent_id}
+                                        onHover={() => setHoveredAgentId(agent.agent_id)}
+                                        onHoverEnd={() => setHoveredAgentId(null)}
+                                    />
+                                ))}
+                            </div>
+                        )}
                     </div>
                 ) : (
-                    <div className={isNarrow ? "space-y-1.5" : "grid grid-cols-2 gap-2"}>
-                        {agents.map((agent) => (
-                            <AgentCard
-                                key={agent.agent_id}
-                                agent={agent}
-                                isSelected={selectedAgentId === agent.agent_id}
-                                isNarrow={isNarrow}
-                                onSelect={() => onAgentSelect?.(agent.agent_id)}
-                                onEdit={() => setEditingAgentId(agent.agent_id)}
-                                onDelete={() => handleDelete(agent)}
-                                isDeleting={deleteMutation.isPending && selectedAgentId === agent.agent_id}
-                                onHover={() => setHoveredAgentId(agent.agent_id)}
-                                onHoverEnd={() => setHoveredAgentId(null)}
-                            />
-                        ))}
-                    </div>
+                    /* Features View */
+                    <AgentFeaturesView
+                        hasSources={hasSources}
+                        agentId={selectedAgentId || undefined}
+                        onItemClick={onItemClick}
+                        pendingGenerationLabel={pendingGenerationLabel}
+                        onNoteClick={onNoteClick}
+                    />
                 )}
             </div>
             {/* Edit Agent Modal - rendered via portal to avoid overflow clipping */}

@@ -46,6 +46,7 @@ import {
     clearRAGDocuments,
     clearKnowledgeBase,
 } from "@/lib/api/rag";
+import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
 
 // Types for RAG integration
 interface Document {
@@ -190,6 +191,8 @@ function KnowledgePageContent({
     const [showCustomization, setShowCustomization] = useState(false);
     const [customizationType, setCustomizationType] = useState('');
     const [pendingGeneration, setPendingGeneration] = useState<string | undefined>(undefined);
+    const [audioConfig, setAudioConfig] = useState<any>(null);
+    const [videoConfig, setVideoConfig] = useState<any>(null);
 
     // Session State (NotebookLM-style persistence)
     const [persistenceEnabled, setPersistenceEnabled] = useState(false);
@@ -234,6 +237,9 @@ function KnowledgePageContent({
 
     // Agent  selection state for Studio panel
     const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+    
+    // Agent document upload hook
+    const uploadAgentDocumentMutation = useUploadAgentDocument();
 
     // Reset role when switching to a normal session (not UUID)
     // DO NOT clear messages here - let loadSession handle loading messages from DB
@@ -428,6 +434,59 @@ function KnowledgePageContent({
 
     // File upload handler - now includes session ID for persistence
     const handleFileUpload = async (files: File[]) => {
+        // If in agents mode and an agent is selected, upload to agent instead of session
+        // If no agent is selected in agents mode, upload to session (default behavior)
+        if (sidebarMode === "agents" && selectedAgentId) {
+            console.log('[page.tsx] Uploading to agent:', selectedAgentId);
+            const newProgress: UploadProgress[] = files.map((f) => ({
+                filename: f.name,
+                progress: 0,
+                status: "uploading" as const,
+            }));
+            setUploadProgress((prev) => [...prev, ...newProgress]);
+
+            const uploadPromises = files.map(async (file) => {
+                try {
+                    setUploadProgress((prev) =>
+                        prev.map((p) =>
+                            p.filename === file.name ? { ...p, progress: 50, status: "processing" as const } : p
+                        )
+                    );
+
+                    // Upload to agent's knowledge base
+                    const result = await uploadAgentDocumentMutation.mutateAsync({
+                        file,
+                        agentId: selectedAgentId,
+                    });
+
+                    if (result.success) {
+                        setUploadProgress((prev) =>
+                            prev.map((p) =>
+                                p.filename === file.name
+                                    ? { ...p, progress: 100, status: "done" as const, chunks: result.chunks_created }
+                                    : p
+                            )
+                        );
+                        // Note: Documents will be refetched automatically via useAgentDocuments hook
+                        console.log('[page.tsx] Document uploaded to agent:', result.document_id);
+                    }
+                } catch (error: any) {
+                    console.error("Upload error:", error);
+                    setUploadProgress((prev) =>
+                        prev.map((p) =>
+                            p.filename === file.name
+                                ? { ...p, status: "error" as const, error: error.message || "Upload failed" }
+                                : p
+                        )
+                    );
+                }
+            });
+
+            await Promise.all(uploadPromises);
+            return;
+        }
+
+        // Original session-based upload (for sources mode)
         // Ensure we have a session ID
         let sessionId = currentSessionId;
         if (!sessionId) {
@@ -927,19 +986,73 @@ function KnowledgePageContent({
 
     // Studio item click handler
     const handleItemClickFromStudio = (label: string) => {
-        if (label === 'Mind Map' || label === 'Reports') {
+        console.log('[page.tsx] handleItemClickFromStudio called with label:', label);
+        
+        if (label === 'Mind Map') {
+            // For Mind Map, open directly (no customization needed)
+            console.log('[page.tsx] Opening Architecture modal');
+            setShowArchitecture(true);
+            return;
+        }
+        if (label === 'Reports') {
             handleGenerateContent({}, label);
             return;
         }
+        console.log('[page.tsx] Opening customization modal for:', label);
         setCustomizationType(label);
         setShowCustomization(true);
     };
 
     const handleGenerateContent = (config: any, label?: string) => {
         const generationLabel = label || customizationType;
-        console.log('Generating with config:', config, 'for:', generationLabel);
+        console.log('[page.tsx] Generating with config:', config, 'for:', generationLabel);
         setPendingGeneration(generationLabel);
         setShowCustomization(false);
+        
+        // Store config for Audio/Video and open their views
+        if (generationLabel === 'Audio Overview') {
+            // Convert config format from customization modal to AudioView format
+            const formatMap: Record<string, string> = {
+                'Deep Dive': 'deep_dive',
+                'Brief': 'brief',
+                'Critique': 'critique',
+                'Debate': 'debate',
+            };
+            const languageMap: Record<string, string> = {
+                'English': 'en-US',
+                'Spanish': 'es-ES',
+                'French': 'fr-FR',
+            };
+            const audioConfigFormatted = {
+                format: formatMap[config.format] || config.format?.toLowerCase().replace(' ', '_') || 'deep_dive',
+                language: languageMap[config.language] || config.language || 'en-US',
+                length: config.length?.toLowerCase() || 'default',
+                custom_topic: config.topic || undefined,
+            };
+            setAudioConfig(audioConfigFormatted);
+            setTimeout(() => {
+                console.log('[page.tsx] Opening Audio view with config:', audioConfigFormatted);
+                setShowAudio(true);
+            }, 300);
+        } else if (generationLabel === 'Video Overview') {
+            // Convert config format from customization modal to VideoView format
+            const detailMap: Record<string, string> = {
+                'Concise': 'concise',
+                'Standard': 'standard',
+                'Detailed': 'detailed',
+            };
+            const videoConfigFormatted = {
+                orientation: config.orientation?.toLowerCase() || 'landscape',
+                detail_level: detailMap[config.detail] || config.detail?.toLowerCase() || 'standard',
+                custom_focus: config.topic || undefined,
+            };
+            setVideoConfig(videoConfigFormatted);
+            setTimeout(() => {
+                console.log('[page.tsx] Opening Video view with config:', videoConfigFormatted);
+                setShowVideo(true);
+            }, 300);
+        }
+        
         setTimeout(() => setPendingGeneration(undefined), 100);
     };
 
@@ -1667,6 +1780,19 @@ function KnowledgePageContent({
                             onAgentSelect={handleAgentSelect}
                             onAgentEdit={handleAgentEdit}
                             onAgentDelete={handleAgentDelete}
+                            sessionDocumentsCount={documents.length}
+                            agentFeaturesOnItemClick={handleItemClickFromStudio}
+                            agentFeaturesOnNoteClick={(viewName: string) => {
+                                if (viewName === 'Architecture') setShowArchitecture(true);
+                                if (viewName === 'Flashcards') setShowFlashcards(true);
+                                if (viewName === 'Report') setShowReport(true);
+                                if (viewName === 'Quiz') setShowQuiz(true);
+                                if (viewName === 'Audio') setShowAudio(true);
+                                if (viewName === 'Video') setShowVideo(true);
+                                if (viewName === 'Infographic') setShowInfographic(true);
+                                if (viewName === 'Slide Deck') setShowSlideDeck(true);
+                            }}
+                            agentFeaturesPendingGeneration={pendingGeneration}
                         />
                     </div>
                 </div>
@@ -1676,6 +1802,7 @@ function KnowledgePageContent({
             {showArchitecture && (
                 <ArchitectureView
                     onClose={() => setShowArchitecture(false)}
+                    agentId={sidebarMode === "agents" ? selectedAgentId || undefined : undefined}
                     onNodeClick={(nodeId: string, nodeData: any) => {
                         // Send a contextual query to chat about the clicked node
                         const nodeLabel = nodeData?.label || nodeId;
@@ -1727,11 +1854,25 @@ function KnowledgePageContent({
             )}
 
             {showAudio && (
-                <AudioView onClose={() => setShowAudio(false)} />
+                <AudioView 
+                    onClose={() => {
+                        setShowAudio(false);
+                        setAudioConfig(null);
+                    }}
+                    agentId={sidebarMode === "agents" && selectedAgentId ? selectedAgentId : undefined}
+                    config={audioConfig}
+                />
             )}
 
             {showVideo && (
-                <VideoView onClose={() => setShowVideo(false)} />
+                <VideoView 
+                    onClose={() => {
+                        setShowVideo(false);
+                        setVideoConfig(null);
+                    }}
+                    agentId={sidebarMode === "agents" && selectedAgentId ? selectedAgentId : undefined}
+                    config={videoConfig}
+                />
             )}
 
             {showInfographic && (

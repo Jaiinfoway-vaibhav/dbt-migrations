@@ -123,6 +123,7 @@ interface ArchitectureViewProps {
     isModal?: boolean;
     onNodeClick?: (nodeId: string, nodeData: any) => void;
     graphData?: KnowledgeGraphData | null;
+    agentId?: string;
 }
 
 const ArchitectureView: React.FC<ArchitectureViewProps> = ({
@@ -131,6 +132,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     isModal = true,
     onNodeClick,
     graphData: externalGraphData,
+    agentId,
 }) => {
     const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['root']));
     const [graphData, setGraphData] = useState<KnowledgeGraphData | null>(externalGraphData || null);
@@ -146,7 +148,10 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             const response = await fetch(`${RAG_API_URL}/api/rag/knowledge-graph`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ max_nodes: 25 }),
+                body: JSON.stringify({ 
+                    max_nodes: 25,
+                    ...(agentId ? { agent_id: agentId } : {})
+                }),
             });
 
             if (!response.ok) {
@@ -170,12 +175,12 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         }
     }, []);
 
-    // Fetch data on mount if not provided externally
+    // Fetch data on mount if not provided externally, or when agentId changes
     useEffect(() => {
         if (!externalGraphData) {
             fetchKnowledgeGraph();
         }
-    }, [externalGraphData, fetchKnowledgeGraph]);
+    }, [externalGraphData, fetchKnowledgeGraph, agentId]);
 
     // Update when external data changes
     useEffect(() => {

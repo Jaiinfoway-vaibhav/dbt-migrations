@@ -1639,7 +1639,7 @@ Answer:"""),
         return stats
 
     async def get_knowledge_graph(
-        self, session_id: Optional[str] = None, limit: int = 100
+        self, session_id: Optional[str] = None, agent_id: Optional[str] = None, limit: int = 100
     ) -> Dict[str, Any]:
         """Get knowledge graph data for visualization."""
         await self._init_knowledge_graph()
@@ -1647,6 +1647,8 @@ Answer:"""),
         if not self._neo4j_store or not self._neo4j_store.is_available:
             return {"nodes": [], "edges": [], "error": "Neo4j not available"}
 
+        # For now, pass session_id to Neo4j. In the future, we may need to filter by agent_id
+        # The agent_id filtering will be handled at the document level via vector store isolation
         return await self._neo4j_store.get_knowledge_graph(session_id, limit)
 
     async def search_entities(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:

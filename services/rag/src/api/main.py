@@ -619,6 +619,7 @@ class DocumentSummaryRequest(BaseModel):
 class KnowledgeGraphRequest(BaseModel):
     """Request for generating knowledge graph."""
     session_id: Optional[str] = None
+    agent_id: Optional[str] = None
     max_nodes: int = 50  # Increased for more detailed graph
     include_relationships: bool = True
     depth: int = 4  # Tree depth (levels)
@@ -721,6 +722,7 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
         # Try Neo4j-based graph first - this will initialize Neo4j if needed
         neo4j_graph = await pipeline.get_knowledge_graph(
             session_id=request.session_id,
+            agent_id=request.agent_id,
             limit=request.max_nodes,
         )
 
@@ -919,9 +921,16 @@ async def _generate_basic_knowledge_graph(request: KnowledgeGraphRequest):
     """
     try:
         # Search for representative content with broad query
+        # Use agent_id filter if provided to ensure agent-specific isolation
+        filters = {}
+        if request.agent_id:
+            filters["agent_id"] = request.agent_id
+        
         search_results = await pipeline.search(
             query="main topics concepts themes summary key points sections",
             top_k=100,  # Get more chunks for better coverage
+            filters=filters if filters else None,
+            agent_id=request.agent_id,
         )
 
         if not search_results:
@@ -1282,6 +1291,7 @@ def _extract_details(text: str, max_details: int = 3) -> List[str]:
 class AudioGenerationRequest(BaseModel):
     """Request for audio overview generation."""
     session_id: Optional[str] = None
+    agent_id: Optional[str] = None
     format: str = "deep_dive"  # deep_dive, brief, critique, debate
     language: str = "en-US"
     length: str = "default"  # short, default, long
@@ -1291,6 +1301,7 @@ class AudioGenerationRequest(BaseModel):
 class VideoGenerationRequest(BaseModel):
     """Request for video overview generation."""
     session_id: Optional[str] = None
+    agent_id: Optional[str] = None
     orientation: str = "landscape"  # landscape, portrait, square
     detail_level: str = "standard"  # concise, standard, detailed
     include_audio: bool = True
@@ -1311,10 +1322,11 @@ async def generate_audio_overview(request: AudioGenerationRequest):
             AudioGenerator, AudioConfig, AudioFormat, AudioLength
         )
 
-        # Get document content
+        # Get document content - use agent_id for isolation
         search_results = await pipeline.search(
             query="main summary key points overview highlights",
             top_k=20,
+            agent_id=request.agent_id,
         )
 
         if not search_results:
@@ -1396,10 +1408,11 @@ async def generate_video_overview(request: VideoGenerationRequest):
             VideoGenerator, VideoConfig, VideoOrientation, VideoDetailLevel
         )
 
-        # Get document content
+        # Get document content - use agent_id for isolation
         search_results = await pipeline.search(
             query="main summary key points overview highlights",
             top_k=20,
+            agent_id=request.agent_id,
         )
 
         if not search_results:
