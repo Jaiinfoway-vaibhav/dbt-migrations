@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { format, parseISO, isValid } from 'date-fns';
 
 interface Activity {
   activity_type: string;
@@ -41,28 +42,39 @@ export function ActivityTimeline({ userId, days }: Props) {
         const grouped: Record<string, any> = {};
 
         activities.forEach((activity) => {
-          const date = new Date(activity.timestamp).toLocaleDateString();
+          try {
+            const parsedDate = parseISO(activity.timestamp);
+            if (!isValid(parsedDate)) {
+              console.warn('Invalid timestamp:', activity.timestamp);
+              return;
+            }
 
-          if (!grouped[date]) {
-            grouped[date] = {
-              date,
-              email: 0,
-              message: 0,
-              task: 0,
-              meeting: 0,
-              document: 0,
-            };
-          }
+            const dateKey = format(parsedDate, 'MMM d, yyyy');
 
-          const type = activity.activity_type;
-          if (type in grouped[date]) {
-            grouped[date][type]++;
+            if (!grouped[dateKey]) {
+              grouped[dateKey] = {
+                date: dateKey,
+                timestamp: parsedDate.getTime(), // For sorting
+                email: 0,
+                message: 0,
+                task: 0,
+                meeting: 0,
+                document: 0,
+              };
+            }
+
+            const type = activity.activity_type;
+            if (type in grouped[dateKey]) {
+              grouped[dateKey][type]++;
+            }
+          } catch (err) {
+            console.warn('Error parsing timestamp:', activity.timestamp, err);
           }
         });
 
-        // Convert to array and sort by date
+        // Convert to array and sort by timestamp
         const chartArray = Object.values(grouped).sort((a: any, b: any) =>
-          new Date(a.date).getTime() - new Date(b.date).getTime()
+          a.timestamp - b.timestamp
         );
 
         setChartData(chartArray);

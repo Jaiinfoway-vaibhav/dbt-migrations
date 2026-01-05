@@ -81,14 +81,15 @@ const Header = ({
                         Create notebook
                     </button>
 
-                    <button
+                    {/* My Day button - COMMENTED OUT - Now available in main dashboard */}
+                    {/* <button
                         onClick={onOpenBriefing}
                         className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl font-medium hover:from-amber-600 hover:to-orange-600 transition-all shadow-lg shadow-amber-500/20"
                         title="Daily Briefing - See your updates from all connected services"
                     >
                         <Sparkles size={18} />
                         <span className="text-sm">My Day</span>
-                    </button>
+                    </button> */}
 
                     <button
                         onClick={() => setShowIntegrations(true)}

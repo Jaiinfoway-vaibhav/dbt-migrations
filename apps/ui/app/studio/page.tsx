@@ -1962,8 +1962,8 @@ function KnowledgePageContent({
                 />
             )}
 
-            {/* Daily Briefing Sidebar */}
-            <AnimatePresence>
+            {/* Daily Briefing Sidebar - COMMENTED OUT - Now available in main dashboard */}
+            {/* <AnimatePresence>
                 {showDailyBriefing && (
                     <DailyBriefing
                         isOpen={showDailyBriefing}
@@ -1979,7 +1979,7 @@ function KnowledgePageContent({
                         }}
                     />
                 )}
-            </AnimatePresence>
+            </AnimatePresence> */}
         </div>
     );
 }
