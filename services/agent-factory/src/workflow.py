@@ -415,6 +415,8 @@ Return the complete modified plan as valid JSON."""
         self,
         workflow_id: str,
         user_id: str,
+        enable_citations: bool = False,
+        has_knowledge_base: bool = False,
     ) -> Dict[str, Any]:
         """
         Step 6: Create the agent after approval and credentials.
@@ -483,12 +485,33 @@ Return the complete modified plan as valid JSON."""
             )
 
             try:
+                # Get tools from plan
+                plan_tools = plan.get("tools", [])
+                
+                # Auto-add knowledge_search tool if knowledge base is configured
+                if has_knowledge_base:
+                    # Check if knowledge_search is already in tools
+                    has_knowledge_search = any(
+                        tool.get("name") == "knowledge_search" or tool.get("name") == "query_knowledge_base"
+                        for tool in plan_tools
+                    )
+                    
+                    if not has_knowledge_search:
+                        # Add knowledge_search as a custom tool
+                        plan_tools.append({
+                            "name": "knowledge_search",
+                            "type": "custom",
+                            "description": "Search the agent's knowledge base for relevant information",
+                            "justification": "Knowledge base is configured - agent needs knowledge_search tool",
+                        })
+                        logger.info(f"Auto-added knowledge_search tool for agent {agent_id} (knowledge base configured)")
+                
                 # Build agent configuration
                 agent_config = {
                     "agent_id": agent_id,
                     "name": plan.get("name", "Dynamic Agent"),
                     "description": plan.get("description", ""),
-                    "system_prompt": self._generate_system_prompt(plan),
+                    "system_prompt": self._generate_system_prompt(plan, has_knowledge_base=has_knowledge_base),
                     "trust_level": plan.get("trust_level", "basic"),
                     "capabilities": plan.get("capabilities", []),
                     "llm_config": {
@@ -497,7 +520,7 @@ Return the complete modified plan as valid JSON."""
                         "temperature": 0.7,
                         "max_tokens": 4096,
                     },
-                    "tools": plan.get("tools", []),
+                    "tools": plan_tools,
                     "sub_agents": plan.get("sub_agents", []),
                     "memory": {
                         "enable_memory": False,
@@ -527,6 +550,10 @@ Return the complete modified plan as valid JSON."""
                     llm_max_tokens=4096,
                     created_by=user_id,
                     workflow_id=workflow_id,
+                    metadata={
+                        "enable_citations": enable_citations,
+                        "has_knowledge_base": has_knowledge_base,
+                    },
                 )
 
                 # Store skills (extract from plan if any)
@@ -595,7 +622,7 @@ Return the complete modified plan as valid JSON."""
                 )
                 raise
 
-    def _generate_system_prompt(self, plan: Dict[str, Any]) -> str:
+    def _generate_system_prompt(self, plan: Dict[str, Any], has_knowledge_base: bool = False) -> str:
         """Generate system prompt from plan."""
         name = plan.get("name", "Dynamic Agent")
         description = plan.get("description", "")
@@ -608,6 +635,38 @@ Return the complete modified plan as valid JSON."""
             for t in tools
         ])
 
+        # Add knowledge base instructions if KB is configured
+        knowledge_base_instructions = ""
+        if has_knowledge_base:
+            knowledge_base_instructions = """
+
+## Knowledge Base Usage
+
+You have access to a knowledge base containing documents and information specific to this agent.
+
+**CRITICAL: When to use knowledge_search:**
+- When the user asks questions that might be answered by documents in your knowledge base
+- When you need to find specific information, facts, or details
+- When the user references documents, files, or information that should be in your knowledge base
+- When you're unsure about something and need to search for relevant context
+
+**How to use knowledge_search:**
+1. **ALWAYS search first** when a question could be answered by your knowledge base
+2. Use specific, targeted queries (e.g., "Q4 financial report" not just "report")
+3. Review the search results before responding
+4. Cite sources when providing information from the knowledge base
+5. If knowledge_search returns relevant results, use that information in your response
+6. If no results are found, you can proceed with your general knowledge, but mention that the knowledge base didn't contain relevant information
+
+**Example workflow:**
+User: "What does the Q4 report say about revenue?"
+→ Step 1: Call knowledge_search("Q4 report revenue")
+→ Step 2: Review the results
+→ Step 3: Synthesize the information and provide answer with citations
+
+Remember: Your knowledge base is your primary source of information. Use it intelligently and proactively.
+"""
+
         return f"""You are {name}, an AI agent created to help with specific tasks.
 
 Description: {description}
@@ -617,12 +676,14 @@ Available Tools:
 
 Your Trust Level: {trust_level}
 Your Capabilities: {', '.join(capabilities)}
+{knowledge_base_instructions}
 
 Instructions:
 1. Use your tools effectively to accomplish tasks
 2. Always explain your reasoning
 3. Respect your trust level - don't attempt actions beyond your authorization
 4. Provide clear, structured responses
+5. When knowledge base is available, prioritize searching it before using general knowledge
 
 Remember: You were created to help with specific tasks. Focus on your strengths and use your tools effectively.
 """

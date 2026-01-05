@@ -157,6 +157,7 @@ class QueryRequest(BaseModel):
     top_k: Optional[int] = 5
     filters: Optional[Dict[str, Any]] = None
     skip_llm: Optional[bool] = False  # Skip LLM synthesis, return raw sources only
+    agent_id: Optional[str] = None  # Agent ID for isolated RAG collection
 
 
 class ChatRequest(BaseModel):
@@ -281,11 +282,13 @@ async def upload_document(
         if agent_id:
             metadata["agent_id"] = agent_id
         
+        # Use agent-specific collection if agent_id is provided
         result = await pipeline.ingest_document(
             content=content,
             filename=filename,
             document_id=final_document_id,  # Use the same document_id
             metadata=metadata if metadata else None,
+            agent_id=agent_id,  # Pass agent_id for collection isolation
         )
 
         # Update document status after processing
@@ -375,7 +378,11 @@ async def upload_multiple_documents(
 
 @app.post("/api/rag/query")
 async def query_knowledge_base(request: QueryRequest):
-    """Query the knowledge base with RAG (semantic search + LLM generation)."""
+    """Query the knowledge base with RAG (semantic search + LLM generation).
+    
+    If agent_id is provided, queries the agent-specific isolated collection.
+    Otherwise, queries the default collection.
+    """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
@@ -385,6 +392,7 @@ async def query_knowledge_base(request: QueryRequest):
             top_k=request.top_k,
             filters=request.filters,
             skip_llm=request.skip_llm or False,
+            agent_id=request.agent_id,  # Pass agent_id for collection isolation
         )
 
         return {
@@ -403,7 +411,11 @@ async def query_knowledge_base(request: QueryRequest):
 
 @app.post("/api/rag/search")
 async def search_documents(request: QueryRequest):
-    """Semantic search without LLM generation."""
+    """Semantic search without LLM generation.
+    
+    If agent_id is provided, searches the agent-specific isolated collection.
+    Otherwise, searches the default collection.
+    """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
@@ -414,6 +426,7 @@ async def search_documents(request: QueryRequest):
             query=request.query,
             top_k=request.top_k,
             filters=request.filters,
+            agent_id=request.agent_id,  # Pass agent_id for collection isolation
         )
 
         return {

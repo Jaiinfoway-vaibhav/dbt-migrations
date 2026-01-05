@@ -78,6 +78,7 @@ from .models import (
     AgentExecutionResult,
     Comment,
     ProcessCommentsRequest,
+    CreateAgentFromWorkflowRequest,
 )
 from .storage import list_user_agents, update_agent_last_used
 from .agent_loader import load_agent_from_db, get_agent_summary
@@ -950,6 +951,16 @@ class ConnectionMapping(BaseModel):
     nango_connection_id: str
 
 
+class PolicyConfigRequest(BaseModel):
+    """Policy and compliance configuration for an agent."""
+    enable_compliance: bool = Field(default=False, description="Enable compliance checking")
+    strict_mode: bool = Field(default=False, description="Strict mode: automatically modify non-compliant responses")
+    log_violations: bool = Field(default=True, description="Log all compliance violations")
+    enable_audit_logging: bool = Field(default=False, description="Enable detailed audit logging")
+    compliance_level: str = Field(default="basic", description="Compliance level: basic, standard, strict, custom")
+    custom_policies: Optional[List[Dict[str, Any]]] = Field(default=[], description="Custom policy definitions")
+
+
 class CreateDirectAgentRequest(BaseModel):
     """Direct agent creation request with selected tools."""
     name: str
@@ -957,6 +968,8 @@ class CreateDirectAgentRequest(BaseModel):
     system_prompt: str
     input_placeholder: Optional[str] = Field(default=None, description="Placeholder text for input field")
     conversation_starter: Optional[str] = Field(default=None, description="Suggested first message for users")
+    enable_citations: Optional[bool] = Field(default=False, description="Enable source citations in agent responses")
+    policy_config: Optional[PolicyConfigRequest] = Field(default=None, description="Policy and compliance configuration")
     llm_config: Dict[str, Any] = Field(default_factory=lambda: {
         "provider": "openrouter",
         "model": "anthropic/claude-sonnet-4",
@@ -1025,18 +1038,67 @@ async def create_agent_direct(
                 "type": "custom",
             })
         
+        # Check if knowledge base is configured (knowledge_search in custom_tools)
+        has_knowledge_base = "knowledge_search" in (request.custom_tools or [])
+        
+        # Enhance system prompt if knowledge base is configured
+        system_prompt = request.system_prompt
+        if has_knowledge_base and system_prompt:
+            knowledge_base_instructions = """
+
+## Knowledge Base Usage
+
+You have access to a knowledge base containing documents and information specific to this agent.
+
+**CRITICAL: When to use knowledge_search:**
+- When the user asks questions that might be answered by documents in your knowledge base
+- When you need to find specific information, facts, or details
+- When the user references documents, files, or information that should be in your knowledge base
+- When you're unsure about something and need to search for relevant context
+
+**How to use knowledge_search:**
+1. **ALWAYS search first** when a question could be answered by your knowledge base
+2. Use specific, targeted queries (e.g., "Q4 financial report" not just "report")
+3. Review the search results before responding
+4. Cite sources when providing information from the knowledge base
+5. If knowledge_search returns relevant results, use that information in your response
+6. If no results are found, you can proceed with your general knowledge, but mention that the knowledge base didn't contain relevant information
+
+**Example workflow:**
+User: "What does the Q4 report say about revenue?"
+→ Step 1: Call knowledge_search("Q4 report revenue")
+→ Step 2: Review the results
+→ Step 3: Synthesize the information and provide answer with citations
+
+Remember: Your knowledge base is your primary source of information. Use it intelligently and proactively.
+"""
+            # Append knowledge base instructions if not already present
+            if "Knowledge Base Usage" not in system_prompt:
+                system_prompt = system_prompt + knowledge_base_instructions
+        
         # Build agent configuration
         agent_id = str(uuid4())
         agent_config = {
             "agent_id": agent_id,
             "name": request.name,
             "description": request.description,
-            "system_prompt": request.system_prompt,
+            "system_prompt": system_prompt,
             "llm_config": request.llm_config,
             "tools": tools_config,
             "sub_agents": request.sub_agents or [],
             "memory": request.memory or {"enable_memory": False},
         }
+        
+        # Add policy config to agent_config for factory to use during creation
+        if request.policy_config:
+            agent_config["policy_config"] = {
+                "enable_compliance": request.policy_config.enable_compliance,
+                "strict_mode": request.policy_config.strict_mode,
+                "log_violations": request.policy_config.log_violations,
+                "enable_audit_logging": request.policy_config.enable_audit_logging,
+                "compliance_level": request.policy_config.compliance_level,
+                "custom_policies": request.policy_config.custom_policies or [],
+            }
         
         # Create the agent
         creation_result = await factory.create_agent(agent_config, user_id)
@@ -1074,6 +1136,16 @@ async def create_agent_direct(
                 "sub_agents_count": len(request.sub_agents or []),
                 "input_placeholder": request.input_placeholder,
                 "conversation_starter": request.conversation_starter,
+                "enable_citations": request.enable_citations or False,
+                "has_knowledge_base": has_knowledge_base,
+                **({"policy_config": {
+                    "enable_compliance": request.policy_config.enable_compliance,
+                    "strict_mode": request.policy_config.strict_mode,
+                    "log_violations": request.policy_config.log_violations,
+                    "enable_audit_logging": request.policy_config.enable_audit_logging,
+                    "compliance_level": request.policy_config.compliance_level,
+                    "custom_policies": request.policy_config.custom_policies or [],
+                }} if request.policy_config else {}),
             },
         )
         
@@ -1279,6 +1351,7 @@ async def provide_credentials(
 @app.post("/api/workflows/{workflow_id}/create-agent", response_model=CreateAgentResponse)
 async def create_agent_from_workflow(
     workflow_id: str,
+    request: Optional[CreateAgentFromWorkflowRequest] = None,
     user_id: str = Depends(get_current_user),
 ):
     """
@@ -1286,9 +1359,13 @@ async def create_agent_from_workflow(
     OR reuse existing similar agent with user's credentials.
     """
     try:
+        enable_citations = request.enable_citations if request and hasattr(request, 'enable_citations') else False
+        has_knowledge_base = request.has_knowledge_base if request and hasattr(request, 'has_knowledge_base') else False
         result = await workflow.step6_create_agent(
             workflow_id=workflow_id,
             user_id=user_id,
+            enable_citations=enable_citations,
+            has_knowledge_base=has_knowledge_base,
         )
 
         # If agent was reused, get agent info

@@ -95,6 +95,14 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                         logger.info(f"Successfully loaded agent config for {agent_id}: {agent_config.get('name', 'Unknown')}")
                         logger.info(f"Agent config has {len(agent_config.get('tools', []))} tools configured")
                         
+                        # Check if citations are enabled for this agent
+                        metadata = agent_config.get("metadata", {})
+                        if isinstance(metadata, str):
+                            import json
+                            metadata = json.loads(metadata)
+                        enable_citations = metadata.get("enable_citations", False)
+                        logger.info(f"Agent {agent_id} citations enabled: {enable_citations}")
+                        
                         # Ensure agent_id is in config (required by factory)
                         if "agent_id" not in agent_config:
                             agent_config["agent_id"] = agent_id
@@ -144,6 +152,28 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             else:
                                 response_content = str(agent_result_dict)
                             
+                            # Extract sources if available and citations are enabled
+                            sources = None
+                            if enable_citations and isinstance(agent_result_dict, dict):
+                                # Check for sources in various possible locations
+                                sources = agent_result_dict.get("sources") or agent_result_dict.get("metadata", {}).get("sources")
+                                if not sources and isinstance(agent_result_dict.get("metadata"), dict):
+                                    sources = agent_result_dict["metadata"].get("sources")
+                            
+                            # Build metadata
+                            response_metadata = {
+                                "agent_id": agent_id,
+                                "agent_type": "dynamic-agent",
+                                "agent_name": agent_config.get("name", "Unknown"),
+                                "input_length": len(message.content),
+                                "response_length": len(response_content),
+                            }
+                            
+                            # Include sources in metadata if citations are enabled and sources exist
+                            if enable_citations and sources:
+                                response_metadata["sources"] = sources
+                                logger.info(f"Including {len(sources)} sources in response (citations enabled)")
+                            
                             # TODO: Update agent last used timestamp
                             # This can be done via a background task or separate endpoint
                             
@@ -154,13 +184,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 session_id=message.session_id,
                                 message_id=str(uuid4()),
                                 timestamp=datetime.utcnow(),
-                                metadata={
-                                    "agent_id": agent_id,
-                                    "agent_type": "dynamic-agent",
-                                    "agent_name": agent_config.get("name", "Unknown"),
-                                    "input_length": len(message.content),
-                                    "response_length": len(response_content),
-                                },
+                                metadata=response_metadata,
                             )
                         except ImportError as e:
                             logger.error(f"Failed to import DeepAgentFactory: {e}")

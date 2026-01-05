@@ -1,4 +1,4 @@
-import { PanelRight, PanelRightClose, Settings } from "lucide-react";
+import { PanelRight, PanelRightClose, Settings, Shield } from "lucide-react";
 import { FC, useState, useEffect } from "react";
 import { SelectedTool } from "../AgentBuilderExplorer";
 import { useUser } from "@clerk/nextjs";
@@ -9,6 +9,7 @@ import SelectedSubagentsSummary from "./SelectedSubagentsSummary";
 import OAuthConnectionsSection from "./OAuthConnectionsSection";
 import KnowledgeBaseSection from "./KnowledgeBaseSection";
 import CreateAgentButton from "./CreateAgentButton";
+import PolicyConfiguration, { PolicyConfig } from "./PolicyConfiguration";
 
 // Agent Builder Configuration Panel
 interface AgentBuilderConfigPanelProps {
@@ -76,7 +77,20 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     const [conversationStarter, setConversationStarter] = useState("");
     const [llmProvider, setLlmProvider] = useState<"openrouter" | "openai" | "anthropic">("openrouter");
     const [llmModel, setLlmModel] = useState("anthropic/claude-sonnet-4");
+    const [enableCitations, setEnableCitations] = useState(false);
     const [isCreating, setIsCreating] = useState(false);
+    const [activeTab, setActiveTab] = useState<"configuration" | "policy">("configuration");
+    
+    // Policy configuration state
+    const [policyConfig, setPolicyConfig] = useState<PolicyConfig>({
+        enableCompliance: false,
+        strictMode: false,
+        logViolations: true,
+        enableAuditLogging: false,
+        prohibitedTerms: [],
+        customPolicies: [],
+        complianceLevel: "basic",
+    });
     
     // Connection mappings: maps MCP server name to selected connection ID
     const [connectionMappings, setConnectionMappings] = useState<Record<string, string>>({});
@@ -169,80 +183,125 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     // Show agent configuration (default view)
     return (
         <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
-            <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
-                <div className="flex items-center gap-2">
-                    <Settings size={18} className="text-indigo-600" />
-                    <span className="font-semibold text-gray-700 truncate">Agent Configuration</span>
+            {/* Header with Tabs */}
+            <div className="shrink-0">
+                <div className="flex items-center justify-between p-4 border-b border-gray-100">
+                    <div className="flex items-center gap-2">
+                        <Settings size={18} className="text-indigo-600" />
+                        <span className="font-semibold text-gray-700 truncate">Agent Settings</span>
+                    </div>
+                    <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                        <PanelRightClose size={18} />
+                    </button>
                 </div>
-                <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
-                    <PanelRightClose size={18} />
-                </button>
+                
+                {/* Tab Navigation */}
+                <div className="flex border-b border-gray-200">
+                    <button
+                        onClick={() => setActiveTab("configuration")}
+                        className={`flex-1 px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
+                            activeTab === "configuration"
+                                ? "border-indigo-600 text-indigo-600 bg-indigo-50/50"
+                                : "border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                        }`}
+                    >
+                        <div className="flex items-center justify-center gap-2">
+                            <Settings size={16} />
+                            <span>Configuration</span>
+                        </div>
+                    </button>
+                    <button
+                        onClick={() => setActiveTab("policy")}
+                        className={`flex-1 px-4 py-3 text-sm font-medium transition-colors border-b-2 ${
+                            activeTab === "policy"
+                                ? "border-indigo-600 text-indigo-600 bg-indigo-50/50"
+                                : "border-transparent text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                        }`}
+                    >
+                        <div className="flex items-center justify-center gap-2">
+                            <Shield size={16} />
+                            <span>Policy & Compliance</span>
+                        </div>
+                    </button>
+                </div>
             </div>
 
+            {/* Tab Content */}
             <div className="flex-1 overflow-y-auto p-6 min-h-0">
-                <div className="space-y-6">
-                    <AgentBasicForm
-                        agentName={agentName}
-                        agentDescription={agentDescription}
-                        systemPrompt={systemPrompt}
-                        inputPlaceholder={inputPlaceholder}
-                        conversationStarter={conversationStarter}
-                        llmProvider={llmProvider}
-                        llmModel={llmModel}
-                        onAgentNameChange={setAgentName}
-                        onAgentDescriptionChange={setAgentDescription}
-                        onSystemPromptChange={setSystemPrompt}
-                        onInputPlaceholderChange={setInputPlaceholder}
-                        onConversationStarterChange={setConversationStarter}
-                        onLlmProviderChange={setLlmProvider}
-                        onLlmModelChange={setLlmModel}
-                        modelOptions={MODEL_OPTIONS}
+                {activeTab === "configuration" ? (
+                    <div className="space-y-6">
+                        <AgentBasicForm
+                            agentName={agentName}
+                            agentDescription={agentDescription}
+                            systemPrompt={systemPrompt}
+                            inputPlaceholder={inputPlaceholder}
+                            conversationStarter={conversationStarter}
+                            enableCitations={enableCitations}
+                            llmProvider={llmProvider}
+                            llmModel={llmModel}
+                            onAgentNameChange={setAgentName}
+                            onAgentDescriptionChange={setAgentDescription}
+                            onSystemPromptChange={setSystemPrompt}
+                            onInputPlaceholderChange={setInputPlaceholder}
+                            onConversationStarterChange={setConversationStarter}
+                            onEnableCitationsChange={setEnableCitations}
+                            onLlmProviderChange={setLlmProvider}
+                            onLlmModelChange={setLlmModel}
+                            modelOptions={MODEL_OPTIONS}
+                        />
+
+                        <SelectedToolsSummary selectedTools={selectedTools} />
+
+                        <SelectedSubagentsSummary selectedSubagents={selectedSubagents} />
+
+                        <OAuthConnectionsSection
+                            selectedTools={selectedTools}
+                            selectedSubagents={selectedSubagents}
+                            connectionMappings={connectionMappings}
+                            onConnectionMappingsChange={setConnectionMappings}
+                        />
+
+                        <KnowledgeBaseSection
+                            createdAgentId={createdAgentId}
+                            selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
+                            onSelectedKnowledgeSourceToolsChange={setSelectedKnowledgeSourceTools}
+                            pendingFiles={pendingFiles}
+                            onPendingFilesChange={setPendingFiles}
+                        />
+
+                        <CreateAgentButton
+                            agentName={agentName}
+                            agentDescription={agentDescription}
+                            systemPrompt={systemPrompt}
+                            inputPlaceholder={inputPlaceholder}
+                            conversationStarter={conversationStarter}
+                            enableCitations={enableCitations}
+                            policyConfig={policyConfig}
+                            llmProvider={llmProvider}
+                            llmModel={llmModel}
+                            selectedTools={selectedTools}
+                            selectedSubagents={selectedSubagents}
+                            connectionMappings={connectionMappings}
+                            createdAgentId={createdAgentId}
+                            isCreating={isCreating}
+                            userId={user?.id}
+                            selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
+                            pendingFiles={pendingFiles}
+                            onAgentCreated={(agentId) => {
+                                setCreatedAgentId(agentId);
+                                onAgentCreated?.(agentId);
+                            }}
+                            onIsCreatingChange={setIsCreating}
+                            onCreatedAgentIdChange={setCreatedAgentId}
+                            onPendingFilesChange={setPendingFiles}
+                        />
+                    </div>
+                ) : (
+                    <PolicyConfiguration
+                        policyConfig={policyConfig}
+                        onPolicyConfigChange={setPolicyConfig}
                     />
-
-                    <SelectedToolsSummary selectedTools={selectedTools} />
-
-                    <SelectedSubagentsSummary selectedSubagents={selectedSubagents} />
-
-                    <OAuthConnectionsSection
-                        selectedTools={selectedTools}
-                        selectedSubagents={selectedSubagents}
-                        connectionMappings={connectionMappings}
-                        onConnectionMappingsChange={setConnectionMappings}
-                    />
-
-                    <KnowledgeBaseSection
-                        createdAgentId={createdAgentId}
-                        selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
-                        onSelectedKnowledgeSourceToolsChange={setSelectedKnowledgeSourceTools}
-                        pendingFiles={pendingFiles}
-                        onPendingFilesChange={setPendingFiles}
-                    />
-
-                    <CreateAgentButton
-                        agentName={agentName}
-                        agentDescription={agentDescription}
-                        systemPrompt={systemPrompt}
-                        inputPlaceholder={inputPlaceholder}
-                        conversationStarter={conversationStarter}
-                        llmProvider={llmProvider}
-                        llmModel={llmModel}
-                        selectedTools={selectedTools}
-                        selectedSubagents={selectedSubagents}
-                        connectionMappings={connectionMappings}
-                        createdAgentId={createdAgentId}
-                        isCreating={isCreating}
-                        userId={user?.id}
-                        selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
-                        pendingFiles={pendingFiles}
-                        onAgentCreated={(agentId) => {
-                            setCreatedAgentId(agentId);
-                            onAgentCreated?.(agentId);
-                        }}
-                        onIsCreatingChange={setIsCreating}
-                        onCreatedAgentIdChange={setCreatedAgentId}
-                        onPendingFilesChange={setPendingFiles}
-                    />
-                </div>
+                )}
             </div>
         </div>
     );

@@ -4,6 +4,7 @@ import { createAgentDirect } from "@/lib/api/agent-factory";
 import { getNangoProviderKey } from "@/lib/hooks/use-nango-connections";
 import { SelectedTool } from "../AgentBuilderExplorer";
 import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
+import { PolicyConfig } from "./PolicyConfiguration";
 
 interface Subagent {
     id: string;
@@ -19,6 +20,8 @@ interface CreateAgentButtonProps {
     systemPrompt: string;
     inputPlaceholder?: string;
     conversationStarter?: string;
+    enableCitations?: boolean;
+    policyConfig?: PolicyConfig;
     llmProvider: "openrouter" | "openai" | "anthropic";
     llmModel: string;
     selectedTools: SelectedTool[];
@@ -41,6 +44,8 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
     systemPrompt,
     inputPlaceholder = "",
     conversationStarter = "",
+    enableCitations = false,
+    policyConfig,
     llmProvider,
     llmModel,
     selectedTools,
@@ -134,6 +139,15 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
                     system_prompt: systemPrompt || `You are ${agentName}. ${agentDescription}`,
                     input_placeholder: inputPlaceholder || undefined,
                     conversation_starter: conversationStarter || undefined,
+                    enable_citations: enableCitations,
+                    policy_config: policyConfig ? {
+                        enable_compliance: policyConfig.enableCompliance,
+                        strict_mode: policyConfig.strictMode,
+                        log_violations: policyConfig.logViolations,
+                        enable_audit_logging: policyConfig.enableAuditLogging,
+                        compliance_level: policyConfig.complianceLevel,
+                        custom_policies: policyConfig.customPolicies,
+                    } : undefined,
                     llm_config: {
                         provider: llmProvider,
                         model: llmModel,

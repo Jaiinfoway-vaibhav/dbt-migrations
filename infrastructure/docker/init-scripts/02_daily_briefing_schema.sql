@@ -68,9 +68,9 @@ CREATE TABLE IF NOT EXISTS daily_briefings (
     UNIQUE(user_id, briefing_date)
 );
 
-CREATE INDEX idx_daily_briefings_user_date ON daily_briefings(user_id, briefing_date DESC);
-CREATE INDEX idx_daily_briefings_status ON daily_briefings(status);
-CREATE INDEX idx_daily_briefings_time_range ON daily_briefings(time_range_start, time_range_end);
+CREATE INDEX IF NOT EXISTS idx_daily_briefings_user_date ON daily_briefings(user_id, briefing_date DESC);
+CREATE INDEX IF NOT EXISTS idx_daily_briefings_status ON daily_briefings(status);
+CREATE INDEX IF NOT EXISTS idx_daily_briefings_time_range ON daily_briefings(time_range_start, time_range_end);
 
 -- ============================================
 -- Activity Stream
@@ -113,14 +113,14 @@ CREATE TABLE IF NOT EXISTS activity_stream (
     indexed_at TIMESTAMP WITH TIME ZONE
 );
 
-CREATE INDEX idx_activity_stream_user ON activity_stream(user_id);
-CREATE INDEX idx_activity_stream_timestamp ON activity_stream(user_id, timestamp DESC);
-CREATE INDEX idx_activity_stream_source ON activity_stream(source);
-CREATE INDEX idx_activity_stream_type ON activity_stream(activity_type);
-CREATE INDEX idx_activity_stream_priority ON activity_stream(priority);
-CREATE INDEX idx_activity_stream_category ON activity_stream(category);
-CREATE INDEX idx_activity_search ON activity_stream USING GIN(to_tsvector('english', searchable_content));
-CREATE INDEX idx_activity_entities ON activity_stream USING GIN(entities);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_user ON activity_stream(user_id);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_timestamp ON activity_stream(user_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_source ON activity_stream(source);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_type ON activity_stream(activity_type);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_priority ON activity_stream(priority);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_category ON activity_stream(category);
+CREATE INDEX IF NOT EXISTS idx_activity_search ON activity_stream USING GIN(to_tsvector('english', searchable_content));
+CREATE INDEX IF NOT EXISTS idx_activity_entities ON activity_stream USING GIN(entities);
 
 -- ============================================
 -- Enhanced Documents Table
@@ -177,9 +177,9 @@ CREATE TABLE IF NOT EXISTS entities (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
-CREATE INDEX idx_entities_type ON entities(entity_type);
-CREATE INDEX idx_entities_name ON entities(name);
-CREATE UNIQUE INDEX idx_entities_type_name ON entities(entity_type, name);
+CREATE INDEX IF NOT EXISTS idx_entities_type ON entities(entity_type);
+CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(name);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_entities_type_name ON entities(entity_type, name);
 
 -- ============================================
 -- Relationships
@@ -210,10 +210,10 @@ CREATE TABLE IF NOT EXISTS relationships (
     UNIQUE(source_entity_id, target_entity_id, relationship_type)
 );
 
-CREATE INDEX idx_relationships_source ON relationships(source_entity_id);
-CREATE INDEX idx_relationships_target ON relationships(target_entity_id);
-CREATE INDEX idx_relationships_type ON relationships(relationship_type);
-CREATE INDEX idx_relationships_strength ON relationships(strength DESC);
+CREATE INDEX IF NOT EXISTS idx_relationships_source ON relationships(source_entity_id);
+CREATE INDEX IF NOT EXISTS idx_relationships_target ON relationships(target_entity_id);
+CREATE INDEX IF NOT EXISTS idx_relationships_type ON relationships(relationship_type);
+CREATE INDEX IF NOT EXISTS idx_relationships_strength ON relationships(strength DESC);
 
 -- ============================================
 -- Insights Table
@@ -252,10 +252,10 @@ CREATE TABLE IF NOT EXISTS insights (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
-CREATE INDEX idx_insights_user ON insights(user_id);
-CREATE INDEX idx_insights_type ON insights(insight_type);
-CREATE INDEX idx_insights_status ON insights(status);
-CREATE INDEX idx_insights_generated ON insights(generated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_insights_user ON insights(user_id);
+CREATE INDEX IF NOT EXISTS idx_insights_type ON insights(insight_type);
+CREATE INDEX IF NOT EXISTS idx_insights_status ON insights(status);
+CREATE INDEX IF NOT EXISTS idx_insights_generated ON insights(generated_at DESC);
 
 -- ============================================
 -- Activity Attachments
@@ -283,8 +283,8 @@ CREATE TABLE IF NOT EXISTS activity_attachments (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
-CREATE INDEX idx_attachments_activity ON activity_attachments(activity_id);
-CREATE INDEX idx_attachments_document ON activity_attachments(document_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_activity ON activity_attachments(activity_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_document ON activity_attachments(document_id);
 
 -- ============================================
 -- Update Triggers

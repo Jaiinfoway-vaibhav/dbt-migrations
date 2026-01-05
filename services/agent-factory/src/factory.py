@@ -106,6 +106,12 @@ class DeepAgentFactory:
         sub_agents_config = agent_config.get("sub_agents", [])
         enable_memory = agent_config.get("memory", {}).get("enable_memory", False)
         memory_backend_type = agent_config.get("memory", {}).get("backend_type")
+        
+        # Extract policy config from agent_config (passed during creation)
+        policy_config = agent_config.get("policy_config", {})
+        if isinstance(policy_config, str):
+            import json
+            policy_config = json.loads(policy_config)
 
         # 1. Create LLM model
         model = await self._create_llm_model(llm_config)
@@ -113,7 +119,7 @@ class DeepAgentFactory:
         # 2. Build tools list (pass agent_id for connection mapping)
         tools = await self._build_tools_list(tools_config, user_id, agent_id)
 
-        # 3. Setup middleware
+        # 3. Setup middleware based on policy config
         middleware = []
         if MIDDLEWARE_AVAILABLE:
             try:
@@ -129,11 +135,18 @@ class DeepAgentFactory:
                     block_on_violation=True,
                     log_violations=True,
                 )
-                compliance = ComplianceMiddleware(
-                    strict_mode=True,
-                    log_violations=True,
-                )
-                middleware = [guardrails, compliance]
+                middleware.append(guardrails)
+                
+                # Add compliance middleware if enabled in policy config
+                if policy_config and policy_config.get("enable_compliance", False):
+                    compliance = ComplianceMiddleware(
+                        strict_mode=policy_config.get("strict_mode", False),
+                        log_violations=policy_config.get("log_violations", True),
+                    )
+                    middleware.append(compliance)
+                    logger.info(f"Compliance middleware enabled for agent {agent_id} (strict_mode={policy_config.get('strict_mode', False)})")
+                # Note: If compliance is disabled, we don't add compliance middleware
+                # Guardrails middleware is always added for basic safety
             except Exception as e:
                 logger.warning(f"Failed to setup middleware: {e}")
 

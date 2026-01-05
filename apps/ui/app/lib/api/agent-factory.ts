@@ -229,13 +229,22 @@ export async function provideCredentials(
  */
 export async function createAgentFromWorkflow(
     workflowId: string,
+    enableCitations?: boolean,
     userId?: string
 ): Promise<CreateAgentResponse> {
-    const config = userId ? {
-        params: { user_id: userId },
-        headers: { "X-User-ID": userId }
-    } : {};
-    const response = await agentFactoryClient.post(`/api/workflows/${workflowId}/create-agent`, {}, config);
+    const config: any = {
+        headers: {
+            "Content-Type": "application/json",
+        },
+    };
+    
+    if (userId) {
+        config.params = { user_id: userId };
+        config.headers["X-User-ID"] = userId;
+    }
+    
+    const requestBody = enableCitations !== undefined ? { enable_citations: enableCitations } : {};
+    const response = await agentFactoryClient.post(`/api/workflows/${workflowId}/create-agent`, requestBody, config);
     return response.data;
 }
 
@@ -320,12 +329,27 @@ export async function suggestTools(
 /**
  * Create agent directly from configuration
  */
+export interface PolicyConfigRequest {
+    enable_compliance: boolean;
+    strict_mode: boolean;
+    log_violations: boolean;
+    enable_audit_logging: boolean;
+    compliance_level: "basic" | "standard" | "strict" | "custom";
+    custom_policies?: Array<{
+        name: string;
+        description: string;
+        enabled: boolean;
+    }>;
+}
+
 export interface CreateDirectAgentRequest {
     name: string;
     description: string;
     system_prompt: string;
     input_placeholder?: string;
     conversation_starter?: string;
+    enable_citations?: boolean;
+    policy_config?: PolicyConfigRequest;
     llm_config: {
         provider: "openrouter" | "openai" | "anthropic";
         model: string;

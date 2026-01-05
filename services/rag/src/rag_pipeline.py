@@ -1169,6 +1169,9 @@ class IntelliBooksPipeline:
         self._neo4j_store = None
         self._entity_extractor = None
         self._neo4j_initialized = False
+        
+        # Cache for agent-specific vector stores (for isolation)
+        self._agent_vector_stores: Dict[str, Any] = {}
 
     @property
     def neo4j_store(self):
@@ -1278,14 +1281,77 @@ class IntelliBooksPipeline:
         except Exception as e:
             logger.error(f"Entity extraction failed for {filename}: {e}")
 
+    def _get_vector_store_for_agent(self, agent_id: Optional[str] = None):
+        """Get vector store for a specific agent (isolated collection).
+        
+        If agent_id is provided, returns an agent-specific vector store.
+        Otherwise, returns the default vector store.
+        
+        Args:
+            agent_id: Optional agent ID for isolated collection
+            
+        Returns:
+            Vector store instance (agent-specific or default)
+        """
+        if not agent_id:
+            return self.vector_store
+        
+        # Use cached agent-specific vector store if available
+        if agent_id in self._agent_vector_stores:
+            return self._agent_vector_stores[agent_id]
+        
+        # Create agent-specific collection name
+        agent_collection_name = f"agent_{agent_id}_knowledge"
+        
+        # Create new vector store with agent-specific collection
+        # Reuse the same config but with different collection name
+        from .vector_store import get_vector_store
+        
+        # Create a new config with agent-specific collection
+        agent_config = RAGConfig(
+            chroma_host=self.config.chroma_host,
+            chroma_port=self.config.chroma_port,
+            chroma_collection=agent_collection_name,  # Agent-specific collection
+            chroma_use_http=self.config.chroma_use_http,
+            chroma_persist_directory=self.config.chroma_persist_directory,
+            embedding_model=self.config.embedding_model,
+            embedding_dimension=self.config.embedding_dimension,
+            chunk_size=self.config.chunk_size,
+            chunk_overlap=self.config.chunk_overlap,
+            max_workers=self.config.max_workers,
+            batch_size=self.config.batch_size,
+            openrouter_api_key=self.config.openrouter_api_key,
+            openrouter_model=self.config.openrouter_model,
+            enable_knowledge_graph=self.config.enable_knowledge_graph,
+            neo4j_uri=self.config.neo4j_uri,
+            neo4j_user=self.config.neo4j_user,
+            neo4j_password=self.config.neo4j_password,
+            neo4j_database=self.config.neo4j_database,
+        )
+        
+        agent_vector_store = get_vector_store(agent_config)
+        self._agent_vector_stores[agent_id] = agent_vector_store
+        
+        logger.info(f"Created isolated RAG collection for agent: {agent_id} (collection: {agent_collection_name})")
+        return agent_vector_store
+
     async def ingest_document(
         self,
         content: bytes,
         filename: str,
         document_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None,
+        agent_id: Optional[str] = None,
     ) -> ProcessingResult:
-        """Ingest a single document."""
+        """Ingest a single document.
+        
+        Args:
+            content: Document content bytes
+            filename: Document filename
+            document_id: Optional document ID
+            metadata: Optional metadata dict
+            agent_id: Optional agent ID for isolated collection
+        """
         start_time = time.time()
 
         # Initialize knowledge graph if enabled (lazy init)
@@ -1297,8 +1363,11 @@ class IntelliBooksPipeline:
         if not result.success or not chunks:
             return result
 
+        # Use agent-specific vector store if agent_id is provided
+        vector_store = self._get_vector_store_for_agent(agent_id)
+        
         # Add to vector store
-        await self.vector_store.add_documents(chunks)
+        await vector_store.add_documents(chunks)
 
         # Extract entities and build knowledge graph (async, non-blocking)
         session_id = metadata.get("session_id") if metadata else None
@@ -1403,6 +1472,7 @@ class IntelliBooksPipeline:
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
         skip_llm: bool = False,
+        agent_id: Optional[str] = None,
     ) -> RAGResponse:
         """Query the knowledge base with RAG.
 
@@ -1413,11 +1483,15 @@ class IntelliBooksPipeline:
             skip_llm: If True, skip LLM answer generation and return raw sources only.
                      This is useful when the caller (e.g., Research agent) will use
                      their own LLM to synthesize the response.
+            agent_id: Optional agent ID for isolated collection
         """
         start_time = time.time()
 
+        # Use agent-specific vector store if agent_id is provided
+        vector_store = self._get_vector_store_for_agent(agent_id)
+        
         # Search for relevant documents
-        search_results = await self.vector_store.search(query, top_k, filters)
+        search_results = await vector_store.search(query, top_k, filters)
 
         if not search_results:
             return RAGResponse(
@@ -1519,9 +1593,19 @@ Answer:"""),
         query: str,
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
+        agent_id: Optional[str] = None,
     ) -> List[SearchResult]:
-        """Semantic search without LLM generation."""
-        return await self.vector_store.search(query, top_k, filters)
+        """Semantic search without LLM generation.
+        
+        Args:
+            query: The search query
+            top_k: Number of results to return
+            filters: Optional metadata filters
+            agent_id: Optional agent ID for isolated collection
+        """
+        # Use agent-specific vector store if agent_id is provided
+        vector_store = self._get_vector_store_for_agent(agent_id)
+        return await vector_store.search(query, top_k, filters)
 
     async def delete_document(self, document_id: str) -> bool:
         """Delete a document from the knowledge base."""

@@ -1,4 +1,5 @@
 import { FC } from "react";
+import { FileText } from "lucide-react";
 
 interface AgentBasicFormProps {
     agentName: string;
@@ -8,6 +9,7 @@ interface AgentBasicFormProps {
     llmModel: string;
     inputPlaceholder?: string;
     conversationStarter?: string;
+    enableCitations?: boolean;
     onAgentNameChange: (value: string) => void;
     onAgentDescriptionChange: (value: string) => void;
     onSystemPromptChange: (value: string) => void;
@@ -15,6 +17,7 @@ interface AgentBasicFormProps {
     onLlmModelChange: (value: string) => void;
     onInputPlaceholderChange?: (value: string) => void;
     onConversationStarterChange?: (value: string) => void;
+    onEnableCitationsChange?: (value: boolean) => void;
     modelOptions: Record<"openrouter" | "openai" | "anthropic", Array<{ value: string; label: string }>>;
 }
 
@@ -26,6 +29,7 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     llmModel,
     inputPlaceholder = "",
     conversationStarter = "",
+    enableCitations = false,
     onAgentNameChange,
     onAgentDescriptionChange,
     onSystemPromptChange,
@@ -33,6 +37,7 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     onLlmModelChange,
     onInputPlaceholderChange,
     onConversationStarterChange,
+    onEnableCitationsChange,
     modelOptions,
 }) => {
     return (
@@ -139,6 +144,38 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                     </select>
                 </div>
             </div>
+
+            {/* Citations Toggle */}
+            {onEnableCitationsChange !== undefined && (
+                <div className="flex items-center justify-between p-4 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-xl border border-indigo-100">
+                    <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                            <FileText size={16} className="text-indigo-600" />
+                            <label className="text-sm font-medium text-gray-900 cursor-pointer">
+                                Enable Citations
+                            </label>
+                        </div>
+                        <p className="text-xs text-gray-600">
+                            Show source citations in agent responses when using knowledge base
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => onEnableCitationsChange?.(!enableCitations)}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
+                            enableCitations ? "bg-indigo-600" : "bg-gray-300"
+                        }`}
+                        role="switch"
+                        aria-checked={enableCitations}
+                    >
+                        <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                enableCitations ? "translate-x-6" : "translate-x-1"
+                            }`}
+                        />
+                    </button>
+                </div>
+            )}
         </>
     );
 };

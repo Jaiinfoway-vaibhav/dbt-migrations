@@ -147,6 +147,12 @@ class CredentialsResponse(BaseModel):
     ready_to_create: bool = False
 
 
+class CreateAgentFromWorkflowRequest(BaseModel):
+    """Request to create agent from workflow."""
+    enable_citations: Optional[bool] = Field(default=False, description="Enable source citations in agent responses")
+    has_knowledge_base: Optional[bool] = Field(default=False, description="Whether agent has knowledge base configured")
+
+
 # ============================================
 # Agent Models
 # ============================================

@@ -16,7 +16,11 @@ import {
     X,
     Check,
     ExternalLink,
+    FileText,
 } from "lucide-react";
+import KnowledgeBaseSection from "./components/KnowledgeBaseSection";
+import { SelectedTool } from "../AgentBuilderExplorer";
+import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
 import {
     type CredentialRequirement,
     type CredentialsRequest,
@@ -59,11 +63,18 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
         api_key: {}
     });
     const [createdAgent, setCreatedAgent] = useState<CreateAgentResponse | null>(null);
+    const [enableCitations, setEnableCitations] = useState(false);
     const [modifications, setModifications] = useState<{
         description?: string;
         tools?: any[];
         sub_agents?: any[];
     }>({});
+    
+    // Knowledge base state
+    const [createdAgentId, setCreatedAgentId] = useState<string | null>(null);
+    const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+    const [selectedKnowledgeSourceTools, setSelectedKnowledgeSourceTools] = useState<SelectedTool[]>([]);
+    const uploadMutation = useUploadAgentDocument();
 
     // TanStack Query hooks
     const createWorkflowMutation = useCreateWorkflow();
@@ -157,10 +168,33 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
         setCurrentStep("creating");
 
         createAgentMutation.mutate(
-            { workflowId, userId },
+            { 
+                workflowId, 
+                enableCitations, 
+                userId,
+                hasKnowledgeBase: pendingFiles.length > 0 || selectedKnowledgeSourceTools.length > 0,
+            },
             {
-                onSuccess: (response) => {
+                onSuccess: async (response) => {
                     setCreatedAgent(response);
+                    setCreatedAgentId(response.agent_id);
+                    
+                    // Upload pending files after agent creation
+                    if (pendingFiles.length > 0) {
+                        try {
+                            for (const file of pendingFiles) {
+                                await uploadMutation.mutateAsync({ 
+                                    file, 
+                                    agentId: response.agent_id 
+                                });
+                            }
+                            setPendingFiles([]); // Clear pending files after upload
+                        } catch (error) {
+                            console.error("Failed to upload some files:", error);
+                            // Continue even if file upload fails - files can be uploaded later
+                        }
+                    }
+                    
                     setCurrentStep("success");
                     onAgentCreated?.(response.agent_id);
                 },
@@ -179,6 +213,9 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
         setCredentials({ smtp: {}, oauth: {}, custom: {}, api_key: {} });
         setCreatedAgent(null);
         setModifications({});
+        setCreatedAgentId(null);
+        setPendingFiles([]);
+        setSelectedKnowledgeSourceTools([]);
     };
 
     // Render step content
@@ -334,6 +371,45 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
                                     <span className="text-sm font-medium text-gray-900 capitalize">{plan.trust_level}</span>
                                 </div>
                             </div>
+                        </div>
+
+                        {/* Knowledge Base Section */}
+                        <KnowledgeBaseSection
+                            createdAgentId={null} // Not created yet
+                            selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
+                            onSelectedKnowledgeSourceToolsChange={setSelectedKnowledgeSourceTools}
+                            pendingFiles={pendingFiles}
+                            onPendingFilesChange={setPendingFiles}
+                        />
+
+                        {/* Citations Toggle */}
+                        <div className="flex items-center justify-between p-4 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-xl border border-indigo-100">
+                            <div className="flex-1">
+                                <div className="flex items-center gap-2 mb-1">
+                                    <FileText size={16} className="text-indigo-600" />
+                                    <label className="text-sm font-medium text-gray-900 cursor-pointer">
+                                        Enable Citations
+                                    </label>
+                                </div>
+                                <p className="text-xs text-gray-600">
+                                    Show source citations in agent responses when using knowledge base
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setEnableCitations(!enableCitations)}
+                                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
+                                    enableCitations ? "bg-indigo-600" : "bg-gray-300"
+                                }`}
+                                role="switch"
+                                aria-checked={enableCitations}
+                            >
+                                <span
+                                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                        enableCitations ? "translate-x-6" : "translate-x-1"
+                                    }`}
+                                />
+                            </button>
                         </div>
 
                         <div className="flex gap-3 pt-4 border-t border-gray-200">
@@ -552,10 +628,28 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
                                     <div className="flex items-center gap-4 mt-3 text-xs text-gray-500">
                                         <span>{createdAgent.agent.tools_count} tools</span>
                                         <span>{createdAgent.agent.sub_agents_count} sub-agents</span>
+                                        {(pendingFiles.length > 0 || selectedKnowledgeSourceTools.length > 0) && (
+                                            <span className="flex items-center gap-1 text-indigo-600">
+                                                <FileText size={12} />
+                                                Knowledge Base
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
                             </div>
                         </div>
+                        
+                        {/* Show knowledge base upload status if files were uploaded */}
+                        {createdAgentId && (pendingFiles.length === 0 && uploadMutation.isSuccess) && (
+                            <div className="bg-green-50 border border-green-200 rounded-xl p-3">
+                                <div className="flex items-center gap-2">
+                                    <CheckCircle2 size={16} className="text-green-600" />
+                                    <p className="text-xs text-green-800">
+                                        Knowledge base documents uploaded successfully. Your agent can now search its knowledge base.
+                                    </p>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="flex gap-3">
                             <button
@@ -659,4 +753,5 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
 };
 
 export default AgentCreationPanel;
+
 

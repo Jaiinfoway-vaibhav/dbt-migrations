@@ -1,5 +1,5 @@
 import React, { FC, RefObject, useEffect, useState } from "react";
-import { Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug, Check } from "lucide-react";
+import { Copy, ThumbsUp, ThumbsDown, Clock, Loader2, Sparkles, Database, MessageCircle, Code, Table2, ChevronDown, ChevronUp, Plug, Check, FileText } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
@@ -505,20 +505,31 @@ export const MessageList: FC<MessageListProps> = ({
                                     <QueryResultsDisplay results={message.metadata.results as Record<string, unknown>} />
                                 ) : null}
 
-                                {message.sources && Array.isArray(message.sources) && message.sources.length > 0 && (
+                                {((message.sources && Array.isArray(message.sources) && message.sources.length > 0) ||
+                                  (message.metadata?.sources && Array.isArray(message.metadata.sources) && message.metadata.sources.length > 0)) && (
                                     <div className="mt-3 pt-3 border-t border-gray-200">
-                                        <p className="text-xs font-medium text-gray-500 mb-2 truncate">
-                                            Sources ({message.sources.length})
-                                        </p>
+                                        <div className="flex items-center gap-2 mb-2">
+                                            <FileText size={14} className="text-indigo-600" />
+                                            <p className="text-xs font-medium text-gray-500 truncate">
+                                                Sources ({(message.sources || message.metadata?.sources || []).length})
+                                            </p>
+                                        </div>
                                         <div className="space-y-2">
-                                            {message.sources.slice(0, 3).map((source, i) => (
-                                                <div key={i} className="p-2 md:p-3 bg-gray-50 rounded-lg border border-gray-100">
-                                                    <p className="text-xs text-gray-600 line-clamp-2 break-words">
-                                                        {source.content_preview}
+                                            {(message.sources || message.metadata?.sources || []).slice(0, 3).map((source: any, i: number) => (
+                                                <div key={i} className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
+                                                    <p className="text-xs text-gray-700 line-clamp-2 break-words">
+                                                        {source.content_preview || source.preview || source.content || "Source"}
                                                     </p>
-                                                    <p className="text-xs text-gray-400 mt-1 truncate">
-                                                        Relevance: {(source.score * 100).toFixed(0)}%
-                                                    </p>
+                                                    {(source.score !== undefined || source.relevance !== undefined) && (
+                                                        <p className="text-xs text-indigo-600 mt-1 truncate font-medium">
+                                                            Relevance: {((source.score || source.relevance || 0) * 100).toFixed(0)}%
+                                                        </p>
+                                                    )}
+                                                    {source.transcript_id && (
+                                                        <p className="text-xs text-gray-500 mt-1 truncate">
+                                                            {source.transcript_id}
+                                                        </p>
+                                                    )}
                                                 </div>
                                             ))}
                                         </div>

@@ -38,7 +38,7 @@ except ImportError:
             ResearchAgent = None
 
 
-async def process_research_message(message: ChatMessage, research_params: Optional[dict] = None) -> ChatResponse:
+async def process_research_message(message: ChatMessage, research_params: Optional[dict] = None, agent_id: Optional[str] = None) -> ChatResponse:
     """
     Process a research message and return a response.
     
@@ -85,6 +85,32 @@ async def process_research_message(message: ChatMessage, research_params: Option
             confidence = response_data.get("confidence", 0.0)
             result_metadata = agent_result.metadata or {}
 
+            # Check if citations are enabled for this agent
+            enable_citations = True  # Default to True for research agent
+            if agent_id:
+                try:
+                    import httpx
+                    from pathlib import Path
+                    import sys
+                    import os
+                    
+                    # Get agent-factory URL
+                    agent_factory_url = os.getenv("AGENT_FACTORY_URL", "http://localhost:8003")
+                    
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        response = await client.get(f"{agent_factory_url}/api/agents/{agent_id}")
+                        if response.status_code == 200:
+                            agent_config = response.json()
+                            metadata = agent_config.get("metadata", {})
+                            if isinstance(metadata, str):
+                                import json
+                                metadata = json.loads(metadata)
+                            enable_citations = metadata.get("enable_citations", True)
+                            logger.info(f"Agent {agent_id} citations enabled: {enable_citations}")
+                except Exception as e:
+                    logger.warning(f"Failed to check citation preference for agent {agent_id}: {e}")
+                    enable_citations = True  # Default to enabled
+
             # Build metadata with sources and confidence
             metadata = {
                 "agent_id": result_metadata.get("agent_id", "research-agent"),
@@ -95,9 +121,10 @@ async def process_research_message(message: ChatMessage, research_params: Option
                 "rag_used": result_metadata.get("rag_used", False),
             }
             
-            # Include sources in metadata if available
-            if sources:
+            # Include sources in metadata only if citations are enabled
+            if enable_citations and sources:
                 metadata["sources"] = sources
+                logger.info(f"Including {len(sources)} sources in research response (citations enabled)")
 
             return ChatResponse(
                 type="message",

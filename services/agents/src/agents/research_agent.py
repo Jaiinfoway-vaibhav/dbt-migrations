@@ -99,6 +99,11 @@ def knowledge_search(
     try:
         import httpx
 
+        # Extract agent_id from filters if present
+        agent_id = None
+        if filters and "agent_id" in filters:
+            agent_id = filters.get("agent_id")
+        
         # Call the RAG service API with skip_llm=True
         # This skips LLM synthesis in RAG since the Research agent will use its own LLM
         with httpx.Client(timeout=30.0) as client:
@@ -109,6 +114,7 @@ def knowledge_search(
                     "top_k": top_k,
                     "filters": filters,
                     "skip_llm": True,  # Skip RAG's LLM to avoid double processing
+                    "agent_id": agent_id,  # Pass agent_id for isolated collection
                 }
             )
             response.raise_for_status()
