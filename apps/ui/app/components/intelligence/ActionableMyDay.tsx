@@ -24,9 +24,18 @@ import {
   ArrowRight,
   RefreshCw,
   X,
+  Database,
+  BarChart3,
 } from "lucide-react";
 import { SmartActivityCard } from "./SmartActivityCard";
 import { EmailComposer } from "./EmailComposer";
+import { MessageComposer } from "./MessageComposer";
+import { FullContentViewer } from "./FullContentViewer";
+import { SnoozeMenu } from "./SnoozeMenu";
+import { SyntheticDataPanel } from "./SyntheticDataPanel";
+import { ShareDocumentModal } from "./ShareDocumentModal";
+import { MeetingSchedulerModal } from "./MeetingSchedulerModal";
+import { CalendarView } from "./CalendarView";
 import { CheckSquare, LayoutDashboard, FileText as FileTextIcon, TrendingUp as TrendingUpIcon } from "lucide-react";
 import { DataChat } from "./DataChat";
 
@@ -41,6 +50,13 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
   const [dayPlan, setDayPlan] = useState<any>(null);
   const [activeActivityType, setActiveActivityType] = useState<"all" | "email" | "message" | "task" | "meeting" | "document">("all");
   const [showEmailComposer, setShowEmailComposer] = useState(false);
+  const [showMessageComposer, setShowMessageComposer] = useState(false);
+  const [showFullContent, setShowFullContent] = useState(false);
+  const [showSnoozeMenu, setShowSnoozeMenu] = useState(false);
+  const [showSyntheticPanel, setShowSyntheticPanel] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [showMeetingScheduler, setShowMeetingScheduler] = useState(false);
+  const [showCalendarView, setShowCalendarView] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<any>(null);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -58,24 +74,93 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
     try {
       setLoading(true);
 
-      // Trigger fresh fetch from all MCPs via context-aggregator
-      await fetch('http://localhost:8006/api/context/daily', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, hours: 168 })
+      // Get activities from daily-briefing service (uses synthetic data if enabled in .env)
+      const activitiesResponse = await fetch(
+        `http://localhost:8008/api/activities?user_id=${encodeURIComponent(userId)}&hours=168`
+      );
+
+      if (!activitiesResponse.ok) {
+        throw new Error('Failed to fetch activities');
+      }
+
+      const activitiesData = await activitiesResponse.json();
+      const activities = activitiesData.activities || [];
+
+      // Transform activities to contextData format
+      const contextData: any = {
+        emails: [],
+        chats: [],
+        tasks: [],
+        meetings: [],
+        documents: []
+      };
+
+      activities.forEach((activity: any) => {
+        const item = {
+          id: activity.activity_id,
+          source: activity.source,
+          timestamp: activity.timestamp,
+          ...activity.data
+        };
+
+        switch (activity.activity_type) {
+          case 'email':
+            contextData.emails.push({
+              ...item,
+              sender: activity.data.from || activity.data.sender || 'Unknown',
+              recipients: activity.data.to || [],
+              snippet: activity.data.snippet || activity.data.body_preview || '',
+              subject: activity.data.subject || 'No Subject',
+              labels: activity.data.labels || [],
+              has_attachments: (activity.data.attachments?.length || 0) > 0,
+              is_read: activity.data.is_read !== false
+            });
+            break;
+          case 'message':
+            contextData.chats.push({
+              ...item,
+              channel: activity.data.channel || 'general',
+              sender: activity.data.user || activity.data.sender || activity.data.author || 'Unknown',
+              content: activity.data.text || activity.data.content || '',
+              thread_id: activity.data.thread_ts || activity.data.thread_id,
+              reactions: activity.data.reactions || []
+            });
+            break;
+          case 'task':
+            contextData.tasks.push({
+              ...item,
+              title: activity.data.title || activity.data.name || 'Untitled Task',
+              status: activity.data.status || 'todo',
+              priority: activity.data.priority,
+              assignee: activity.data.assignee,
+              due_date: activity.data.due_date,
+              project: activity.data.project,
+              sprint: activity.data.sprint,
+              updated_at: activity.timestamp
+            });
+            break;
+          case 'meeting':
+            contextData.meetings.push({
+              ...item,
+              title: activity.data.title || activity.data.topic || 'Untitled Meeting',
+              start_time: activity.data.start_time || activity.timestamp,
+              duration: activity.data.duration || 60,
+              attendees: activity.data.attendees || activity.data.participants || []
+            });
+            break;
+          case 'document':
+            contextData.documents.push({
+              ...item,
+              name: activity.data.name || activity.data.title || 'Untitled Document',
+              type: activity.data.type || activity.data.mime_type || 'unknown',
+              modified_by: activity.data.modified_by || activity.data.last_modified_by || 'Unknown',
+              modified_at: activity.data.modified_at || activity.timestamp,
+              url: activity.data.url || activity.data.web_view_link,
+              size_bytes: activity.data.size || activity.data.size_bytes || 0
+            });
+            break;
+        }
       });
-
-      // Wait a moment for data to be stored
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      // Get stored data from context-aggregator
-      const response = await fetch(`http://localhost:8006/api/context/daily`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, hours: 168 })
-      });
-
-      const contextData = await response.json();
 
       // Transform context-aggregator data to match intelligence format
       const transformedData = {
@@ -232,18 +317,15 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
     setSelectedActivity(activity);
 
     if (activity.activity_type === 'email') {
-      setShowEmailComposer(true);
+      setShowFullContent(true);
     } else if (activity.activity_type === 'task') {
       setShowTaskModal(true);
     } else if (activity.activity_type === 'meeting') {
-      // Open meeting prep
-      alert(`Opening meeting prep for: ${activity.data?.title || 'Meeting'}`);
+      setShowFullContent(true);
     } else if (activity.activity_type === 'message') {
-      // Open Slack/message reply
-      alert(`Opening message reply for: ${activity.data?.author || 'Message'}`);
+      setShowFullContent(true);
     } else if (activity.activity_type === 'document') {
-      // Open document viewer
-      alert(`Opening document: ${activity.data?.name || 'Document'}`);
+      setShowFullContent(true);
     }
   };
 
@@ -399,6 +481,133 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
       alert('Failed to prioritize tasks. Please try again.');
     } finally {
       setPrioritizing(false);
+    }
+  };
+
+  const handleSnooze = async (activity: any, durationMinutes: number) => {
+    try {
+      const response = await fetch('http://localhost:8008/api/activities/snooze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          activity_id: activity.id || activity.activity_id,
+          duration_minutes: durationMinutes
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to snooze activity');
+      }
+
+      // Refresh data
+      fetchIntelligence();
+    } catch (error) {
+      console.error('Failed to snooze activity:', error);
+      throw error;
+    }
+  };
+
+  const handleSendMessage = async (messageData: any) => {
+    try {
+      const response = await fetch('http://localhost:8011/api/message/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          channel: messageData.channel,
+          text: messageData.content,
+          thread_ts: messageData.thread_id
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to send message');
+      }
+
+      alert('Message sent successfully!');
+      setShowMessageComposer(false);
+      setSelectedActivity(null);
+
+      // Refresh intelligence data
+      fetchIntelligence();
+    } catch (error) {
+      console.error('Failed to send message:', error);
+      throw error;
+    }
+  };
+
+  // Master action handler for SmartActivityCard quick actions
+  const handleSmartCardAction = (action: string, activity: any) => {
+    setSelectedActivity(activity);
+
+    switch (action) {
+      case 'reply':
+        // Email reply
+        if (activity.activity_type === 'email') {
+          setShowEmailComposer(true);
+        }
+        // Message reply
+        else if (activity.activity_type === 'message') {
+          setShowMessageComposer(true);
+        }
+        break;
+
+      case 'mark_read':
+        // Mark email as read
+        fetch('http://localhost:8010/api/email/mark-read', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: userId,
+            message_id: activity.data?.message_id || activity.id,
+            source: activity.source || 'gmail'
+          })
+        })
+          .then(() => {
+            alert('Email marked as read');
+            fetchIntelligence();
+          })
+          .catch(err => console.error('Failed to mark as read:', err));
+        break;
+
+      case 'complete':
+        // Complete task
+        handleCompleteTask(activity);
+        break;
+
+      case 'schedule':
+        // Schedule task
+        setShowTaskModal(true);
+        break;
+
+      case 'view_full':
+        // View full content
+        setShowFullContent(true);
+        break;
+
+      case 'snooze':
+        // Open snooze menu
+        setShowSnoozeMenu(true);
+        break;
+
+      case 'delegate':
+        // Delegate task (placeholder)
+        alert('Delegation feature coming soon!');
+        break;
+
+      case 'schedule_followup':
+        // Schedule follow-up meeting
+        setShowMeetingScheduler(true);
+        break;
+
+      case 'email_sent':
+        // Email was sent successfully
+        fetchIntelligence();
+        break;
+
+      default:
+        console.warn(`Unknown action: ${action}`);
     }
   };
 
@@ -725,6 +934,13 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
             </div>
             <div className="flex items-center gap-4">
               <button
+                onClick={() => setShowSyntheticPanel(true)}
+                className="px-6 py-3 bg-white/20 backdrop-blur-sm text-white font-medium rounded-xl hover:bg-white/30 transition-all shadow-lg flex items-center gap-2"
+              >
+                <Database className="w-5 h-5" />
+                Data Controls
+              </button>
+              <button
                 onClick={fetchIntelligence}
                 disabled={loading}
                 className="px-6 py-3 bg-white/20 backdrop-blur-sm text-white font-medium rounded-xl hover:bg-white/30 transition-all shadow-lg flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -740,7 +956,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
           </div>
 
           {/* Action Buttons */}
-          <div className="grid grid-cols-4 gap-3 mb-6">
+          <div className="grid grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
             <button
               onClick={handlePlanMyDay}
               disabled={planning || loading}
@@ -748,6 +964,20 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
             >
               <LayoutDashboard className="w-5 h-5" />
               {planning ? 'Planning...' : 'Plan My Day'}
+            </button>
+            <button
+              onClick={() => setShowMeetingScheduler(true)}
+              className="px-4 py-3 bg-white/10 backdrop-blur-sm text-white font-medium rounded-xl hover:bg-white/20 transition-all flex items-center justify-center gap-2"
+            >
+              <Video className="w-5 h-5" />
+              Schedule Meeting
+            </button>
+            <button
+              onClick={() => setShowCalendarView(true)}
+              className="px-4 py-3 bg-white/10 backdrop-blur-sm text-white font-medium rounded-xl hover:bg-white/20 transition-all flex items-center justify-center gap-2"
+            >
+              <Calendar className="w-5 h-5" />
+              View Calendar
             </button>
             <button
               onClick={handleSummarizeEmails}
@@ -878,7 +1108,17 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
                 <Zap className="w-4 h-4" />
                 Start Now
               </button>
-              <button className="px-4 py-3 bg-white text-gray-700 font-medium rounded-xl hover:bg-gray-50 transition-all border border-gray-200">
+              <button
+                onClick={() => {
+                  if (insights.nextActivity) {
+                    setSelectedActivity(insights.nextActivity);
+                    setShowSnoozeMenu(true);
+                  }
+                }}
+                disabled={!insights.nextActivity}
+                className="px-4 py-3 bg-white text-gray-700 font-medium rounded-xl hover:bg-gray-50 transition-all border border-gray-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              >
+                <Clock className="w-4 h-4" />
                 Snooze 30min
               </button>
             </div>
@@ -1162,6 +1402,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
                                     score: activity.priority === "urgent" ? 95 : activity.priority === "high" ? 75 : 50,
                                     reasons: [`${activity.priority} priority`, `From ${activity.source || 'unknown'}`]
                                   }}
+                                  onAction={handleSmartCardAction}
                                 />
                               ))}
                           </div>
@@ -1184,6 +1425,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
                         score: activity.priority === "urgent" ? 95 : activity.priority === "high" ? 75 : 50,
                         reasons: [`${activity.priority} priority`, `From ${activity.source || 'unknown'}`]
                       }}
+                      onAction={handleSmartCardAction}
                     />
                   ));
                 })()}
@@ -1374,6 +1616,100 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Message Composer Modal */}
+      {showMessageComposer && selectedActivity && (
+        <MessageComposer
+          activity={selectedActivity}
+          onClose={() => {
+            setShowMessageComposer(false);
+            setSelectedActivity(null);
+          }}
+          onSend={handleSendMessage}
+        />
+      )}
+
+      {/* Full Content Viewer Modal */}
+      {showFullContent && selectedActivity && (
+        <FullContentViewer
+          activity={selectedActivity}
+          onClose={() => {
+            setShowFullContent(false);
+            setSelectedActivity(null);
+          }}
+          onReply={() => {
+            setShowFullContent(false);
+            if (selectedActivity.activity_type === 'email') {
+              setShowEmailComposer(true);
+            } else if (selectedActivity.activity_type === 'message') {
+              setShowMessageComposer(true);
+            }
+          }}
+          onShare={() => {
+            setShowShareModal(true);
+          }}
+        />
+      )}
+
+      {/* Snooze Menu Modal */}
+      {showSnoozeMenu && selectedActivity && (
+        <SnoozeMenu
+          activity={selectedActivity}
+          onSnooze={(duration) => handleSnooze(selectedActivity, duration)}
+          onClose={() => {
+            setShowSnoozeMenu(false);
+            setSelectedActivity(null);
+          }}
+        />
+      )}
+
+      {/* Synthetic Data Panel Modal */}
+      {showSyntheticPanel && (
+        <SyntheticDataPanel
+          userId={userId}
+          onClose={() => setShowSyntheticPanel(false)}
+          onDataChanged={() => {
+            fetchIntelligence();
+          }}
+        />
+      )}
+
+      {/* Share Document Modal */}
+      {showShareModal && selectedActivity && (
+        <ShareDocumentModal
+          activity={selectedActivity}
+          userId={userId}
+          onClose={() => {
+            setShowShareModal(false);
+            setSelectedActivity(null);
+          }}
+        />
+      )}
+
+      {/* Meeting Scheduler Modal */}
+      {showMeetingScheduler && (
+        <MeetingSchedulerModal
+          userId={userId}
+          activity={selectedActivity}
+          suggestedTitle={selectedActivity?.data?.subject || selectedActivity?.data?.title || ""}
+          suggestedAttendees={selectedActivity?.entities?.people || []}
+          onClose={() => {
+            setShowMeetingScheduler(false);
+            setSelectedActivity(null);
+          }}
+          onSuccess={() => {
+            fetchIntelligence();
+          }}
+        />
+      )}
+
+      {/* Calendar View Modal */}
+      {showCalendarView && (
+        <CalendarView
+          userId={userId}
+          onClose={() => setShowCalendarView(false)}
+        />
       )}
     </div>
   );
