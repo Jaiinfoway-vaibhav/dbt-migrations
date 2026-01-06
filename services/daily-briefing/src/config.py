@@ -16,7 +16,7 @@ class Settings(BaseSettings):
 
     # Database
     postgres_host: str = os.getenv("POSTGRES_HOST", "localhost")
-    postgres_port: int = int(os.getenv("POSTGRES_PORT", "5432"))
+    postgres_port: int = int(os.getenv("POSTGRES_PORT", "5435"))
     postgres_db: str = os.getenv("POSTGRES_DB", "intellibooks")
     postgres_user: str = os.getenv("POSTGRES_USER", "admin")
     postgres_password: str = os.getenv("POSTGRES_PASSWORD", "devpassword123")
@@ -40,9 +40,9 @@ class Settings(BaseSettings):
     context_aggregator_url: str = os.getenv("CONTEXT_AGGREGATOR_URL", "http://localhost:8006")
     mcp_gateway_url: str = os.getenv("MCP_GATEWAY_URL", "http://localhost:8005")
 
-    # Storage paths
-    attachment_storage_path: str = os.getenv("ATTACHMENT_STORAGE_PATH", "/data/attachments")
-    json_export_path: str = os.getenv("JSON_EXPORT_PATH", "/data/exports/daily")
+    # Storage paths (use local paths for development, /data for Docker)
+    attachment_storage_path: str = os.getenv("ATTACHMENT_STORAGE_PATH", "./data/daily-briefing/attachments")
+    json_export_path: str = os.getenv("JSON_EXPORT_PATH", "./data/daily-briefing/exports")
 
     # LLM
     openai_api_key: Optional[str] = os.getenv("OPENAI_API_KEY")

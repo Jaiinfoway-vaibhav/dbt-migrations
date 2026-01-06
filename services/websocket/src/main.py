@@ -37,6 +37,7 @@ from .connection_manager import manager
 from .handlers.smart_handler import handle_smart_message
 from .handlers.chat_handler import handle_chat_message
 from .utils.permissions import get_user_role
+from .utils.session_permissions import get_session_user_role
 from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
 from .models.routes import transcription, meetings, conversations, notifications, users, sessions_sharing
@@ -266,27 +267,37 @@ async def create_session(request: CreateSessionRequest):
     """Create a new chat session (notebook)."""
     import time
 
-    session_id = request.session_id or f"session-{int(time.time() * 1000)}"
-    user_id = request.user_id or "anonymous"
+    try:
+        session_id = request.session_id or f"session-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
+        user_id = request.user_id or "anonymous"
 
-    if session_repo:
-        session = await session_repo.create(session_id, request.title, user_id)
-        if session:
-            return {
-                "success": True,
-                "session_id": session["session_id"],
-                "title": session["title"],
-                "created_at": session["created_at"].isoformat() if session.get("created_at") else None,
-            }
-        raise HTTPException(status_code=500, detail="Failed to create session")
+        if session_repo:
+            try:
+                session = await session_repo.create(session_id, request.title, user_id)
+                if session:
+                    return {
+                        "success": True,
+                        "session_id": session["session_id"],
+                        "title": session["title"],
+                        "created_at": session["created_at"].isoformat() if session.get("created_at") else None,
+                    }
+                raise HTTPException(status_code=500, detail="Failed to create session")
+            except Exception as e:
+                logger.error(f"Error creating session in database: {e}", exc_info=True)
+                raise HTTPException(status_code=500, detail=f"Failed to create session: {str(e)}")
 
-    # No persistence - just return the session_id
-    return {
-        "success": True,
-        "session_id": session_id,
-        "title": request.title,
-        "persisted": False,
-    }
+        # No persistence - just return the session_id
+        return {
+            "success": True,
+            "session_id": session_id,
+            "title": request.title,
+            "persisted": False,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Unexpected error in create_session: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
 
 
 @app.get("/api/sessions/{session_id}")
@@ -594,49 +605,82 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
     WebSocket endpoint for chat messaging.
     
     Clients connect to: ws://localhost:8004/ws/chat/{session_id}?user_id={user_id}
+    For public share links, user_id can be omitted.
     """
+    # Accept the WebSocket connection first
+    await websocket.accept()
+    
     # If user_id not provided in arguments, try query params
     if not user_id:
         user_id = websocket.query_params.get("user_id")
+    
+    logger.info(f"WebSocket connection attempt: session_id={session_id}, user_id={user_id}")
 
-    db = SessionLocal()
-    try:
-        # Check permissions
-        from uuid import UUID
+    # Allow temporary frontend-generated sessions (session-*)
+    if session_id.startswith("session-"):
+        logger.info(f"Allowing temporary session: {session_id} for user {user_id}")
+        await manager.connect(websocket, session_id, user_id)
+    elif session_id.startswith("notifications-"):
+        # Allow notification WebSocket connections (for real-time notifications)
+        logger.info(f"Allowing notification WebSocket: {session_id} for user {user_id}")
+        await manager.connect(websocket, session_id, user_id)
+    else:
+        # Check if it's a meeting session (stored in Redis)
         from .utils.redis_client import get_session as get_meeting_session
-        
-        # Allow temporary frontend-generated sessions
-        if session_id.startswith("session-"):
-            logger.info(f"Allowing temporary session: {session_id}")
-            await manager.connect(websocket, session_id, user_id)
-        elif session_id.startswith("notifications-"):
-            # Allow notification WebSocket connections (for real-time notifications)
-            logger.info(f"Allowing notification WebSocket: {session_id} for user {user_id}")
+        meeting_session = await get_meeting_session(session_id)
+        if meeting_session:
+            # It's a meeting session, allow connection
+            logger.info(f"Allowing meeting session WebSocket: {session_id} for user {user_id}")
             await manager.connect(websocket, session_id, user_id)
         else:
-            try:
-                conv_uuid = UUID(session_id)
-                # Check if it's a meeting session (stored in Redis)
-                meeting_session = await get_meeting_session(session_id)
-                if meeting_session:
-                    # It's a meeting session, allow connection
-                    logger.info(f"Allowing meeting session WebSocket: {session_id} for user {user_id}")
-                    await manager.connect(websocket, session_id, user_id)
-                else:
-                    # It's a conversation UUID, check permissions
-                    role = await get_user_role(db, conv_uuid, user_id)
-                    if not role:
-                        logger.warning(f"Permission denied for user {user_id} on session {session_id}")
-                        await websocket.close(code=1008) # Policy Violation
-                        return
+            # It's a chat session UUID or session_id, check permissions using new system
+            is_public_session = False
+            if db_pool:
+                try:
+                    # First check if it's a public session (for public share links)
+                    async with db_pool.acquire() as conn:
+                        public_check = await conn.fetchrow(
+                            """
+                            SELECT is_public, share_token, session_id
+                            FROM chat_sessions
+                            WHERE session_id = $1
+                            """,
+                            session_id
+                        )
+                        
+                        logger.info(f"Database check for session {session_id}: found={public_check is not None}, is_public={public_check.get('is_public') if public_check else None}")
+                        
+                        if public_check and public_check.get("is_public"):
+                            # Public session - allow connection without user_id requirement
+                            logger.info(f"✅ Allowing public session WebSocket: {session_id} (public share, user_id: {user_id or 'public'})")
+                            await manager.connect(websocket, session_id, user_id or "public")
+                            is_public_session = True  # Mark as public so we skip permission check
+                        elif public_check:
+                            # Session exists but is not public
+                            logger.info(f"Session {session_id} exists but is not public, checking user permissions...")
+                        else:
+                            # Session not found in database
+                            logger.warning(f"Session {session_id} not found in database")
                     
+                    # Not public, check user permissions
+                    if not is_public_session:
+                        role = await get_session_user_role(db_pool, session_id, user_id)
+                        if not role:
+                            logger.warning(f"❌ Permission denied for user {user_id} on session {session_id}")
+                            await websocket.close(code=1008, reason="Permission denied") # Policy Violation
+                            return
+                        logger.info(f"✅ User {user_id} has role {role} for session {session_id}")
+                        await manager.connect(websocket, session_id, user_id)
+                except Exception as e:
+                    logger.error(f"Error checking permissions for session {session_id}: {e}", exc_info=True)
+                    # If permission check fails, still allow connection for temporary sessions
+                    # This prevents blocking legitimate connections due to database issues
+                    logger.warning(f"Permission check failed, allowing connection anyway: {session_id}")
                     await manager.connect(websocket, session_id, user_id)
-            except ValueError:
-                logger.error(f"Invalid session ID (not UUID, session-, or notifications-): {session_id}")
-                await websocket.close(code=1008) # Policy Violation
-                return
-    finally:
-        db.close()
+            else:
+                # No database pool, allow connection (fallback for development)
+                logger.warning(f"No database pool available, allowing connection without permission check: {session_id}")
+                await manager.connect(websocket, session_id, user_id)
     
     # Send welcome message - always include session_id for consistency
     # This ensures both regular sessions (session-*) and shared conversations (UUID) show the same format

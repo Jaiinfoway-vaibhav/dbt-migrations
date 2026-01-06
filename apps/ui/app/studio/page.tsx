@@ -90,22 +90,22 @@ function KnowledgePageContent({
     const [isTablet, setIsTablet] = useState(false);
     const [showMobileSidebar, setShowMobileSidebar] = useState(false);
     const [showMobileStudio, setShowMobileStudio] = useState(false);
-    
+
     // Initialize widths based on screen size
     const getInitialWidths = () => {
         if (typeof window === 'undefined') return { sidebar: 320, studio: 384 };
         const width = window.innerWidth;
         const tablet = width >= 768 && width < 1024;
-        return tablet ? { sidebar: 240, studio: 290 } : { sidebar: 320, studio: 384 };
+        return tablet ? { sidebar: 230, studio: 280 } : { sidebar: 320, studio: 384 };
     };
-    
+
     // Panel state
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
     const [isStudioCollapsed, setIsStudioCollapsed] = useState(false);
     const [sidebarWidth, setSidebarWidth] = useState(() => getInitialWidths().sidebar);
     const [studioWidth, setStudioWidth] = useState(() => getInitialWidths().studio);
     const [sidebarMode, setSidebarMode] = useState<"sources" | "create-agent" | "agents" | "conversations">("sources");
-    
+
     // Detect screen size on mount and resize
     useEffect(() => {
         const checkScreenSize = () => {
@@ -114,19 +114,19 @@ function KnowledgePageContent({
             const tablet = width >= 768 && width < 1024; // lg breakpoint
             setIsMobile(mobile);
             setIsTablet(tablet);
-            
+
             // Adjust default widths for tablet sizes
             if (tablet && !isResizingRef.current) {
                 // For tablet, use smaller default widths to ensure chat panel has space
                 // At 878px: 878 - 32 (padding) - 16 (gaps) = 830px available
-                // Target: sidebar 240px, chat 300px, studio 290px = 830px
+                // Target: sidebar 230px, chat 260px+, studio 280px = ~770px+ (scalable)
                 if (sidebarMode === "sources") {
-                    if (sidebarWidth > 300) {
-                        setSidebarWidth(240);
+                    if (sidebarWidth > 280) {
+                        setSidebarWidth(230);
                     }
                 }
-                if (studioWidth > 320) {
-                    setStudioWidth(290);
+                if (studioWidth > 300) {
+                    setStudioWidth(280);
                 }
             } else if (!tablet && !mobile && !isResizingRef.current) {
                 // Reset to defaults on desktop
@@ -138,12 +138,12 @@ function KnowledgePageContent({
                 }
             }
         };
-        
+
         checkScreenSize();
         window.addEventListener('resize', checkScreenSize);
         return () => window.removeEventListener('resize', checkScreenSize);
     }, [sidebarMode, sidebarWidth, studioWidth]);
-    
+
     // Close mobile panels when switching modes
     useEffect(() => {
         if (isMobile) {
@@ -165,12 +165,12 @@ function KnowledgePageContent({
     const [showShareModal, setShowShareModal] = useState(false);
     const [showDailyBriefing, setShowDailyBriefing] = useState(false);
     const [showMeetingsModal, setShowMeetingsModal] = useState(false);
-    
+
     // Meeting recording state - managed at page level so it persists when modal closes
     const [liveTranscript, setLiveTranscript] = useState("");
     const meetingRecordingHook = useLiveRecording({
         chunkDuration: 10,
-        userId: userId,
+        userId: userId || undefined,
         onTranscriptUpdate: (transcript) => {
             setLiveTranscript(transcript);
         },
@@ -239,7 +239,7 @@ function KnowledgePageContent({
     // DO NOT clear messages here - let loadSession handle loading messages from DB
     useEffect(() => {
         if (!currentSessionId) return;
-        
+
         const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId);
         if (!isUUID) {
             // Normal session - reset role only (messages will be loaded by loadSession)
@@ -260,7 +260,7 @@ function KnowledgePageContent({
                 }
                 return;
             }
-            
+
             // Load from sessions API (works for both session-* and UUID session IDs)
             console.log(`[loadSession] 🔄 Loading session: ${currentSessionId} for user: ${userId}`);
             setIsLoadingConversation(true);
@@ -271,9 +271,9 @@ function KnowledgePageContent({
                 const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
                     headers: { "X-User-Id": userId }
                 });
-                
+
                 console.log(`[loadSession] API response status: ${res.status}`);
-                
+
                 if (res.ok) {
                     const data = await res.json();
                     console.log(`[loadSession] ✅ Loaded session:`, {
@@ -283,7 +283,7 @@ function KnowledgePageContent({
                         messageCount: data.messages?.length || 0,
                         messages: data.messages?.map((m: { id: string; role: string; content: string }) => ({ id: m.id, role: m.role, content: m.content.substring(0, 50) }))
                     });
-                    
+
                     // Convert messages to the format expected by ChatPanel
                     const formattedMessages = (data.messages || []).map((msg: any) => {
                         const metadata = msg.metadata || {};
@@ -291,23 +291,23 @@ function KnowledgePageContent({
                         const feedback = metadata.feedback || {};
                         return {
                             id: msg.id || msg.message_id,
-                        role: msg.role,
-                        content: msg.content,
-                        timestamp: new Date(msg.created_at),
-                        sources: [],
+                            role: msg.role,
+                            content: msg.content,
+                            timestamp: new Date(msg.created_at),
+                            sources: [],
                             metadata: metadata,
                             feedback: feedback  // Extract feedback from metadata
                         };
                     });
-                    
+
                     console.log(`[loadSession] 📝 Formatted ${formattedMessages.length} messages:`, formattedMessages.map((m: { id: string; role: string; content: string }) => ({ id: m.id, role: m.role, content: m.content.substring(0, 30) })));
                     setConversationMessages(formattedMessages);
-                    
+
                     // Set title if available
                     if (data.title) {
                         setNotebookTitle(data.title);
                     }
-                    
+
                     // Check user's role in this session
                     // Owner and editor can collaborate, viewer is read-only
                     const checkRole = async () => {
@@ -352,7 +352,7 @@ function KnowledgePageContent({
                 console.log(`[loadSession] ✅ Finished loading session`);
             }
         };
-        
+
         loadSession();
     }, [currentSessionId, userId]);
 
@@ -432,11 +432,13 @@ function KnowledgePageContent({
         let sessionId = currentSessionId;
         if (!sessionId) {
             sessionId = generateSessionId();
-            setCurrentSessionId(sessionId);
             try {
-                await createSession("New Notebook", sessionId, userId);
+                await createSession("New Notebook", sessionId, userId || "");
+                setCurrentSessionId(sessionId);
             } catch (e) {
                 console.error("Failed to create session:", e);
+                // If creation fails, we shouldn't proceed with this session ID
+                return;
             }
         }
 
@@ -527,7 +529,7 @@ function KnowledgePageContent({
         });
 
         await Promise.all(uploadPromises);
-        
+
         // Invalidate stats query to refetch
         queryClient.invalidateQueries({ queryKey: ["ragStats"] });
 
@@ -544,11 +546,12 @@ function KnowledgePageContent({
         let sessionId = currentSessionId;
         if (!sessionId) {
             sessionId = generateSessionId();
-            setCurrentSessionId(sessionId);
             try {
                 await createSession("New Notebook", sessionId, userId || "");
+                setCurrentSessionId(sessionId);
             } catch (e) {
                 console.error("Failed to create session:", e);
+                return;
             }
         }
 
@@ -629,7 +632,7 @@ function KnowledgePageContent({
 
         // Invalidate stats query to refetch
         queryClient.invalidateQueries({ queryKey: ["ragStats"] });
-        
+
         setTimeout(() => {
             setUploadProgress((prev) => prev.filter((p) => p.status !== "done"));
         }, 3000);
@@ -718,28 +721,28 @@ function KnowledgePageContent({
     const savedSourcesWidthRef = useRef<number | null>(null);
     const currentSidebarWidthRef = useRef(sidebarWidth);
     const isResizingRef = useRef(false); // Flag to prevent useEffect from interfering during resize
-    
+
     // Keep ref in sync with state
     useEffect(() => {
         currentSidebarWidthRef.current = sidebarWidth;
     }, [sidebarWidth]);
-    
+
     // Adjust sidebar width based on mode (only when switching modes, not during resize)
     useEffect(() => {
         // Don't adjust width if user is actively resizing
         if (isResizingRef.current) return;
-        
+
         const modeChanged = prevModeRef.current !== sidebarMode;
         const prevMode = prevModeRef.current;
         prevModeRef.current = sidebarMode;
-        
+
         if (sidebarMode === "create-agent" || sidebarMode === "agents") {
             // Before switching to create-agent/agents, save the current sources width if it's valid
             const currentWidth = currentSidebarWidthRef.current;
             if (prevMode === "sources" && currentWidth >= 200 && currentWidth <= 450) {
                 savedSourcesWidthRef.current = currentWidth;
             }
-            
+
             // Calculate expanded width: container width - studio width - gaps - padding
             const calculateExpandedWidth = () => {
                 if (containerRef.current) {
@@ -758,11 +761,11 @@ function KnowledgePageContent({
             // Adjust default based on screen size
             const containerWidth = containerRef.current?.clientWidth || 1200;
             const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
-            const defaultWidth = isTabletSize ? 240 : 320;
-            const maxWidth = isTabletSize ? 300 : 450;
-            
-            if (savedSourcesWidthRef.current !== null && 
-                savedSourcesWidthRef.current >= 200 && 
+            const defaultWidth = isTabletSize ? 230 : 320;
+            const maxWidth = isTabletSize ? 280 : 450;
+
+            if (savedSourcesWidthRef.current !== null &&
+                savedSourcesWidthRef.current >= 200 &&
                 savedSourcesWidthRef.current <= maxWidth) {
                 setSidebarWidth(savedSourcesWidthRef.current);
             } else {
@@ -775,13 +778,13 @@ function KnowledgePageContent({
     // Panel resize handlers
     const startResizingSidebar = useCallback((mouseDownEvent: React.MouseEvent) => {
         const startX = mouseDownEvent.pageX;
-        
+
         // Find the sidebar element dynamically by traversing from the resize handle
         // The resize handle is inside a wrapper div, so we need to go: handle -> parent -> previous sibling
         const resizeHandle = mouseDownEvent.currentTarget as HTMLElement;
         const wrapperDiv = resizeHandle.parentElement;
         const sidebarElement = wrapperDiv?.previousElementSibling as HTMLElement | null;
-        
+
         // Get the actual current width from the DOM element, not from state
         // This ensures we have the correct width even after mode switches
         let startWidth: number;
@@ -808,7 +811,7 @@ function KnowledgePageContent({
             if (sidebarMode === "create-agent" || sidebarMode === "agents") {
                 // In create-agent/agents mode, allow wider range since it takes both sidebar + chat space
                 const minWidth = 600;
-                const maxWidth = containerRef.current 
+                const maxWidth = containerRef.current
                     ? containerRef.current.clientWidth - studioWidth - 64 // 64px for gaps and padding
                     : 1600;
                 if (newWidth >= minWidth && newWidth <= maxWidth) {
@@ -849,31 +852,31 @@ function KnowledgePageContent({
             if (!containerRef.current) return;
             const containerRect = containerRef.current.getBoundingClientRect();
             const deltaX = mouseMoveEvent.clientX - startX;
-            
+
             if (sidebarMode === "create-agent" || sidebarMode === "agents") {
                 // In create-agent/agents mode, resize both panels: left section expands/contracts, studio adjusts
                 const newStudioWidth = startStudioWidth - deltaX;
                 const newSidebarWidth = startSidebarWidth + deltaX;
-                
+
                 // Calculate available space (container width - gaps - padding)
                 const gaps = 16; // gap-2 = 8px * 2
                 const padding = 32; // p-4 = 16px * 2
                 const availableWidth = containerRect.width - gaps - padding;
-                
+
                 // Studio constraints
                 const minStudioWidth = 250;
                 const maxStudioWidth = 600;
-                
+
                 // Sidebar constraints
                 const minSidebarWidth = 600;
                 const maxSidebarWidth = availableWidth - minStudioWidth;
-                
+
                 // Ensure total width doesn't exceed available space
                 const totalWidth = newSidebarWidth + newStudioWidth;
-                
+
                 // Check if both panels are within constraints and total doesn't exceed available space
                 if (
-                    newStudioWidth >= minStudioWidth && 
+                    newStudioWidth >= minStudioWidth &&
                     newStudioWidth <= maxStudioWidth &&
                     newSidebarWidth >= minSidebarWidth &&
                     newSidebarWidth <= maxSidebarWidth &&
@@ -886,7 +889,7 @@ function KnowledgePageContent({
                     // Priority: keep studio within bounds, then adjust sidebar
                     let finalStudioWidth = Math.max(minStudioWidth, Math.min(maxStudioWidth, newStudioWidth));
                     let finalSidebarWidth = availableWidth - finalStudioWidth;
-                    
+
                     // Ensure sidebar is also within its constraints
                     if (finalSidebarWidth < minSidebarWidth) {
                         finalSidebarWidth = minSidebarWidth;
@@ -895,7 +898,7 @@ function KnowledgePageContent({
                         finalSidebarWidth = maxSidebarWidth;
                         finalStudioWidth = availableWidth - finalSidebarWidth;
                     }
-                    
+
                     setStudioWidth(finalStudioWidth);
                     setSidebarWidth(finalSidebarWidth);
                 }
@@ -925,7 +928,9 @@ function KnowledgePageContent({
         document.body.style.userSelect = "none";
     }, [sidebarMode, studioWidth, sidebarWidth]);
 
-    // Studio item click handler
+    // Refresh trigger for sidebar
+    const [refreshSidebarTrigger, setRefreshSidebarTrigger] = useState(0);
+
     const handleItemClickFromStudio = (label: string) => {
         if (label === 'Mind Map' || label === 'Reports') {
             handleGenerateContent({}, label);
@@ -943,8 +948,35 @@ function KnowledgePageContent({
         setTimeout(() => setPendingGeneration(undefined), 100);
     };
 
+    const handleNewChat = async () => {
+        const newSessionId = generateSessionId();
+        if (userId) {
+            try {
+                // Create session
+                await createSession("New Chat", newSessionId, userId);
+
+                // Update state
+                setCurrentSessionId(newSessionId);
+                setConversationMessages([]);
+                setUserConversationRole("owner");
+                setNotebookTitle("New Chat");
+
+                // Trigger sidebar refresh
+                setRefreshSidebarTrigger(prev => prev + 1);
+
+                // Update URL
+                router.push(`/studio?sessionId=${newSessionId}`, { scroll: false });
+
+            } catch (err) {
+                console.error("Failed to create new chat:", err);
+            }
+        }
+    };
+
     const handleCreateNotebook = () => {
-        setShowUploadModal(true);
+        handleNewChat().then(() => {
+            setShowUploadModal(true);
+        });
     };
 
     // Convert documents to source format for Sidebar
@@ -975,7 +1007,7 @@ function KnowledgePageContent({
                 onShare={() => setShowShareModal(true)}
                 onOpenBriefing={() => setShowDailyBriefing(true)}
                 onMeetings={() => setShowMeetingsModal(true)}
-                currentUserId={userId}
+                currentUserId={userId || undefined}
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
@@ -996,9 +1028,9 @@ function KnowledgePageContent({
                             const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
                                 headers: { "X-User-Id": userId }
                             });
-                            
+
                             console.log(`[Studio] Access check response status: ${accessCheck.status}`);
-                            
+
                             if (accessCheck.ok) {
                                 const conversationData = await accessCheck.json();
                                 console.log(`[Studio] ✅ Access verified, conversation data:`, {
@@ -1006,23 +1038,23 @@ function KnowledgePageContent({
                                     title: conversationData.title,
                                     messageCount: conversationData.messages?.length || 0
                                 });
-                                
+
                                 // Clear previous conversation messages and state
                                 setConversationMessages([]);
                                 setUserConversationRole(null);
                                 setIsLoadingConversation(true);
-                                
+
                                 // Set the new conversation ID - this will trigger loadConversation useEffect
                                 console.log(`[Studio] Setting currentSessionId to: ${conversationId}`);
                                 setCurrentSessionId(conversationId);
-                                
+
                                 // Call onSessionChange to ensure WebSocket connects
                                 console.log(`[Studio] Calling onSessionChange with: ${conversationId}`);
                                 onSessionChange(conversationId);
-                                
+
                                 // Update URL without reload to reflect the conversation
                                 router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
-                                
+
                                 console.log(`[Studio] ✅ Conversation switch initiated for: ${conversationId}`);
                             } else {
                                 const errorText = await accessCheck.text();
@@ -1042,7 +1074,7 @@ function KnowledgePageContent({
             <main className="flex-1 flex flex-col md:flex-row overflow-hidden p-2 md:p-4 gap-2 relative">
                 {/* Mobile overlay for sidebar */}
                 {isMobile && showMobileSidebar && (
-                    <div 
+                    <div
                         className="fixed inset-0 bg-black/50 z-40 md:hidden"
                         onClick={() => setShowMobileSidebar(false)}
                     />
@@ -1057,8 +1089,8 @@ function KnowledgePageContent({
                             initial={{ flex: 0, width: sidebarWidth }}
                             animate={{
                                 flex: isMobile ? (showMobileSidebar ? 1 : 0) : (isSidebarCollapsed ? 0 : 1),
-                                width: isMobile 
-                                    ? (showMobileSidebar ? "100%" : "0") 
+                                width: isMobile
+                                    ? (showMobileSidebar ? "100%" : "0")
                                     : (isSidebarCollapsed ? 48 : "100%"),
                             }}
                             transition={{
@@ -1066,7 +1098,7 @@ function KnowledgePageContent({
                                 ease: [0.4, 0, 0.2, 1],
                             }}
                             className={`flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
-                            style={{ 
+                            style={{
                                 minWidth: isMobile ? (showMobileSidebar ? "100%" : "0") : (isSidebarCollapsed ? "48px" : "0"),
                             }}
                         >
@@ -1105,10 +1137,14 @@ function KnowledgePageContent({
                                     selectedSubagents={selectedSubagents}
                                     onSubagentsChange={setSelectedSubagents}
                                     chatMessages={chatMessages}
+                                    onNewChat={handleNewChat}
+                                    refreshTrigger={refreshSidebarTrigger}
                                     onSendChatMessage={async (message: string) => {
                                         // Add user message
                                         const userMessage = {
                                             id: Date.now().toString(),
+                                            // ... rest matches until line 1350
+
                                             role: "user" as const,
                                             content: message,
                                             timestamp: new Date(),
@@ -1126,7 +1162,7 @@ function KnowledgePageContent({
                                                         content: m.content,
                                                     })),
                                                 },
-                                                userId
+                                                userId || "user-123"
                                             );
 
                                             // Log the response structure
@@ -1144,16 +1180,16 @@ function KnowledgePageContent({
                                                 // Find the server metadata to check if it requires OAuth
                                                 const serverMetadata = mcpServers.find(s => s.name === tool.server);
                                                 const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
-                                                
+
                                                 // Get OAuth provider key from server name
                                                 const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
-                                                
+
                                                 // Check actual connection status
                                                 const providerKey = getNangoProviderKey(tool.server);
                                                 const isConnected = providerKey ? nangoConnections.some(
                                                     (c) => c.provider === providerKey || c.provider_config_key === providerKey
                                                 ) : false;
-                                                
+
                                                 return {
                                                     server: tool.server,
                                                     toolName: tool.toolName,
@@ -1182,7 +1218,7 @@ function KnowledgePageContent({
                                                     const isConnected = providerKey ? nangoConnections.some(
                                                         (c) => c.provider === providerKey || c.provider_config_key === providerKey
                                                     ) : false;
-                                                    
+
                                                     return {
                                                         server: tool.server,
                                                         toolName: tool.toolName,
@@ -1193,7 +1229,7 @@ function KnowledgePageContent({
                                                         connected: isConnected,
                                                     };
                                                 });
-                                                
+
                                                 return {
                                                     id: `suggested-subagent-${index}`,
                                                     name: subagent.name,
@@ -1232,7 +1268,7 @@ function KnowledgePageContent({
                                                 agent_description: response.agent_description,
                                                 system_prompt: response.system_prompt,
                                             });
-                                            
+
                                             // Update suggested tools
                                             setSuggestedTools(suggestedToolsList);
                                             // Also add to selected tools (only if no sub-agents, or if main agent has tools)
@@ -1240,7 +1276,7 @@ function KnowledgePageContent({
                                             if (suggestedToolsList.length > 0) {
                                                 setSelectedTools(suggestedToolsList);
                                             }
-                                            
+
                                             // Update suggested sub-agents
                                             if (suggestedSubagentsList.length > 0) {
                                                 setSelectedSubagents(suggestedSubagentsList);
@@ -1269,7 +1305,7 @@ function KnowledgePageContent({
                                         }
                                     }}
                                     isProcessingChat={isProcessingChat}
-                                    onSessionSelect={async (sessionId) => {
+                                    onConversationSelect={async (sessionId) => {
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (userId) {
                                             try {
@@ -1299,16 +1335,16 @@ function KnowledgePageContent({
                         // In sources mode, use fixed width
                         <motion.div
                             animate={{
-                                width: isMobile 
-                                    ? (showMobileSidebar ? "100%" : "0") 
-                                    : (isSidebarCollapsed ? 48 : Math.min(sidebarWidth, isTablet ? 300 : 450)),
+                                width: isMobile
+                                    ? (showMobileSidebar ? "100%" : "0")
+                                    : (isSidebarCollapsed ? 48 : Math.min(sidebarWidth, isTablet ? 280 : 450)),
                             }}
                             transition={{
                                 duration: 0.3,
                                 ease: [0.4, 0, 0.2, 1], // Custom easing for smooth animation
                             }}
                             className={`shrink-0 flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
-                            style={{ maxWidth: isTablet && !isSidebarCollapsed ? '300px' : 'none' }}
+                            style={{ maxWidth: isTablet && !isSidebarCollapsed ? '280px' : 'none' }}
                         >
                             <div className="flex-1 flex overflow-hidden">
                                 <Sidebar
@@ -1344,6 +1380,8 @@ function KnowledgePageContent({
                                     selectedSubagents={selectedSubagents}
                                     onSubagentsChange={setSelectedSubagents}
                                     chatMessages={chatMessages}
+                                    onNewChat={handleNewChat}
+                                    refreshTrigger={refreshSidebarTrigger}
                                     onSendChatMessage={async (message: string) => {
                                         // Add user message
                                         const userMessage = {
@@ -1375,16 +1413,16 @@ function KnowledgePageContent({
                                                 // Find the server metadata to check if it requires OAuth
                                                 const serverMetadata = mcpServers.find(s => s.name === tool.server);
                                                 const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
-                                                
+
                                                 // Get OAuth provider key from server name
                                                 const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
-                                                
+
                                                 // Check actual connection status
                                                 const providerKey = getNangoProviderKey(tool.server);
                                                 const isConnected = providerKey ? nangoConnections.some(
                                                     (c) => c.provider === providerKey || c.provider_config_key === providerKey
                                                 ) : false;
-                                                
+
                                                 return {
                                                     server: tool.server,
                                                     toolName: tool.toolName,
@@ -1413,7 +1451,7 @@ function KnowledgePageContent({
                                                     const isConnected = providerKey ? nangoConnections.some(
                                                         (c) => c.provider === providerKey || c.provider_config_key === providerKey
                                                     ) : false;
-                                                    
+
                                                     return {
                                                         server: tool.server,
                                                         toolName: tool.toolName,
@@ -1424,7 +1462,7 @@ function KnowledgePageContent({
                                                         connected: isConnected,
                                                     };
                                                 });
-                                                
+
                                                 return {
                                                     id: `suggested-subagent-${index}`,
                                                     name: subagent.name,
@@ -1438,7 +1476,7 @@ function KnowledgePageContent({
                                             if (suggestedToolsList.length > 0) {
                                                 setSelectedTools(suggestedToolsList);
                                             }
-                                            
+
                                             // Update suggested sub-agents
                                             if (suggestedSubagentsList.length > 0) {
                                                 setSelectedSubagents(suggestedSubagentsList);
@@ -1461,13 +1499,26 @@ function KnowledgePageContent({
                                         }
                                     }}
                                     isProcessingChat={isProcessingChat}
+                                    onConversationSelect={(conversationId) => {
+                                        console.log(`[Studio] Conversation selected from sidebar: ${conversationId}`);
+                                        if (conversationId === currentSessionId) return;
+
+                                        // Update session ID and reset chat state
+                                        setCurrentSessionId(conversationId);
+                                        setConversationMessages([]);
+                                        setUserConversationRole(null);
+                                        setIsLoadingConversation(true);
+
+                                        // Update URL
+                                        router.push(`/studio?sessionId=${conversationId}`, { scroll: false });
+                                    }}
                                 />
                             </div>
                         </motion.div>
                     )}
 
                     {/* Resize handle between sidebar and chat (only in sources mode) - centered in gap */}
-                    {!isSidebarCollapsed && sidebarMode === "sources" && !isMobile && (
+                    {!isSidebarCollapsed && (sidebarMode === "sources" || sidebarMode === "conversations") && !isMobile && (
                         <div className="hidden md:flex items-center justify-center shrink-0 w-4">
                             <ResizeHandle onMouseDown={startResizingSidebar} />
                         </div>
@@ -1475,7 +1526,7 @@ function KnowledgePageContent({
 
                     {/* Chat Section - Completely hidden when in create-agent or agents mode */}
                     <AnimatePresence>
-                        {sidebarMode === "sources" && (
+                        {(sidebarMode === "sources" || sidebarMode === "conversations") && (
                             <motion.div
                                 initial={{ width: 0, opacity: 0 }}
                                 animate={{ width: "auto", opacity: 1, flex: 1 }}
@@ -1485,8 +1536,8 @@ function KnowledgePageContent({
                                     ease: [0.4, 0, 0.2, 1],
                                 }}
                                 className={`flex flex-col min-w-0 ${isMobile && showMobileSidebar ? 'hidden' : ''}`}
-                                style={{ 
-                                    minWidth: isTablet ? '280px' : '300px',
+                                style={{
+                                    minWidth: isTablet ? '260px' : '300px',
                                     flex: '1 1 0%',
                                     maxWidth: isTablet ? 'none' : 'none'
                                 }}
@@ -1512,78 +1563,78 @@ function KnowledgePageContent({
                                             sessionId={currentSessionId || undefined}
                                             selectedAgentId={selectedAgentId || undefined}
                                             messages={
-                                            // ALWAYS use conversationMessages (loaded from database) for ALL session types
-                                            // Merge with WebSocket messages for real-time updates
-                                            (() => {
-                                                const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId || "");
-                                                const wsMessages = wsContext?.messages || [];
-                                                console.log(`[ChatPanel messages] currentSessionId=${currentSessionId}, isUUID=${isUUID}, conversationMessages.length=${conversationMessages.length}, wsMessages.length=${wsMessages.length}, isLoadingConversation=${isLoadingConversation}`);
-                                                
-                                                // Use Map-based deduplication to ensure DB messages (source of truth) take precedence
-                                                // This prevents message jumping when messages exist in both DB and WebSocket
-                                                const messageMap = new Map<string, typeof conversationMessages[0]>();
-                                                
-                                                // First, add all database messages (source of truth - these have correct timestamps from DB)
-                                                conversationMessages.forEach((msg) => {
-                                                    messageMap.set(msg.id, msg);
-                                                });
-                                                
-                                                console.log(`[ChatPanel messages] Starting with ${conversationMessages.length} conversation messages from database`);
-                                                
-                                                // Then, add WebSocket messages that don't exist in database (real-time updates)
-                                                // Only add if message doesn't already exist in map (DB messages take precedence)
-                                                wsMessages.forEach((wsMsg) => {
-                                                    // Only add if message ID doesn't exist in map
-                                                    // Database messages are the source of truth, so don't overwrite them
-                                                    if (!messageMap.has(wsMsg.id)) {
-                                                        messageMap.set(wsMsg.id, {
-                                                            id: wsMsg.id,
-                                                            role: wsMsg.role,
-                                                            content: wsMsg.content,
-                                                            timestamp: wsMsg.timestamp,
-                                                            sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg.metadata.sources : [],
-                                                            metadata: {
-                                                                ...wsMsg.metadata,
-                                                                // Preserve user_id to identify who sent the message
-                                                                userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId,
-                                                            }
-                                                        });
-                                                        console.log(`[ChatPanel messages] Added WebSocket message from ${wsMsg.role}: ${wsMsg.content.substring(0, 50)}...`);
-                                                    }
-                                                });
-                                                
-                                                // Convert map to array
-                                                const merged = Array.from(messageMap.values());
-                                                
-                                                // Sort by timestamp to maintain chronological order
-                                                // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
-                                                merged.sort((a, b) => {
-                                                    // Primary: Timestamp (chronological order)
-                                                    const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
-                                                    
-                                                    // If timestamps differ significantly (>1ms), use timestamp
-                                                    if (Math.abs(timeDiff) > 1) {
+                                                // ALWAYS use conversationMessages (loaded from database) for ALL session types
+                                                // Merge with WebSocket messages for real-time updates
+                                                (() => {
+                                                    const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId || "");
+                                                    const wsMessages = wsContext?.messages || [];
+                                                    console.log(`[ChatPanel messages] currentSessionId=${currentSessionId}, isUUID=${isUUID}, conversationMessages.length=${conversationMessages.length}, wsMessages.length=${wsMessages.length}, isLoadingConversation=${isLoadingConversation}`);
+
+                                                    // Use Map-based deduplication to ensure DB messages (source of truth) take precedence
+                                                    // This prevents message jumping when messages exist in both DB and WebSocket
+                                                    const messageMap = new Map<string, typeof conversationMessages[0]>();
+
+                                                    // First, add all database messages (source of truth - these have correct timestamps from DB)
+                                                    conversationMessages.forEach((msg) => {
+                                                        messageMap.set(msg.id, msg);
+                                                    });
+
+                                                    console.log(`[ChatPanel messages] Starting with ${conversationMessages.length} conversation messages from database`);
+
+                                                    // Then, add WebSocket messages that don't exist in database (real-time updates)
+                                                    // Only add if message doesn't already exist in map (DB messages take precedence)
+                                                    wsMessages.forEach((wsMsg) => {
+                                                        // Only add if message ID doesn't exist in map
+                                                        // Database messages are the source of truth, so don't overwrite them
+                                                        if (!messageMap.has(wsMsg.id)) {
+                                                            messageMap.set(wsMsg.id, {
+                                                                id: wsMsg.id,
+                                                                role: wsMsg.role,
+                                                                content: wsMsg.content,
+                                                                timestamp: wsMsg.timestamp,
+                                                                sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg.metadata.sources : [],
+                                                                metadata: {
+                                                                    ...wsMsg.metadata,
+                                                                    // Preserve user_id to identify who sent the message
+                                                                    userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId,
+                                                                }
+                                                            });
+                                                            console.log(`[ChatPanel messages] Added WebSocket message from ${wsMsg.role}: ${wsMsg.content.substring(0, 50)}...`);
+                                                        }
+                                                    });
+
+                                                    // Convert map to array
+                                                    const merged = Array.from(messageMap.values());
+
+                                                    // Sort by timestamp to maintain chronological order
+                                                    // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
+                                                    merged.sort((a, b) => {
+                                                        // Primary: Timestamp (chronological order)
+                                                        const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+
+                                                        // If timestamps differ significantly (>1ms), use timestamp
+                                                        if (Math.abs(timeDiff) > 1) {
+                                                            return timeDiff;
+                                                        }
+
+                                                        // Secondary: Role (user before assistant) for logical conversation flow
+                                                        if (a.role === "user" && b.role === "assistant") return -1;
+                                                        if (a.role === "assistant" && b.role === "user") return 1;
+
+                                                        // Tertiary: Message ID (lexicographic) for stable ordering when timestamps/roles are identical
+                                                        // This ensures consistent ordering when multiple users send messages simultaneously
+                                                        if (a.id && b.id) {
+                                                            return a.id.localeCompare(b.id);
+                                                        }
+
+                                                        // Fallback to timestamp if IDs are missing
                                                         return timeDiff;
-                                                    }
-                                                    
-                                                    // Secondary: Role (user before assistant) for logical conversation flow
-                                                    if (a.role === "user" && b.role === "assistant") return -1;
-                                                    if (a.role === "assistant" && b.role === "user") return 1;
-                                                    
-                                                    // Tertiary: Message ID (lexicographic) for stable ordering when timestamps/roles are identical
-                                                    // This ensures consistent ordering when multiple users send messages simultaneously
-                                                    if (a.id && b.id) {
-                                                        return a.id.localeCompare(b.id);
-                                                    }
-                                                    
-                                                    // Fallback to timestamp if IDs are missing
-                                                    return timeDiff;
-                                                });
-                                                console.log(`[ChatPanel messages] ✅ Returning ${merged.length} merged messages (${conversationMessages.length} from DB + ${merged.length - conversationMessages.length} from WebSocket)`);
-                                                // ALWAYS return the merged array (even if empty) - this ensures messages from database are displayed
-                                                return merged;
-                                            })()
-                                        }
+                                                    });
+                                                    console.log(`[ChatPanel messages] ✅ Returning ${merged.length} merged messages (${conversationMessages.length} from DB + ${merged.length - conversationMessages.length} from WebSocket)`);
+                                                    // ALWAYS return the merged array (even if empty) - this ensures messages from database are displayed
+                                                    return merged;
+                                                })()
+                                            }
                                             readOnly={(() => {
                                                 const readOnlyValue = userConversationRole === "viewer";
                                                 console.log(`[ChatPanel readOnly] userConversationRole=${userConversationRole}, readOnly=${readOnlyValue}`);
@@ -1606,7 +1657,7 @@ function KnowledgePageContent({
 
                 {/* Mobile overlay for studio */}
                 {isMobile && showMobileStudio && (
-                    <div 
+                    <div
                         className="fixed inset-0 bg-black/50 z-40 md:hidden"
                         onClick={() => setShowMobileStudio(false)}
                     />
@@ -1614,11 +1665,11 @@ function KnowledgePageContent({
 
                 {/* Studio Section - Fixed on the right, doesn't move during animation */}
                 <div
-                    style={{ 
-                        width: isMobile 
-                            ? (showMobileStudio ? "100%" : "0") 
-                            : (isStudioCollapsed ? "48px" : `${Math.min(studioWidth, isTablet ? 320 : 500)}px`),
-                        maxWidth: isTablet && !isStudioCollapsed ? '320px' : 'none'
+                    style={{
+                        width: isMobile
+                            ? (showMobileStudio ? "100%" : "0")
+                            : (isStudioCollapsed ? "48px" : `${Math.min(studioWidth, isTablet ? 300 : 500)}px`),
+                        maxWidth: isTablet && !isStudioCollapsed ? '300px' : 'none'
                     }}
                     className={`shrink-0 flex items-stretch transition-all duration-75 ${isMobile ? (showMobileStudio ? 'fixed inset-y-0 right-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
                 >
@@ -1827,7 +1878,7 @@ function KnowledgePageContent({
                     <DailyBriefing
                         isOpen={showDailyBriefing}
                         onClose={() => setShowDailyBriefing(false)}
-                        userId={userId}
+                        userId={userId || undefined}
                         onStartConversation={(prompt) => {
                             // Close the briefing
                             setShowDailyBriefing(false);
@@ -1858,14 +1909,14 @@ export default function KnowledgePage() {
     // Use a polling approach to detect URL changes since Next.js router doesn't trigger events
     useEffect(() => {
         if (!isLoaded || !isSignedIn || !userId) return;
-        
+
         let lastSessionId: string | null = null;
-        
+
         const checkUrlParams = () => {
             const urlParams = new URLSearchParams(window.location.search);
             // Support both sessionId (new) and conversationId (backward compatibility)
             const sessionId = urlParams.get('sessionId') || urlParams.get('conversationId');
-            
+
             // Only update if sessionId changed and is different from current
             if (sessionId && sessionId !== lastSessionId && sessionId !== currentSessionId) {
                 lastSessionId = sessionId;
@@ -1901,27 +1952,27 @@ export default function KnowledgePage() {
                 console.log(`[Studio] SessionId removed from URL, resetting session`);
             }
         };
-        
+
         // Check immediately
         checkUrlParams();
-        
+
         // Poll for URL changes every 300ms (only when on /studio page)
         const interval = setInterval(() => {
             if (window.location.pathname === '/studio') {
                 checkUrlParams();
             }
         }, 300);
-        
+
         // Also listen for popstate (back/forward) and pushstate (programmatic navigation)
         window.addEventListener('popstate', checkUrlParams);
-        
+
         // Override pushState to detect programmatic navigation
         const originalPushState = history.pushState;
-        history.pushState = function(...args) {
+        history.pushState = function (...args) {
             originalPushState.apply(history, args);
             setTimeout(checkUrlParams, 100);
         };
-        
+
         return () => {
             clearInterval(interval);
             window.removeEventListener('popstate', checkUrlParams);
@@ -1939,9 +1990,9 @@ export default function KnowledgePage() {
                 const urlParams = new URLSearchParams(window.location.search);
                 // Support both sessionId (new) and conversationId (backward compatibility)
                 const sessionId = urlParams.get('sessionId') || urlParams.get('conversationId');
-                
+
                 console.log(`[Studio] Initializing session. URL sessionId: ${sessionId}`);
-                
+
                 if (sessionId) {
                     // User clicked a notification or share link - load this session
                     try {
@@ -1980,8 +2031,8 @@ export default function KnowledgePage() {
                 } else {
                     // No existing sessions - create a new one
                     const newSessionId = generateSessionId();
-                    setCurrentSessionId(newSessionId);
                     await createSession("New Notebook", newSessionId, userId);
+                    setCurrentSessionId(newSessionId);
                 }
             } catch (error) {
                 console.error("Failed to initialize session:", error);
@@ -1995,7 +2046,7 @@ export default function KnowledgePage() {
 
         initSession();
     }, [isLoaded, isSignedIn, user]);
-    
+
 
     // Redirect if not signed in
     useEffect(() => {

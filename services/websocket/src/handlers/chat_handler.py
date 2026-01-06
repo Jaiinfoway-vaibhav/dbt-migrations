@@ -20,34 +20,43 @@ logger = logging.getLogger(__name__)
 # Agent Factory service URL
 AGENT_FACTORY_URL = os.getenv("AGENT_FACTORY_URL", "http://localhost:8007")
 
-# Import ChatAgent with proper path resolution
-# Try MCP-enabled ChatAgent first, then fallback to regular ChatAgent
+# Lazy import function for ChatAgent to avoid dependency issues at module load time
+def _lazy_import_chat_agents():
+    """Lazy import ChatAgent classes - only import when needed."""
+    global MCPChatAgent, ChatAgent
+    
+    if MCPChatAgent is not None or ChatAgent is not None:
+        return  # Already imported
+    
+    try:
+        # First try: If services are installed as editable packages
+        from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
+        from services.agents.src.agents.chat_agent import ChatAgent
+        logger.debug("Imported MCPChatAgent from installed package")
+    except (ImportError, AttributeError) as e:
+        try:
+            # Second try: Direct import (if running from workspace root)
+            from agents.src.agents.mcp_chat_agent import MCPChatAgent
+            from agents.src.agents.chat_agent import ChatAgent
+            logger.debug("Imported MCPChatAgent via direct import")
+        except (ImportError, AttributeError):
+            # Third try: Add project root to path and import
+            project_root = Path(__file__).parent.parent.parent.parent.parent
+            if str(project_root) not in sys.path:
+                sys.path.insert(0, str(project_root))
+            try:
+                from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
+                from services.agents.src.agents.chat_agent import ChatAgent
+                logger.info(f"Imported MCPChatAgent by adding project root to path: {project_root}")
+            except (ImportError, AttributeError) as e:
+                logger.error(f"Failed to import MCPChatAgent: {e}")
+                logger.warning("MCPChatAgent not available. Using demo responses.")
+                MCPChatAgent = None
+                ChatAgent = None
+
+# Initialize as None - will be imported lazily when needed
 MCPChatAgent = None
 ChatAgent = None
-
-try:
-    # First try: If services are installed as editable packages
-    from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
-    from services.agents.src.agents.chat_agent import ChatAgent
-    logger.debug("Imported MCPChatAgent from installed package")
-except ImportError:
-    try:
-        # Second try: Direct import (if running from workspace root)
-        from agents.src.agents.mcp_chat_agent import MCPChatAgent
-        from agents.src.agents.chat_agent import ChatAgent
-        logger.debug("Imported MCPChatAgent via direct import")
-    except ImportError:
-        # Third try: Add project root to path and import
-        project_root = Path(__file__).parent.parent.parent.parent.parent
-        if str(project_root) not in sys.path:
-            sys.path.insert(0, str(project_root))
-        try:
-            from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
-            from services.agents.src.agents.chat_agent import ChatAgent
-            logger.info(f"Imported MCPChatAgent by adding project root to path: {project_root}")
-        except ImportError as e:
-            logger.error(f"Failed to import MCPChatAgent: {e}")
-            logger.warning("MCPChatAgent not available. Using demo responses.")
 
 
 
@@ -177,6 +186,9 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
         
         # Use default MCP-enabled agent if no custom agent or if agent loading failed
         if not agent_id:
+            # Lazy import agents only when needed
+            _lazy_import_chat_agents()
+            
             if MCPChatAgent is not None:
                 chat_agent = MCPChatAgent()
                 agent_type = "mcp-chat-agent"

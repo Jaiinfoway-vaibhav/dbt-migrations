@@ -98,20 +98,20 @@ export function ActivityTimeline({ userId, days }: Props) {
   }
 
   return (
-    <div className="bg-white p-6 rounded-lg shadow">
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-xl font-semibold text-gray-900">Activity Timeline</h2>
-        <span className="text-sm text-gray-500">
+    <div className="bg-white p-3 sm:p-4 md:p-6 rounded-lg sm:rounded-xl shadow">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-4 mb-3 sm:mb-4">
+        <h2 className="text-base sm:text-lg md:text-xl font-semibold text-gray-900">Activity Timeline</h2>
+        <span className="text-xs sm:text-sm text-gray-500 whitespace-nowrap">
           Last {days} days • {chartData.length} data points
         </span>
       </div>
 
       {chartData.length === 0 ? (
-        <div className="text-center py-12 text-gray-500">
+        <div className="text-center py-8 sm:py-12 text-gray-500 text-sm sm:text-base">
           No activity data available for this period
         </div>
       ) : (
-        <ResponsiveContainer width="100%" height={300}>
+        <ResponsiveContainer width="100%" height={250} className="sm:h-[300px]">
           <LineChart data={chartData}>
             <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
             <XAxis

@@ -13,25 +13,39 @@ router = APIRouter(prefix="/api/transcription", tags=["transcription"])
 
 settings = get_settings()
 
-# Import Gemini Transcription Agent
-try:
-    from services.agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
-    logger.debug("Imported GeminiTranscriptionAgent from installed package")
-except ImportError:
+# Lazy import Gemini Transcription Agent to avoid dependency issues at module load time
+GeminiTranscriptionAgent = None
+_agent_import_failed = False
+
+def _lazy_import_transcription_agent():
+    """Lazy import GeminiTranscriptionAgent - only import when needed."""
+    global GeminiTranscriptionAgent, _agent_import_failed
+    
+    if GeminiTranscriptionAgent is not None:
+        return  # Already imported
+    
+    if _agent_import_failed:
+        return  # Already tried and failed
+    
     try:
-        from agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
-        logger.debug("Imported GeminiTranscriptionAgent via direct import")
-    except ImportError:
-        import sys
-        project_root = Path(__file__).parent.parent.parent.parent.parent
-        if str(project_root) not in sys.path:
-            sys.path.insert(0, str(project_root))
+        from services.agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
+        logger.debug("Imported GeminiTranscriptionAgent from installed package")
+    except (ImportError, AttributeError):
         try:
-            from services.agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
-            logger.info(f"Imported GeminiTranscriptionAgent by adding project root to path: {project_root}")
-        except ImportError as e:
-            logger.error(f"Failed to import GeminiTranscriptionAgent: {e}")
-            GeminiTranscriptionAgent = None
+            from agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
+            logger.debug("Imported GeminiTranscriptionAgent via direct import")
+        except (ImportError, AttributeError):
+            import sys
+            project_root = Path(__file__).parent.parent.parent.parent.parent
+            if str(project_root) not in sys.path:
+                sys.path.insert(0, str(project_root))
+            try:
+                from services.agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
+                logger.info(f"Imported GeminiTranscriptionAgent by adding project root to path: {project_root}")
+            except (ImportError, AttributeError) as e:
+                logger.error(f"Failed to import GeminiTranscriptionAgent: {e}")
+                GeminiTranscriptionAgent = None
+                _agent_import_failed = True
 
 
 class TranscriptionResponse(BaseModel):
@@ -48,6 +62,10 @@ _transcription_agent: Optional[GeminiTranscriptionAgent] = None
 async def get_transcription_agent() -> GeminiTranscriptionAgent:
     """Get or create the transcription agent instance."""
     global _transcription_agent
+    
+    # Lazy import agent only when needed
+    _lazy_import_transcription_agent()
+    
     if _transcription_agent is None:
         if GeminiTranscriptionAgent is None:
             raise HTTPException(

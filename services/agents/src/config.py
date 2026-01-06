@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     debug: bool = False
 
     # Database
-    database_url: str = "postgresql://admin:password@localhost:5432/intellibooks"
+    database_url: str = "postgresql://admin:devpassword123@localhost:5435/intellibooks"
 
     # Redis
     redis_url: str = "redis://localhost:6379"
