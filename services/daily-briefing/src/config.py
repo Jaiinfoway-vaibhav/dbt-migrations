@@ -1,8 +1,19 @@
 """Configuration management for Daily Briefing Service."""
 
 import os
+from pathlib import Path
 from typing import Optional
 from pydantic_settings import BaseSettings
+from pydantic import ConfigDict
+
+# Calculate absolute paths for env files
+_current_file = Path(__file__).resolve()
+_service_dir = _current_file.parent.parent  # services/daily-briefing/
+_root_dir = _service_dir.parent.parent  # project root
+
+# Env file paths (absolute)
+_root_env = _root_dir / ".env"
+_service_env = _service_dir / ".env"
 
 
 class Settings(BaseSettings):
@@ -10,16 +21,16 @@ class Settings(BaseSettings):
 
     # Service config
     service_name: str = "daily-briefing"
-    port: int = int(os.getenv("DAILY_BRIEFING_PORT", "8008"))
+    port: int = 8008
     host: str = "0.0.0.0"
-    debug: bool = os.getenv("DEBUG", "false").lower() == "true"
+    debug: bool = False
 
-    # Database
-    postgres_host: str = os.getenv("POSTGRES_HOST", "localhost")
-    postgres_port: int = int(os.getenv("POSTGRES_PORT", "5432"))
-    postgres_db: str = os.getenv("POSTGRES_DB", "intellibooks")
-    postgres_user: str = os.getenv("POSTGRES_USER", "admin")
-    postgres_password: str = os.getenv("POSTGRES_PASSWORD", "devpassword123")
+    # Database - Use Pydantic field defaults, loaded from .env file
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "intellibooks"
+    postgres_user: str = "admin"
+    postgres_password: str = "devpassword123"
 
     @property
     def database_url(self) -> str:
@@ -27,27 +38,30 @@ class Settings(BaseSettings):
         return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
 
     # Neo4j
-    neo4j_uri: str = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-    neo4j_user: str = os.getenv("NEO4J_USER", "neo4j")
-    neo4j_password: str = os.getenv("NEO4J_PASSWORD", "devpassword123")
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "devpassword123"
+    neo4j_database: str = "neo4j"
 
     # Nango OAuth
-    nango_secret_key: str = os.getenv("NANGO_SECRET_KEY", "51a1dd9a-396e-4d9a-b84c-cf4146771014")
+    nango_secret_key: str = "51a1dd9a-396e-4d9a-b84c-cf4146771014"
     nango_api_url: str = "https://api.nango.dev"
 
     # Other services
-    rag_service_url: str = os.getenv("RAG_SERVICE_URL", "http://localhost:8002")
-    context_aggregator_url: str = os.getenv("CONTEXT_AGGREGATOR_URL", "http://localhost:8006")
-    mcp_gateway_url: str = os.getenv("MCP_GATEWAY_URL", "http://localhost:8005")
+    rag_service_url: str = "http://localhost:8002"
+    context_aggregator_url: str = "http://localhost:8006"
+    mcp_gateway_url: str = "http://localhost:8005"
 
     # Storage paths
-    attachment_storage_path: str = os.getenv("ATTACHMENT_STORAGE_PATH", "/data/attachments")
-    json_export_path: str = os.getenv("JSON_EXPORT_PATH", "/data/exports/daily")
+    attachment_storage_path: str = "./data/attachments"
+    json_export_path: str = "./data/exports/daily"
 
     # LLM
-    openai_api_key: Optional[str] = os.getenv("OPENAI_API_KEY")
-    anthropic_api_key: Optional[str] = os.getenv("ANTHROPIC_API_KEY")
-    openrouter_api_key: Optional[str] = os.getenv("OPENROUTER_API_KEY")
+    openai_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    openrouter_model: str = "anthropic/claude-sonnet-4"
+    default_llm_provider: str = "openrouter"
 
     # Scheduler
     daily_briefing_hour: int = 9  # 9 AM
@@ -57,10 +71,12 @@ class Settings(BaseSettings):
     activity_retention_days: int = 90
     json_export_retention_days: int = 30
 
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
-        extra = "ignore"  # Ignore extra environment variables
+    model_config = ConfigDict(
+        env_file=(str(_root_env), str(_service_env)),  # Load root .env first, then local .env overrides
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",  # Ignore extra environment variables
+    )
 
 
 # Global settings instance

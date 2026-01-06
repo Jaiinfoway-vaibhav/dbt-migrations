@@ -72,7 +72,7 @@ async def lifespan(app: FastAPI):
     import os
     intelligence_agent = IntelligenceQueryAgent(
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"),
-        postgres_url=os.getenv("DATABASE_URL", "postgresql://admin:devpassword123@localhost:5432/intellibooks"),
+        postgres_url=settings.database_url,  # Use settings from .env file
         daily_briefing_url=os.getenv("DAILY_BRIEFING_URL", "http://localhost:8008")
     )
 

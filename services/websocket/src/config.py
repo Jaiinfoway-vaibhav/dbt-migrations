@@ -62,9 +62,18 @@ class Settings(BaseSettings):
     # CORS
     cors_origins: list[str] = ["http://localhost:3001", "http://localhost:3000"]
 
-    # Database
-    database_url: str = "sqlite:///./chat.db"
-    
+    # Database - Use PostgreSQL
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "intellibooks"
+    postgres_user: str = "admin"
+    postgres_password: str = "devpassword123"
+
+    @property
+    def database_url(self) -> str:
+        """Get PostgreSQL connection URL."""
+        return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+
     # Clerk
     clerk_secret_key: str = ""
 

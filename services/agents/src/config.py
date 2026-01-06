@@ -1,9 +1,19 @@
 """Configuration for Agent Service."""
 
 from pydantic_settings import BaseSettings
+from pydantic import ConfigDict
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
+
+# Calculate absolute paths for env files
+_current_file = Path(__file__).resolve()
+_service_dir = _current_file.parent.parent  # services/agents/
+_root_dir = _service_dir.parent.parent  # project root
+
+# Env file paths (absolute)
+_root_env = _root_dir / ".env"
+_service_env = _service_dir / ".env"
 
 
 class WhisperModel(str, Enum):
@@ -20,21 +30,6 @@ class LLMProvider(str, Enum):
     OPENROUTER = "openrouter"
 
 
-def _find_env_file() -> str:
-    """Find .env file, checking service dir first, then project root."""
-    # Check service directory
-    service_env = Path(__file__).parent.parent / ".env"
-    if service_env.exists():
-        return str(service_env)
-
-    # Check project root (services/agents/src -> project root)
-    root_env = Path(__file__).parent.parent.parent.parent / ".env"
-    if root_env.exists():
-        return str(root_env)
-
-    return ".env"
-
-
 class Settings(BaseSettings):
     """Agent Service configuration."""
 
@@ -45,7 +40,16 @@ class Settings(BaseSettings):
     debug: bool = False
 
     # Database
-    database_url: str = "postgresql://admin:password@localhost:5432/intellibooks"
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "intellibooks"
+    postgres_user: str = "admin"
+    postgres_password: str = "devpassword123"
+
+    @property
+    def database_url(self) -> str:
+        """Get PostgreSQL connection URL."""
+        return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
 
     # Redis
     redis_url: str = "redis://localhost:6379"
@@ -71,10 +75,11 @@ class Settings(BaseSettings):
     upload_storage_path: str = "./data/uploads"
     max_audio_size_mb: int = 100
 
-    class Config:
-        env_file = _find_env_file()
-        env_file_encoding = "utf-8"
-        extra = "ignore"  # Ignore extra fields from .env file
+    model_config = ConfigDict(
+        env_file=(str(_root_env), str(_service_env)),  # Load root .env first, then local .env overrides
+        env_file_encoding="utf-8",
+        extra="ignore",  # Ignore extra fields from .env file
+    )
 
 
 @lru_cache()

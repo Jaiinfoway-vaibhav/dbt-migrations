@@ -2,6 +2,7 @@
 
 import logging
 import anthropic
+import httpx
 import json
 from typing import List, Dict, Optional
 from datetime import datetime, timedelta
@@ -12,13 +13,59 @@ logger = logging.getLogger(__name__)
 class InsightGenerator:
     """Generates intelligent insights using Claude over collected data."""
 
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, use_openrouter: bool = False, openrouter_model: str = "anthropic/claude-sonnet-4"):
         """Initialize insight generator.
 
         Args:
-            api_key: Anthropic API key
+            api_key: API key (Anthropic or OpenRouter)
+            use_openrouter: Whether to use OpenRouter instead of direct Anthropic API
+            openrouter_model: Model to use when using OpenRouter
         """
-        self.client = anthropic.Anthropic(api_key=api_key)
+        self.use_openrouter = use_openrouter
+        self.openrouter_model = openrouter_model
+
+        if use_openrouter:
+            self.api_key = api_key
+            self.client = None
+        else:
+            self.client = anthropic.Anthropic(api_key=api_key)
+            self.api_key = None
+
+    async def _call_llm(self, prompt: str, max_tokens: int = 1024) -> str:
+        """Call LLM with the given prompt.
+
+        Args:
+            prompt: The prompt to send
+            max_tokens: Maximum tokens to generate
+
+        Returns:
+            LLM response text
+        """
+        if self.use_openrouter:
+            async with httpx.AsyncClient() as http_client:
+                response = await http_client.post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json"
+                    },
+                    json={
+                        "model": self.openrouter_model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": max_tokens
+                    },
+                    timeout=30.0
+                )
+                response.raise_for_status()
+                result = response.json()
+                return result["choices"][0]["message"]["content"].strip()
+        else:
+            response = self.client.messages.create(
+                model="claude-sonnet-4-5-20250929",
+                max_tokens=max_tokens,
+                messages=[{"role": "user", "content": prompt}]
+            )
+            return response.content[0].text.strip()
 
     async def generate_insights(
         self,
@@ -247,13 +294,7 @@ Return a JSON list of action items with this format:
 Only return the JSON array, no other text."""
 
                 try:
-                    response = self.client.messages.create(
-                        model="claude-sonnet-4-5-20250929",
-                        max_tokens=1024,
-                        messages=[{"role": "user", "content": prompt}]
-                    )
-
-                    action_items_text = response.content[0].text.strip()
+                    action_items_text = await self._call_llm(prompt, max_tokens=1024)
 
                     # Handle markdown code blocks
                     if action_items_text.startswith("```"):
@@ -348,13 +389,7 @@ Only return the JSON array, no other text."""
 
 Provide a concise 2-3 sentence summary of the key points."""
 
-            response = self.client.messages.create(
-                model="claude-sonnet-4-5-20250929",
-                max_tokens=256,
-                messages=[{"role": "user", "content": prompt}]
-            )
-
-            return response.content[0].text.strip()
+            return await self._call_llm(prompt, max_tokens=256)
 
         except Exception as e:
             logger.error(f"LLM summarization failed: {e}")
@@ -409,13 +444,7 @@ Provide a concise 2-3 sentence summary of the key points."""
 Provide a 3-4 sentence executive summary focusing on what needs immediate attention."""
 
         try:
-            response = self.client.messages.create(
-                model="claude-sonnet-4-5-20250929",
-                max_tokens=512,
-                messages=[{"role": "user", "content": prompt}]
-            )
-
-            executive_summary = response.content[0].text.strip()
+            executive_summary = await self._call_llm(prompt, max_tokens=512)
 
         except Exception as e:
             logger.error(f"Failed to generate executive summary: {e}")

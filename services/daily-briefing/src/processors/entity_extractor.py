@@ -3,6 +3,7 @@
 import logging
 import json
 import anthropic
+import httpx
 from typing import Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -11,13 +12,23 @@ logger = logging.getLogger(__name__)
 class EntityExtractor:
     """Extracts people, projects, clients, and topics from activities using Claude."""
 
-    def __init__(self, api_key: str):
+    def __init__(self, api_key: str, use_openrouter: bool = False, openrouter_model: str = "anthropic/claude-sonnet-4"):
         """Initialize entity extractor.
 
         Args:
-            api_key: Anthropic API key for Claude
+            api_key: API key (Anthropic or OpenRouter)
+            use_openrouter: Whether to use OpenRouter instead of direct Anthropic API
+            openrouter_model: Model to use when using OpenRouter
         """
-        self.client = anthropic.Anthropic(api_key=api_key)
+        self.use_openrouter = use_openrouter
+        self.openrouter_model = openrouter_model
+
+        if use_openrouter:
+            self.api_key = api_key
+            self.client = None
+        else:
+            self.client = anthropic.Anthropic(api_key=api_key)
+            self.api_key = None
 
     async def extract_entities_from_activity(self, activity: dict) -> dict:
         """Extract entities from a single activity.
@@ -62,14 +73,33 @@ Rules:
 
 Return ONLY valid JSON, no other text."""
 
-            response = self.client.messages.create(
-                model="claude-sonnet-4-5-20250929",
-                max_tokens=1024,
-                messages=[{"role": "user", "content": prompt}]
-            )
-
-            # Parse JSON response
-            entities_text = response.content[0].text.strip()
+            if self.use_openrouter:
+                # Use OpenRouter API
+                async with httpx.AsyncClient() as http_client:
+                    response = await http_client.post(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {self.api_key}",
+                            "Content-Type": "application/json"
+                        },
+                        json={
+                            "model": self.openrouter_model,
+                            "messages": [{"role": "user", "content": prompt}],
+                            "max_tokens": 1024
+                        },
+                        timeout=30.0
+                    )
+                    response.raise_for_status()
+                    result = response.json()
+                    entities_text = result["choices"][0]["message"]["content"].strip()
+            else:
+                # Use direct Anthropic API
+                response = self.client.messages.create(
+                    model="claude-sonnet-4-5-20250929",
+                    max_tokens=1024,
+                    messages=[{"role": "user", "content": prompt}]
+                )
+                entities_text = response.content[0].text.strip()
 
             # Handle markdown code blocks if present
             if entities_text.startswith("```"):

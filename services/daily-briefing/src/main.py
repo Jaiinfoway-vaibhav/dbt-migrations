@@ -99,7 +99,9 @@ async def generate_daily_briefing(
             mcp_gateway_url=settings.mcp_gateway_url,
             rag_service_url=settings.rag_service_url,
             attachment_storage_path=settings.attachment_storage_path,
-            anthropic_api_key=settings.anthropic_api_key
+            anthropic_api_key=settings.anthropic_api_key,
+            openrouter_api_key=settings.openrouter_api_key,
+            openrouter_model=settings.openrouter_model
         ) as collector:
             result = await collector.collect_and_process(user_id, hours)
 
