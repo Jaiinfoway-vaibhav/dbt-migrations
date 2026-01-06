@@ -19,7 +19,9 @@ class ContextAggregatorCollector(BaseCollector):
         mcp_gateway_url: Optional[str] = None,
         rag_service_url: Optional[str] = None,
         attachment_storage_path: Optional[str] = None,
-        anthropic_api_key: Optional[str] = None
+        anthropic_api_key: Optional[str] = None,
+        openrouter_api_key: Optional[str] = None,
+        openrouter_model: str = "anthropic/claude-sonnet-4"
     ):
         """Initialize collector.
 
@@ -30,6 +32,8 @@ class ContextAggregatorCollector(BaseCollector):
             rag_service_url: RAG service URL for indexing documents
             attachment_storage_path: Path for storing attachments
             anthropic_api_key: Anthropic API key for LLM processing
+            openrouter_api_key: OpenRouter API key (alternative to Anthropic)
+            openrouter_model: Model to use with OpenRouter
         """
         super().__init__(nango_secret_key)
         self.context_aggregator_url = context_aggregator_url
@@ -37,6 +41,8 @@ class ContextAggregatorCollector(BaseCollector):
         self.rag_service_url = rag_service_url
         self.attachment_storage_path = attachment_storage_path
         self.anthropic_api_key = anthropic_api_key
+        self.openrouter_api_key = openrouter_api_key
+        self.openrouter_model = openrouter_model
         self._downloader = None
         self._indexer = None
         self._entity_extractor = None
@@ -457,15 +463,25 @@ class ContextAggregatorCollector(BaseCollector):
         Returns:
             Dict of aggregated entities with counts
         """
-        if not self.anthropic_api_key:
-            logger.warning("Entity extraction disabled (missing Anthropic API key)")
+        # Check if we have either Anthropic or OpenRouter API key
+        if not self.anthropic_api_key and not self.openrouter_api_key:
+            logger.warning("Entity extraction disabled (missing API key)")
             return {"people": {}, "projects": {}, "clients": {}, "topics": {}}
 
         # Lazy import
         from ..processors.entity_extractor import EntityExtractor
 
         if not self._entity_extractor:
-            self._entity_extractor = EntityExtractor(api_key=self.anthropic_api_key)
+            if self.openrouter_api_key:
+                logger.info("Using OpenRouter for entity extraction")
+                self._entity_extractor = EntityExtractor(
+                    api_key=self.openrouter_api_key,
+                    use_openrouter=True,
+                    openrouter_model=self.openrouter_model
+                )
+            else:
+                logger.info("Using Anthropic API for entity extraction")
+                self._entity_extractor = EntityExtractor(api_key=self.anthropic_api_key)
 
         try:
             # Convert activities to format expected by entity extractor
@@ -575,8 +591,9 @@ class ContextAggregatorCollector(BaseCollector):
         Returns:
             List of insight dicts
         """
-        if not self.anthropic_api_key:
-            logger.warning("Insight generation disabled (missing Anthropic API key)")
+        # Check if we have either Anthropic or OpenRouter API key
+        if not self.anthropic_api_key and not self.openrouter_api_key:
+            logger.warning("Insight generation disabled (missing API key)")
             return []
 
         # Lazy import
@@ -584,7 +601,16 @@ class ContextAggregatorCollector(BaseCollector):
         from ..processors.correlation_engine import CorrelationEngine
 
         if not self._insight_generator:
-            self._insight_generator = InsightGenerator(api_key=self.anthropic_api_key)
+            if self.openrouter_api_key:
+                logger.info("Using OpenRouter for insight generation")
+                self._insight_generator = InsightGenerator(
+                    api_key=self.openrouter_api_key,
+                    use_openrouter=True,
+                    openrouter_model=self.openrouter_model
+                )
+            else:
+                logger.info("Using Anthropic API for insight generation")
+                self._insight_generator = InsightGenerator(api_key=self.anthropic_api_key)
 
         if not self._correlation_engine:
             self._correlation_engine = CorrelationEngine()

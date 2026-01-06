@@ -935,7 +935,62 @@ function KnowledgePageContent({
             </main>
 
             {/* Modals */}
-            <ModalsContainer onQuery={handleQuery} />
+            <ModalsContainer 
+                onQuery={handleQuery}
+                currentSessionId={currentSessionId}
+                currentUserId={userId}
+                recordingState={{
+                    isRecording: meetingRecordingHook.isRecording,
+                    duration: meetingRecordingHook.duration,
+                    sessionId: meetingRecordingHook.sessionId,
+                    stopRecording: meetingRecordingHook.stopRecording,
+                    formatDuration: meetingRecordingHook.formatDuration,
+                }}
+                onSessionUpdate={async () => {
+                    // Trigger a reload of the current session to show the new message and documents
+                    if (currentSessionId) {
+                        console.log("[Studio] Session updated, reloading messages and documents");
+                        // Reload session messages
+                        try {
+                            const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
+                                headers: { "X-User-Id": userId || "" }
+                            });
+                            if (res.ok) {
+                                const data = await res.json();
+                                const formattedMessages = (data.messages || []).map((msg: any) => {
+                                    const metadata = msg.metadata || {};
+                                    const feedback = metadata.feedback || {};
+                                    return {
+                                        id: msg.id || msg.message_id,
+                                        role: msg.role,
+                                        content: msg.content,
+                                        timestamp: new Date(msg.created_at),
+                                        sources: [],
+                                        metadata: metadata,
+                                        feedback: feedback
+                                    };
+                                });
+                                dispatch(setConversationMessages(formattedMessages));
+                            }
+                        } catch (error) {
+                            console.error("[Studio] Failed to reload session:", error);
+                        }
+                        // Reload documents
+                        try {
+                            const docs = await fetchDocuments(currentSessionId);
+                            dispatch(setDocuments(docs.map((doc: any) => ({
+                                id: doc.document_id,
+                                filename: doc.filename,
+                                chunks: doc.chunks_count || 0,
+                                uploadedAt: new Date(doc.created_at || Date.now()),
+                                status: doc.status as "processing" | "ready" | "error",
+                            }))));
+                        } catch (error) {
+                            console.error("[Studio] Failed to reload documents:", error);
+                        }
+                    }
+                }}
+            />
         </div>
         </>
     );

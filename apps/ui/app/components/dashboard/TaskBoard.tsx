@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { format, parseISO, isValid } from 'date-fns';
 
 interface Task {
   activity_id: string;
@@ -173,7 +174,14 @@ export function TaskBoard({ userId, hours }: Props) {
                     {/* Due Date */}
                     {task.data.due_date && (
                       <div className="text-xs text-gray-600 mb-1">
-                        Due: {new Date(task.data.due_date).toLocaleDateString()}
+                        Due: {(() => {
+                          try {
+                            const dueDate = parseISO(task.data.due_date);
+                            return isValid(dueDate) ? format(dueDate, 'MMM d, yyyy') : 'Invalid date';
+                          } catch {
+                            return 'Invalid date';
+                          }
+                        })()}
                       </div>
                     )}
 

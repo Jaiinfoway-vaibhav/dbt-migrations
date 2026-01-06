@@ -1,0 +1,105 @@
+"""
+Email Sender Service
+Sends emails via Gmail and Zoho APIs through MCP Gateway
+"""
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import List, Optional
+import httpx
+import os
+
+app = FastAPI(title="Email Sender Service")
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# MCP Gateway URL
+MCP_GATEWAY_URL = os.getenv("MCP_GATEWAY_URL", "http://localhost:8003")
+
+# ============================================================================
+# Models
+# ============================================================================
+
+class SendEmailRequest(BaseModel):
+    user_id: str
+    to: List[str]
+    subject: str
+    body: str
+    cc: Optional[List[str]] = []
+    bcc: Optional[List[str]] = []
+    reply_to: Optional[str] = None
+    source: str = "gmail"  # gmail or zoho
+
+# ============================================================================
+# API Endpoints
+# ============================================================================
+
+@app.post("/api/email/send")
+async def send_email(request: SendEmailRequest):
+    """Send email via Gmail or Zoho"""
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            if request.source == "gmail":
+                # Send via Gmail MCP
+                response = await client.post(
+                    f"{MCP_GATEWAY_URL}/mcp/gmail/send_message",
+                    json={
+                        "user_id": request.user_id,
+                        "to": request.to,
+                        "subject": request.subject,
+                        "body": request.body,
+                        "cc": request.cc,
+                        "bcc": request.bcc,
+                        "reply_to": request.reply_to
+                    }
+                )
+            elif request.source == "zoho":
+                # Send via Zoho MCP
+                response = await client.post(
+                    f"{MCP_GATEWAY_URL}/mcp/zoho/send_message",
+                    json={
+                        "user_id": request.user_id,
+                        "to_address": ",".join(request.to),
+                        "subject": request.subject,
+                        "content": request.body,
+                        "cc_address": ",".join(request.cc) if request.cc else "",
+                        "bcc_address": ",".join(request.bcc) if request.bcc else ""
+                    }
+                )
+            else:
+                raise HTTPException(status_code=400, detail="Invalid email source. Must be 'gmail' or 'zoho'")
+
+            if response.status_code == 200:
+                return {
+                    "success": True,
+                    "message": f"Email sent successfully via {request.source}",
+                    "data": response.json()
+                }
+            else:
+                error_detail = response.text
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Failed to send email via {request.source}: {error_detail}"
+                )
+
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=500, detail=f"Network error: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint"""
+    return {"status": "healthy", "service": "email-sender", "port": 8010}
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8010)

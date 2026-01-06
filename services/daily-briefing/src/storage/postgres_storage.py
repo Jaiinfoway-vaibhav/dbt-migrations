@@ -182,7 +182,27 @@ class PostgresStorage:
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(query, *params)
 
-        return [dict(row) for row in rows]
+        # Parse JSONB fields from strings to objects
+        activities = []
+        for row in rows:
+            activity = dict(row)
+            # Parse data field if it's a string
+            if isinstance(activity.get('data'), str):
+                try:
+                    activity['data'] = json.loads(activity['data'])
+                except (json.JSONDecodeError, TypeError):
+                    logger.warning(f"Failed to parse data field for activity {activity.get('activity_id')}")
+                    activity['data'] = {}
+            # Parse entities field if it's a string
+            if isinstance(activity.get('entities'), str):
+                try:
+                    activity['entities'] = json.loads(activity['entities'])
+                except (json.JSONDecodeError, TypeError):
+                    logger.warning(f"Failed to parse entities field for activity {activity.get('activity_id')}")
+                    activity['entities'] = {}
+            activities.append(activity)
+
+        return activities
 
     async def create_daily_briefing(
         self,

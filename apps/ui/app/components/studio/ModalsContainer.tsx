@@ -47,9 +47,25 @@ import { selectUser } from '@/lib/store/selectors';
 
 interface ModalsContainerProps {
   onQuery?: (query: string) => void;
+  currentSessionId?: string | null;
+  currentUserId?: string;
+  recordingState?: {
+    isRecording: boolean;
+    duration: number;
+    sessionId: string | null;
+    stopRecording: () => void;
+    formatDuration: (seconds: number) => string;
+  };
+  onSessionUpdate?: () => void;
 }
 
-const ModalsContainer: FC<ModalsContainerProps> = ({ onQuery }) => {
+const ModalsContainer: FC<ModalsContainerProps> = ({ 
+  onQuery,
+  currentSessionId,
+  currentUserId,
+  recordingState,
+  onSessionUpdate,
+}) => {
   const dispatch = useAppDispatch();
   const user = useAppSelector(selectUser);
   const showArchitecture = useAppSelector(selectShowArchitecture);
@@ -172,6 +188,8 @@ const ModalsContainer: FC<ModalsContainerProps> = ({ onQuery }) => {
         <ShareModal
           isOpen={showShareModal}
           onClose={() => dispatch(closeModal('showShareModal'))}
+          sessionId={currentSessionId || undefined}
+          currentUserId={currentUserId}
         />
       )}
 
@@ -186,6 +204,23 @@ const ModalsContainer: FC<ModalsContainerProps> = ({ onQuery }) => {
         <MeetingsModal
           isOpen={showMeetingsModal}
           onClose={() => dispatch(closeModal('showMeetingsModal'))}
+          currentUserId={currentUserId}
+          currentSessionId={currentSessionId}
+          onSessionUpdate={onSessionUpdate}
+          recordingState={recordingState ? {
+            isRecording: recordingState.isRecording,
+            duration: recordingState.duration,
+            chunkCount: 0,
+            chunksProcessed: 0,
+            chunksPending: 0,
+            liveTranscript: "",
+            error: null,
+            sessionId: recordingState.sessionId,
+            startRecording: async () => {},
+            stopRecording: recordingState.stopRecording,
+            cancelRecording: () => {},
+            formatDuration: recordingState.formatDuration,
+          } : undefined}
         />
       )}
     </>

@@ -30,7 +30,11 @@ import {
     Loader2,
     Settings,
     Send,
+    LayoutDashboard,
 } from "lucide-react";
+import { Spectacular3DDashboard } from "../dashboard/Spectacular3DDashboard";
+import { IntelligentMyDay } from "../intelligence/IntelligentMyDay";
+import { formatDistanceToNow, parseISO, isValid, format, subHours } from "date-fns";
 
 // Types matching Context Aggregator API
 interface Email {
@@ -169,15 +173,17 @@ export default function DailyBriefing({
     userId,
     onStartConversation,
 }: DailyBriefingProps) {
+    const [viewMode, setViewMode] = useState<'list' | 'legacy'>('legacy');
     const [activeTab, setActiveTab] = useState<TabType>("overview");
     const [context, setContext] = useState<DailyContext | null>(null);
     const [summary, setSummary] = useState<ContextSummary | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [hours, setHours] = useState(24);
+    const [hours, setHours] = useState(168);
     const [refreshing, setRefreshing] = useState(false);
     const [dataSource, setDataSource] = useState<'stored' | 'live' | null>(null);
 
+    // Define constants and functions that will be used by useEffect
     const CONTEXT_AGGREGATOR_URL = "http://localhost:8006";
     const DAILY_BRIEFING_URL = "http://localhost:8008";
 
@@ -219,132 +225,184 @@ export default function DailyBriefing({
                             }
 
                             setLoading(false);
-                            return; // Success - exit early
-                        } else {
-                            console.log('[DailyBriefing] No stored data available, falling back to live fetch');
+                            return; // Success! Exit early
                         }
                     }
-                } catch (storedErr) {
-                    console.warn('[DailyBriefing] Error loading stored data, falling back to live fetch:', storedErr);
+                } catch (storedError) {
+                    console.log('[DailyBriefing] Stored data unavailable, will try live data');
                 }
             }
 
-            // Fallback: Fetch from Context Aggregator (makes live MCP calls)
-            console.log('[DailyBriefing] Fetching from live sources (Context Aggregator)...');
-            const contextRes = await fetch(`${CONTEXT_AGGREGATOR_URL}/api/context/daily`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    user_id: userId,
-                    hours: hours,
-                    include_emails: true,
-                    include_chats: true,
-                    include_documents: true,
-                    include_tasks: true,
-                    include_meetings: true,
-                }),
-            });
+            // Fallback to live MCP data (SLOW)
+            console.log('[DailyBriefing] Loading from live MCP sources...');
+            const res = await fetch(
+                `${CONTEXT_AGGREGATOR_URL}/api/daily-context?user_id=${encodeURIComponent(userId)}&hours=${hours}`
+            );
 
-            if (!contextRes.ok) {
+            if (!res.ok) {
                 throw new Error("Failed to fetch context");
             }
 
-            const contextData = await contextRes.json();
-            setContext(contextData);
+            const data = await res.json();
+            setContext(data.context);
+            setSummary(data.summary);
             setDataSource('live');
-            console.log('[DailyBriefing] ✓ Loaded live data from Context Aggregator');
-
-            // Also fetch summary for quick counts
-            const summaryRes = await fetch(
-                `${CONTEXT_AGGREGATOR_URL}/api/context/summary?user_id=${userId}&hours=${hours}`
-            );
-            if (summaryRes.ok) {
-                const summaryData = await summaryRes.json();
-                setSummary(summaryData);
-            }
         } catch (err) {
-            console.error("Error fetching context:", err);
-            setError(err instanceof Error ? err.message : "Failed to load daily briefing");
+            setError(err instanceof Error ? err.message : "An error occurred");
         } finally {
             setLoading(false);
         }
     };
 
+    const handleRefresh = async (forceLive = false) => {
+        setRefreshing(true);
+        await fetchContext(forceLive);
+        setRefreshing(false);
+    };
+
+    // useEffect MUST come before any conditional returns
+    useEffect(() => {
+        if (isOpen && userId) {
+            fetchContext();
+        }
+    }, [isOpen, userId, hours]);
+
+    // If user selects List view, render that instead
+    if (isOpen && viewMode === 'list') {
+        return (
+            <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+                onClick={onClose}
+            >
+                <motion.div
+                    initial={{ scale: 0.95, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.95, opacity: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute inset-4 md:inset-8 bg-white dark:bg-gray-900 rounded-2xl shadow-2xl overflow-hidden"
+                >
+                    {/* Header with view toggle */}
+                    <div className="absolute top-4 right-16 z-50 flex gap-2">
+                        <button
+                            onClick={() => setViewMode('list')}
+                            className={`px-3 py-1.5 rounded-lg flex items-center gap-2 text-sm transition-all ${
+                                viewMode === 'list' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700'
+                            }`}
+                        >
+                            <Sparkles size={14} />
+                            Intelligent
+                        </button>
+                        <button
+                            onClick={() => setViewMode('legacy')}
+                            className={`px-3 py-1.5 rounded-lg text-sm transition-all ${
+                                viewMode === 'legacy' ? 'bg-gray-600 text-white' : 'bg-gray-200 text-gray-700'
+                            }`}
+                        >
+                            Classic
+                        </button>
+                    </div>
+
+                    <button
+                        onClick={onClose}
+                        className="absolute top-4 right-4 z-50 p-2 rounded-lg bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-300 dark:hover:bg-gray-700"
+                    >
+                        <X size={20} />
+                    </button>
+
+                    <div className="h-full overflow-auto">
+                        <IntelligentMyDay userId={userId} />
+                    </div>
+                </motion.div>
+            </motion.div>
+        );
+    }
+
+    // Continue with legacy/classic view if not list...
+
     // Transform stored activities to DailyContext format
     const transformStoredToContext = (activities: any[], userId: string): DailyContext => {
+        // Validate and ensure activities is an array
+        const safeActivities = Array.isArray(activities) ? activities : [];
+
         const now = new Date();
-        const periodStart = new Date(now.getTime() - hours * 60 * 60 * 1000);
+        const periodStart = subHours(now, hours);
 
         return {
             user_id: userId,
             generated_at: now.toISOString(),
             period_start: periodStart.toISOString(),
             period_end: now.toISOString(),
-            emails: activities
-                .filter((a) => a.activity_type === 'email')
+            emails: safeActivities
+                .filter((a) => a?.activity_type === 'email')
                 .map((a) => ({
-                    id: a.id,
-                    source: a.source,
-                    subject: a.metadata?.subject || a.summary || '',
-                    sender: a.metadata?.from?.email || '',
-                    recipients: a.metadata?.to?.map((r: any) => r.email) || [],
-                    snippet: a.metadata?.body_preview || a.summary || '',
-                    timestamp: a.timestamp,
-                    is_read: !a.metadata?.unread,
-                    has_attachments: a.metadata?.has_attachments || false,
-                    labels: a.metadata?.labels || [],
+                    id: a?.activity_id || a?.id || '',
+                    source: a?.source || 'unknown',
+                    subject: a?.data?.subject || a?.metadata?.subject || a?.summary || '',
+                    sender: a?.data?.sender || a?.metadata?.from?.email || '',
+                    recipients: a?.data?.recipients ||
+                               (Array.isArray(a?.metadata?.to) ? a.metadata.to.map((r: any) => r?.email || r).filter(Boolean) : []),
+                    snippet: a?.data?.snippet || a?.metadata?.body_preview || a?.summary || '',
+                    timestamp: a?.timestamp || new Date().toISOString(),
+                    is_read: a?.is_read !== undefined ? a.is_read : !(a?.metadata?.unread),
+                    has_attachments: a?.data?.has_attachments || a?.metadata?.has_attachments || false,
+                    labels: Array.isArray(a?.data?.labels) ? a.data.labels : (Array.isArray(a?.metadata?.labels) ? a.metadata.labels : []),
                 })),
-            chats: activities
-                .filter((a) => a.activity_type === 'message')
+            chats: safeActivities
+                .filter((a) => a?.activity_type === 'message')
                 .map((a) => ({
-                    id: a.id,
-                    source: a.source,
-                    channel: a.metadata?.channel || '',
-                    sender: a.metadata?.user?.name || '',
-                    content: a.metadata?.text || a.summary || '',
-                    timestamp: a.timestamp,
-                    thread_id: a.metadata?.thread_ts,
-                    reactions: a.metadata?.reactions?.map((r: any) => r.emoji) || [],
+                    id: a?.activity_id || a?.id || '',
+                    source: a?.source || 'unknown',
+                    channel: a?.data?.channel || a?.metadata?.channel || '',
+                    sender: a?.data?.sender || a?.metadata?.user?.name || '',
+                    content: a?.data?.content || a?.metadata?.text || a?.summary || '',
+                    timestamp: a?.timestamp || new Date().toISOString(),
+                    thread_id: a?.data?.thread_id || a?.metadata?.thread_ts,
+                    reactions: a?.data?.reactions ||
+                              (Array.isArray(a?.metadata?.reactions) ? a.metadata.reactions.map((r: any) => r?.emoji).filter(Boolean) : []),
                 })),
-            tasks: activities
-                .filter((a) => a.activity_type === 'task')
+            tasks: safeActivities
+                .filter((a) => a?.activity_type === 'task')
                 .map((a) => ({
-                    id: a.id,
-                    source: a.source,
-                    title: a.metadata?.title || a.summary || '',
-                    status: a.metadata?.status || 'open',
-                    priority: a.metadata?.priority,
-                    assignee: a.metadata?.assignee?.name,
-                    due_date: a.metadata?.due_date,
-                    project: a.metadata?.project,
-                    sprint: a.metadata?.sprint,
-                    updated_at: a.timestamp,
+                    id: a?.activity_id || a?.id || '',
+                    source: a?.source || 'unknown',
+                    title: a?.data?.title || a?.metadata?.title || a?.summary || '',
+                    status: a?.data?.status || a?.metadata?.status || 'open',
+                    priority: a?.priority || a?.data?.priority || a?.metadata?.priority,
+                    assignee: a?.data?.assignee || a?.metadata?.assignee?.name,
+                    due_date: a?.data?.due_date || a?.metadata?.due_date,
+                    project: a?.data?.project || a?.metadata?.project,
+                    sprint: a?.data?.sprint || a?.metadata?.sprint,
+                    updated_at: a?.timestamp || new Date().toISOString(),
                 })),
-            meetings: activities
-                .filter((a) => a.activity_type === 'meeting')
+            meetings: safeActivities
+                .filter((a) => a?.activity_type === 'meeting')
                 .map((a) => ({
-                    id: a.id,
-                    source: a.source,
-                    title: a.metadata?.title || a.summary || '',
-                    start_time: a.metadata?.start_time || a.timestamp,
-                    end_time: a.metadata?.end_time,
-                    duration_minutes: a.metadata?.duration_minutes || 0,
-                    participants: a.metadata?.participants?.map((p: any) => p.name || p.email) || [],
-                    has_recording: !!a.metadata?.recording_url,
-                    has_transcript: !!a.metadata?.transcript_url,
-                    summary: a.summary,
+                    id: a?.activity_id || a?.id || '',
+                    source: a?.source || 'unknown',
+                    title: a?.data?.title || a?.metadata?.title || a?.summary || '',
+                    start_time: a?.data?.start_time || a?.metadata?.start_time || a?.timestamp || new Date().toISOString(),
+                    end_time: a?.data?.end_time || a?.metadata?.end_time,
+                    duration_minutes: a?.data?.duration_minutes || a?.metadata?.duration_minutes || 0,
+                    participants: a?.data?.participants ||
+                                 (Array.isArray(a?.metadata?.participants) ? a.metadata.participants.map((p: any) => p?.name || p?.email).filter(Boolean) : []),
+                    has_recording: !!(a?.data?.recording_url || a?.metadata?.recording_url),
+                    has_transcript: !!(a?.data?.transcript_url || a?.metadata?.transcript_url),
+                    summary: a?.summary || '',
                 })),
-            documents: activities
-                .filter((a) => a.activity_type === 'document')
+            documents: safeActivities
+                .filter((a) => a?.activity_type === 'document')
                 .map((a) => ({
-                    id: a.id,
-                    source: a.source,
-                    name: a.metadata?.title || a.summary || '',
-                    type: a.metadata?.file_type || '',
-                    modified_by: a.metadata?.author || '',
-                    modified_at: a.timestamp,
-                    url: a.metadata?.url,
-                    size_bytes: a.metadata?.file_size || 0,
+                    id: a?.activity_id || a?.id || '',
+                    source: a?.source || 'unknown',
+                    name: a?.data?.name || a?.metadata?.title || a?.summary || '',
+                    type: a?.data?.type || a?.metadata?.file_type || '',
+                    modified_by: a?.data?.modified_by || a?.metadata?.author || '',
+                    modified_at: a?.timestamp || new Date().toISOString(),
+                    url: a?.data?.url || a?.metadata?.url,
+                    size_bytes: a?.data?.size_bytes || a?.metadata?.file_size || 0,
                 })),
             errors: {},
         };
@@ -365,37 +423,24 @@ export default function DailyBriefing({
         };
     };
 
-    const handleRefresh = async (forceLive = false) => {
-        setRefreshing(true);
-        await fetchContext(forceLive);
-        setRefreshing(false);
-    };
-
-    useEffect(() => {
-        if (isOpen && userId) {
-            fetchContext();
-        }
-    }, [isOpen, userId, hours]);
-
     const formatTime = (timestamp: string) => {
-        const date = new Date(timestamp);
-        const now = new Date();
-        const diffMs = now.getTime() - date.getTime();
-        const diffMins = Math.floor(diffMs / 60000);
-        const diffHours = Math.floor(diffMs / 3600000);
-
-        if (diffMins < 60) {
-            return `${diffMins}m ago`;
-        } else if (diffHours < 24) {
-            return `${diffHours}h ago`;
-        } else {
-            return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+        try {
+            const date = parseISO(timestamp);
+            if (!isValid(date)) return 'Unknown time';
+            return formatDistanceToNow(date, { addSuffix: true });
+        } catch {
+            return 'Unknown time';
         }
     };
 
     const formatMeetingTime = (timestamp: string) => {
-        const date = new Date(timestamp);
-        return date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+        try {
+            const date = parseISO(timestamp);
+            if (!isValid(date)) return 'Unknown time';
+            return format(date, 'h:mm a');
+        } catch {
+            return 'Unknown time';
+        }
     };
 
     const getGreeting = () => {
@@ -971,7 +1016,14 @@ export default function DailyBriefing({
                                                             </div>
                                                             {task.due_date && (
                                                                 <p className="text-xs text-gray-400 mt-2">
-                                                                    Due: {new Date(task.due_date).toLocaleDateString()}
+                                                                    Due: {(() => {
+                                                                        try {
+                                                                            const dueDate = parseISO(task.due_date);
+                                                                            return isValid(dueDate) ? format(dueDate, 'MMM d, yyyy') : 'Invalid date';
+                                                                        } catch {
+                                                                            return 'Invalid date';
+                                                                        }
+                                                                    })()}
                                                                 </p>
                                                             )}
                                                         </div>
@@ -1004,7 +1056,16 @@ export default function DailyBriefing({
                                                         <div className="flex-1 min-w-0">
                                                             <p className="font-medium text-gray-900">{meeting.title}</p>
                                                             <p className="text-sm text-gray-500 mt-1">
-                                                                {new Date(meeting.start_time).toLocaleString()} • {meeting.duration_minutes} minutes
+                                                                {(() => {
+                                                                    try {
+                                                                        const meetingDate = parseISO(meeting.start_time);
+                                                                        return isValid(meetingDate)
+                                                                            ? format(meetingDate, 'MMM d, yyyy h:mm a')
+                                                                            : 'Unknown time';
+                                                                    } catch {
+                                                                        return 'Unknown time';
+                                                                    }
+                                                                })()} • {meeting.duration_minutes} minutes
                                                             </p>
                                                             {meeting.participants.length > 0 && (
                                                                 <div className="flex items-center gap-2 mt-2">
