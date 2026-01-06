@@ -143,9 +143,28 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             logger.info(f"Agent has {len(creation_result.get('tools', []))} tools available")
                             
                             # Execute with Deep Agent (uses LangGraph format)
+                            # Pass session_id in context for HIL tool wrappers
+                            import contextvars
+                            session_id_var = contextvars.ContextVar('session_id', default=None)
+                            session_id_var.set(message.session_id)
+                            
                             agent_result_dict = await deep_agent.ainvoke({
-                                "messages": [{"role": "user", "content": message.content}]
+                                "messages": [{"role": "user", "content": message.content}],
+                                "session_id": message.session_id,  # Also pass in input for tool access
                             })
+                            
+                            # Log the full agent result structure for debugging
+                            logger.info(f"Agent result type: {type(agent_result_dict)}")
+                            if isinstance(agent_result_dict, dict):
+                                logger.info(f"Agent result keys: {list(agent_result_dict.keys())}")
+                                if "messages" in agent_result_dict:
+                                    logger.info(f"Number of messages: {len(agent_result_dict.get('messages', []))}")
+                                    # Log each message structure
+                                    for i, msg in enumerate(agent_result_dict.get("messages", [])):
+                                        if isinstance(msg, dict):
+                                            logger.info(f"Message {i} keys: {list(msg.keys())}")
+                                            if "tool_calls" in msg:
+                                                logger.info(f"Message {i} has tool_calls: {msg.get('tool_calls')}")
                             
                             # Extract response from Deep Agent result
                             if isinstance(agent_result_dict, dict):
@@ -161,13 +180,141 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             else:
                                 response_content = str(agent_result_dict)
                             
-                            # Extract sources if available and citations are enabled
-                            sources = None
-                            if enable_citations and isinstance(agent_result_dict, dict):
-                                # Check for sources in various possible locations
-                                sources = agent_result_dict.get("sources") or agent_result_dict.get("metadata", {}).get("sources")
-                                if not sources and isinstance(agent_result_dict.get("metadata"), dict):
-                                    sources = agent_result_dict["metadata"].get("sources")
+                            # Build comprehensive citations/justifications if citations are enabled
+                            citations = []
+                            if enable_citations:
+                                # Extract tool call history and reasoning from agent execution
+                                tool_calls_history = []
+                                knowledge_sources = []
+                                reasoning_steps = []
+                                
+                                if isinstance(agent_result_dict, dict):
+                                    messages = agent_result_dict.get("messages", [])
+                                    
+                                    # Process all messages to extract tool calls, results, and reasoning
+                                    for msg in messages:
+                                        if isinstance(msg, dict):
+                                            msg_role = msg.get("role", "")
+                                            msg_content = msg.get("content", "")
+                                            
+                                            # Extract tool calls from assistant messages
+                                            if msg_role == "assistant":
+                                                tool_calls = msg.get("tool_calls", [])
+                                                if tool_calls:
+                                                    for tool_call in tool_calls:
+                                                        tool_name = tool_call.get("name", "unknown")
+                                                        tool_args = tool_call.get("args", {})
+                                                        tool_id = tool_call.get("id", "")
+                                                        
+                                                        tool_calls_history.append({
+                                                            "tool": tool_name,
+                                                            "arguments": tool_args,
+                                                            "id": tool_id,
+                                                        })
+                                                        
+                                                        # If this is knowledge_search, try to get sources
+                                                        if tool_name == "knowledge_search":
+                                                            # Try to get sources from cache
+                                                            try:
+                                                                import sys
+                                                                from pathlib import Path
+                                                                project_root = Path(__file__).parent.parent.parent.parent.parent
+                                                                if str(project_root) not in sys.path:
+                                                                    sys.path.insert(0, str(project_root))
+                                                                
+                                                                services_path = Path(__file__).parent.parent.parent.parent
+                                                                agent_factory_path = services_path / "agent-factory" / "src"
+                                                                if str(agent_factory_path) not in sys.path:
+                                                                    sys.path.insert(0, str(agent_factory_path))
+                                                                
+                                                                from factory import _knowledge_search_sources_cache
+                                                                cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                                                if cached_sources:
+                                                                    knowledge_sources.extend(cached_sources)
+                                                                    logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache")
+                                                                    # Clear cache after retrieval
+                                                                    _knowledge_search_sources_cache.pop(agent_id, None)
+                                                            except Exception as e:
+                                                                logger.warning(f"Failed to get sources from cache: {e}")
+                                                
+                                                # Extract reasoning from assistant message content
+                                                # Look for patterns that indicate reasoning
+                                                if msg_content and len(msg_content) > 50:
+                                                    # Check if this looks like reasoning/thinking
+                                                    reasoning_indicators = ["because", "since", "based on", "according to", "from", "using", "I found", "I searched", "I used"]
+                                                    if any(indicator in msg_content.lower() for indicator in reasoning_indicators):
+                                                        reasoning_steps.append({
+                                                            "step": msg_content[:500],  # First 500 chars
+                                                            "type": "reasoning"
+                                                        })
+                                            
+                                            # Extract tool results
+                                            elif msg_role == "tool":
+                                                tool_name = msg.get("name", "unknown")
+                                                tool_result = msg_content
+                                                
+                                                # Try to parse tool result as JSON
+                                                try:
+                                                    import json
+                                                    if isinstance(tool_result, str):
+                                                        tool_result = json.loads(tool_result)
+                                                except:
+                                                    pass
+                                                
+                                                # Store tool result for citation
+                                                if tool_calls_history:
+                                                    # Match this result to the most recent tool call
+                                                    for tc in reversed(tool_calls_history):
+                                                        if tc.get("tool") == tool_name:
+                                                            tc["result"] = tool_result
+                                                            break
+                                    
+                                    # Build comprehensive citations
+                                    if tool_calls_history:
+                                        for tc in tool_calls_history:
+                                            tool_name = tc.get("tool", "unknown")
+                                            tool_args = tc.get("arguments", {})
+                                            tool_result = tc.get("result", "")
+                                            
+                                            citation = {
+                                                "tool": tool_name,
+                                                "purpose": f"Used {tool_name} to gather information",
+                                                "arguments": tool_args,
+                                            }
+                                            
+                                            # Add specific information based on tool type
+                                            if tool_name == "knowledge_search":
+                                                query = tool_args.get("query", "")
+                                                citation["purpose"] = f"Searched knowledge base for: {query[:100]}"
+                                                if knowledge_sources:
+                                                    citation["sources"] = knowledge_sources
+                                                elif isinstance(tool_result, dict) and tool_result.get("sources"):
+                                                    citation["sources"] = tool_result.get("sources")
+                                            
+                                            elif tool_name.startswith("mcp_"):
+                                                citation["purpose"] = f"Accessed external service via {tool_name}"
+                                                if isinstance(tool_result, dict):
+                                                    citation["result_summary"] = str(tool_result)[:200]
+                                            
+                                            elif tool_name in ["execute_sql_query", "query_database"]:
+                                                sql_query = tool_args.get("query", "")
+                                                citation["purpose"] = f"Executed database query"
+                                                citation["sql"] = sql_query[:200] if sql_query else None
+                                                if isinstance(tool_result, dict) and tool_result.get("rows"):
+                                                    citation["rows_returned"] = len(tool_result.get("rows", []))
+                                            
+                                            citations.append(citation)
+                                    
+                                    # Add reasoning steps as citations
+                                    if reasoning_steps:
+                                        for reasoning in reasoning_steps:
+                                            citations.append({
+                                                "type": "reasoning",
+                                                "purpose": "Agent reasoning process",
+                                                "content": reasoning.get("step", "")[:300],
+                                            })
+                                
+                                logger.info(f"📋 Built {len(citations)} citations/justifications for agent response")
                             
                             # Build metadata
                             response_metadata = {
@@ -178,10 +325,34 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 "response_length": len(response_content),
                             }
                             
-                            # Include sources in metadata if citations are enabled and sources exist
-                            if enable_citations and sources:
-                                response_metadata["sources"] = sources
-                                logger.info(f"Including {len(sources)} sources in response (citations enabled)")
+                            # Include comprehensive citations/justifications if enabled
+                            if enable_citations:
+                                if citations:
+                                    response_metadata["citations"] = citations
+                                    response_metadata["sources"] = knowledge_sources if knowledge_sources else []
+                                    logger.info(f"📋 Including {len(citations)} citations/justifications in response")
+                                else:
+                                    # Fallback: try to get sources from cache if no citations built
+                                    try:
+                                        import sys
+                                        from pathlib import Path
+                                        project_root = Path(__file__).parent.parent.parent.parent.parent
+                                        if str(project_root) not in sys.path:
+                                            sys.path.insert(0, str(project_root))
+                                        
+                                        services_path = Path(__file__).parent.parent.parent.parent
+                                        agent_factory_path = services_path / "agent-factory" / "src"
+                                        if str(agent_factory_path) not in sys.path:
+                                            sys.path.insert(0, str(agent_factory_path))
+                                        
+                                        from factory import _knowledge_search_sources_cache
+                                        cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                        if cached_sources:
+                                            response_metadata["sources"] = cached_sources
+                                            logger.info(f"📚 Including {len(cached_sources)} sources from cache (fallback)")
+                                            _knowledge_search_sources_cache.pop(agent_id, None)
+                                    except Exception as e:
+                                        logger.warning(f"Failed to get sources from cache (fallback): {e}")
                             
                             # TODO: Update agent last used timestamp
                             # This can be done via a background task or separate endpoint

@@ -6,6 +6,7 @@ import rehypeHighlight from "rehype-highlight";
 import "highlight.js/styles/github-dark.css";
 import { useAppSelector } from "@/lib/store/hooks";
 import { selectUserId } from "@/lib/store/selectors";
+import ApprovalRequest from "./ApprovalRequest";
 
 interface Message {
     id: string;
@@ -20,6 +21,15 @@ interface Message {
     }>;
     metadata?: Record<string, unknown>;
     feedback?: Record<string, "like" | "dislike">;  // {user_id: "like" | "dislike"}
+    approvalRequest?: {
+        approval_id: string;
+        agent_id: string;
+        tool_name: string;
+        tool_arguments: Record<string, any>;
+        expires_at: string;
+        timeout_seconds: number;
+        metadata?: Record<string, any>;
+    };
 }
 
 // Processing status from smart handler
@@ -506,33 +516,95 @@ export const MessageList: FC<MessageListProps> = ({
                                 ) : null}
 
                                 {((message.sources && Array.isArray(message.sources) && message.sources.length > 0) ||
-                                  (message.metadata?.sources && Array.isArray(message.metadata.sources) && message.metadata.sources.length > 0)) && (
+                                  (message.metadata?.sources && Array.isArray(message.metadata.sources) && message.metadata.sources.length > 0) ||
+                                  (message.metadata?.citations && Array.isArray(message.metadata.citations) && message.metadata.citations.length > 0)) && (
                                     <div className="mt-3 pt-3 border-t border-gray-200">
                                         <div className="flex items-center gap-2 mb-2">
                                             <FileText size={14} className="text-indigo-600" />
                                             <p className="text-xs font-medium text-gray-500 truncate">
-                                                Sources ({(message.sources || message.metadata?.sources || []).length})
+                                                {message.metadata?.citations ? "Justification & Sources" : "Sources"} 
+                                                {message.metadata?.citations 
+                                                    ? ` (${message.metadata.citations.length})`
+                                                    : ` (${(message.sources || message.metadata?.sources || []).length})`
+                                                }
                                             </p>
                                         </div>
-                                        <div className="space-y-2">
-                                            {(message.sources || message.metadata?.sources || []).slice(0, 3).map((source: any, i: number) => (
-                                                <div key={i} className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
-                                                    <p className="text-xs text-gray-700 line-clamp-2 break-words">
-                                                        {source.content_preview || source.preview || source.content || "Source"}
-                                                    </p>
-                                                    {(source.score !== undefined || source.relevance !== undefined) && (
-                                                        <p className="text-xs text-indigo-600 mt-1 truncate font-medium">
-                                                            Relevance: {((source.score || source.relevance || 0) * 100).toFixed(0)}%
+                                        
+                                        {/* Show citations/justifications if available */}
+                                        {message.metadata?.citations && Array.isArray(message.metadata.citations) && message.metadata.citations.length > 0 && (
+                                            <div className="space-y-2 mb-3">
+                                                {message.metadata.citations.map((citation: any, i: number) => (
+                                                    <div key={i} className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
+                                                        <div className="flex items-start gap-2">
+                                                            <div className="flex-1">
+                                                                <p className="text-xs font-semibold text-indigo-700 mb-1">
+                                                                    {citation.tool ? `Tool: ${citation.tool}` : citation.type === "reasoning" ? "Reasoning" : "Citation"}
+                                                                </p>
+                                                                <p className="text-xs text-gray-700 mb-1">
+                                                                    {citation.purpose || citation.content || "Information used"}
+                                                                </p>
+                                                                {citation.arguments && Object.keys(citation.arguments).length > 0 && (
+                                                                    <p className="text-xs text-gray-600 mt-1 italic">
+                                                                        Arguments: {JSON.stringify(citation.arguments).slice(0, 100)}...
+                                                                    </p>
+                                                                )}
+                                                                {citation.sql && (
+                                                                    <p className="text-xs text-gray-600 mt-1 font-mono">
+                                                                        SQL: {citation.sql}
+                                                                    </p>
+                                                                )}
+                                                                {citation.rows_returned !== undefined && (
+                                                                    <p className="text-xs text-indigo-600 mt-1">
+                                                                        Rows returned: {citation.rows_returned}
+                                                                    </p>
+                                                                )}
+                                                                {citation.sources && Array.isArray(citation.sources) && citation.sources.length > 0 && (
+                                                                    <div className="mt-2 space-y-1">
+                                                                        {citation.sources.slice(0, 2).map((source: any, j: number) => (
+                                                                            <div key={j} className="pl-2 border-l-2 border-indigo-200">
+                                                                                <p className="text-xs text-gray-600 line-clamp-1">
+                                                                                    {source.content_preview || source.preview || source.content || "Source"}
+                                                                                </p>
+                                                                                {source.score !== undefined && (
+                                                                                    <p className="text-xs text-indigo-500">
+                                                                                        Relevance: {(source.score * 100).toFixed(0)}%
+                                                                                    </p>
+                                                                                )}
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+                                        
+                                        {/* Show sources if available (fallback or additional) */}
+                                        {(message.sources || message.metadata?.sources) && 
+                                         Array.isArray(message.sources || message.metadata?.sources) && 
+                                         (message.sources || message.metadata?.sources).length > 0 && (
+                                            <div className="space-y-2">
+                                                {(message.sources || message.metadata?.sources || []).slice(0, 3).map((source: any, i: number) => (
+                                                    <div key={i} className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
+                                                        <p className="text-xs text-gray-700 line-clamp-2 break-words">
+                                                            {source.content_preview || source.preview || source.content || "Source"}
                                                         </p>
-                                                    )}
-                                                    {source.transcript_id && (
-                                                        <p className="text-xs text-gray-500 mt-1 truncate">
-                                                            {source.transcript_id}
-                                                        </p>
-                                                    )}
-                                                </div>
-                                            ))}
-                                        </div>
+                                                        {(source.score !== undefined || source.relevance !== undefined) && (
+                                                            <p className="text-xs text-indigo-600 mt-1 truncate font-medium">
+                                                                Relevance: {((source.score || source.relevance || 0) * 100).toFixed(0)}%
+                                                            </p>
+                                                        )}
+                                                        {source.transcript_id && (
+                                                            <p className="text-xs text-gray-500 mt-1 truncate">
+                                                                {source.transcript_id}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
                                 )}
 

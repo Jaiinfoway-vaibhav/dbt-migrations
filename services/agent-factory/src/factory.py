@@ -65,6 +65,10 @@ except ImportError as e:
 
 logger = logging.getLogger(__name__)
 
+# Module-level cache to store sources from knowledge_search calls
+# Format: {agent_id: [sources]}
+_knowledge_search_sources_cache: Dict[str, List[Dict[str, Any]]] = {}
+
 
 class DeepAgentFactory:
     """Factory for creating Deep Agent instances dynamically."""
@@ -116,8 +120,19 @@ class DeepAgentFactory:
         # 1. Create LLM model
         model = await self._create_llm_model(llm_config)
 
-        # 2. Build tools list (pass agent_id for connection mapping)
-        tools = await self._build_tools_list(tools_config, user_id, agent_id)
+        # Extract HIL config from agent_config metadata
+        metadata = agent_config.get("metadata", {})
+        if isinstance(metadata, str):
+            import json
+            metadata = json.loads(metadata)
+        hil_config = {
+            "enable_hil": metadata.get("enable_hil", False),
+            "critical_tools": metadata.get("critical_tools", []),
+            "hil_timeout_seconds": metadata.get("hil_timeout_seconds", 300),
+        }
+        
+        # 2. Build tools list (pass agent_id and HIL config for connection mapping and approval)
+        tools = await self._build_tools_list(tools_config, user_id, agent_id, hil_config)
 
         # 3. Setup middleware based on policy config
         middleware = []
@@ -260,6 +275,7 @@ class DeepAgentFactory:
         tools_config: List[Dict[str, Any]],
         user_id: str,
         agent_id: str | None = None,
+        hil_config: Optional[Dict[str, Any]] = None,
     ) -> List[Any]:
         """Build list of tool functions for Deep Agent."""
         tools = []
@@ -291,12 +307,16 @@ class DeepAgentFactory:
                 # Pass agent_id for connection mapping
                 tool_func = await self._create_mcp_tool_function(tool_name, tool_config, user_id, agent_id)
                 if tool_func:
+                    # Wrap with HIL if enabled and tool is critical
+                    tool_func = self._wrap_tool_with_hil(tool_func, tool_name, agent_id, user_id, hil_config)
                     tools.append(tool_func)
             elif tool_type == "custom":
                 # Custom tools like knowledge_search
                 # Pass agent_id for agent-specific isolation
                 tool_func = self._create_custom_tool_function(tool_name, agent_id=agent_id)
                 if tool_func:
+                    # Wrap with HIL if enabled and tool is critical
+                    tool_func = self._wrap_tool_with_hil(tool_func, tool_name, agent_id, user_id, hil_config)
                     tools.append(tool_func)
             # Filesystem tools are automatically added by Deep Agents
 
@@ -676,15 +696,194 @@ class DeepAgentFactory:
                     if filters is None:
                         filters = {}
                     filters["agent_id"] = agent_id
-                    return base_knowledge_search(query, top_k=top_k, filters=filters)
+                    result = base_knowledge_search(query, top_k=top_k, filters=filters)
+                    
+                    # Store sources in module-level cache for later retrieval by chat handler
+                    if isinstance(result, dict) and result.get("sources"):
+                        _knowledge_search_sources_cache[agent_id] = result.get("sources")
+                        logger.info(f"📚 Stored {len(result.get('sources', []))} sources in cache for agent {agent_id}")
+                    
+                    # Return the answer as a string (as expected by the agent framework)
+                    # The sources will be retrieved from cache in the chat handler
+                    return result.get("answer", str(result)) if isinstance(result, dict) else str(result)
                 
                 agent_knowledge_search.__name__ = "knowledge_search"
                 agent_knowledge_search.__doc__ = f"Search knowledge base for agent {agent_id}"
+                
                 return agent_knowledge_search
             else:
                 # Return base function without agent isolation
                 return base_knowledge_search
         return None
+    
+    def _wrap_tool_with_hil(
+        self,
+        tool_func: Any,
+        tool_name: str,
+        agent_id: Optional[str],
+        user_id: str,
+        hil_config: Optional[Dict[str, Any]],
+    ) -> Any:
+        """
+        Wrap a tool function with Human-in-the-Loop approval interception.
+        
+        If HIL is enabled and the tool is in critical_tools list, the wrapper will:
+        1. Create an approval request
+        2. Send approval request via WebSocket
+        3. Wait for user approval/rejection
+        4. Execute tool if approved, return rejection message if rejected
+        """
+        if not hil_config or not hil_config.get("enable_hil"):
+            return tool_func  # No HIL, return tool as-is
+        
+        critical_tools = hil_config.get("critical_tools", [])
+        if tool_name not in critical_tools:
+            return tool_func  # Tool not critical, return as-is
+        
+        timeout_seconds = hil_config.get("hil_timeout_seconds", 300)
+        
+        # Check if tool is async or sync
+        import inspect
+        is_async = inspect.iscoroutinefunction(tool_func)
+        
+        if is_async:
+            async def hil_wrapper_async(**kwargs):
+                """Async wrapper for HIL interception."""
+                from .hil_store import create_approval, wait_for_approval
+                import os
+                
+                # Get session_id from kwargs, context, or agent input
+                session_id = kwargs.get("session_id") or kwargs.get("sessionId") or "default"
+                # Try to get from agent input context if available
+                if not session_id or session_id == "default":
+                    try:
+                        import contextvars
+                        session_id_var = contextvars.ContextVar('session_id', default=None)
+                        session_id = session_id_var.get() or "default"
+                    except:
+                        pass
+                
+                # Create approval request
+                approval_id = await create_approval(
+                    agent_id=agent_id or "unknown",
+                    user_id=user_id,
+                    session_id=session_id,
+                    tool_name=tool_name,
+                    tool_arguments=kwargs,
+                    timeout_seconds=timeout_seconds,
+                    metadata={
+                        "tool_description": getattr(tool_func, "__doc__", ""),
+                        "context": "Agent execution",
+                    },
+                )
+                
+                logger.info(f"🔔 HIL: Created approval {approval_id} for tool {tool_name} (agent: {agent_id})")
+                
+                # Send approval request via WebSocket
+                websocket_url = os.getenv("WEBSOCKET_SERVICE_URL", "http://localhost:8004")
+                try:
+                    import httpx
+                    async with httpx.AsyncClient(timeout=5.0) as client:
+                        await client.post(
+                            f"{websocket_url}/api/approvals/{approval_id}/notify",
+                            json={
+                                "approval_id": approval_id,
+                                "agent_id": agent_id,
+                                "user_id": user_id,
+                                "session_id": session_id,
+                                "tool_name": tool_name,
+                                "tool_arguments": kwargs,
+                            },
+                        )
+                except Exception as e:
+                    logger.warning(f"Failed to notify WebSocket about approval: {e}")
+                
+                # Wait for approval decision
+                approval = await wait_for_approval(
+                    approval_id=approval_id,
+                    timeout_seconds=timeout_seconds,
+                    session_id=session_id,
+                )
+                
+                if approval.get("status") == "approved":
+                    logger.info(f"✅ HIL: Approval granted for {tool_name}, executing tool")
+                    return await tool_func(**kwargs)
+                elif approval.get("status") == "rejected":
+                    rejection_reason = approval.get("response_metadata", {}).get("reason", "User rejected the action")
+                    logger.info(f"❌ HIL: Approval rejected for {tool_name}: {rejection_reason}")
+                    return f"Action rejected by user: {tool_name}. Reason: {rejection_reason}"
+                else:
+                    logger.warning(f"⏱️ HIL: Approval timeout for {tool_name}")
+                    return f"Action timed out: {tool_name}. No response received within {timeout_seconds} seconds."
+            
+            return hil_wrapper_async
+        else:
+            # Sync tool - wrap in async
+            async def hil_wrapper_sync(**kwargs):
+                """Async wrapper for sync tool with HIL interception."""
+                from .hil_store import create_approval, wait_for_approval
+                import os
+                
+                session_id = kwargs.get("session_id") or kwargs.get("sessionId") or "default"
+                if not session_id or session_id == "default":
+                    try:
+                        import contextvars
+                        session_id_var = contextvars.ContextVar('session_id', default=None)
+                        session_id = session_id_var.get() or "default"
+                    except:
+                        pass
+                
+                approval_id = await create_approval(
+                    agent_id=agent_id or "unknown",
+                    user_id=user_id,
+                    session_id=session_id,
+                    tool_name=tool_name,
+                    tool_arguments=kwargs,
+                    timeout_seconds=timeout_seconds,
+                    metadata={
+                        "tool_description": getattr(tool_func, "__doc__", ""),
+                        "context": "Agent execution",
+                    },
+                )
+                
+                logger.info(f"🔔 HIL: Created approval {approval_id} for tool {tool_name} (agent: {agent_id})")
+                
+                websocket_url = os.getenv("WEBSOCKET_SERVICE_URL", "http://localhost:8004")
+                try:
+                    import httpx
+                    async with httpx.AsyncClient(timeout=5.0) as client:
+                        await client.post(
+                            f"{websocket_url}/api/approvals/{approval_id}/notify",
+                            json={
+                                "approval_id": approval_id,
+                                "agent_id": agent_id,
+                                "user_id": user_id,
+                                "session_id": session_id,
+                                "tool_name": tool_name,
+                                "tool_arguments": kwargs,
+                            },
+                        )
+                except Exception as e:
+                    logger.warning(f"Failed to notify WebSocket about approval: {e}")
+                
+                approval = await wait_for_approval(
+                    approval_id=approval_id,
+                    timeout_seconds=timeout_seconds,
+                    session_id=session_id,
+                )
+                
+                if approval.get("status") == "approved":
+                    logger.info(f"✅ HIL: Approval granted for {tool_name}, executing tool")
+                    return tool_func(**kwargs)
+                elif approval.get("status") == "rejected":
+                    rejection_reason = approval.get("response_metadata", {}).get("reason", "User rejected the action")
+                    logger.info(f"❌ HIL: Approval rejected for {tool_name}: {rejection_reason}")
+                    return f"Action rejected by user: {tool_name}. Reason: {rejection_reason}"
+                else:
+                    logger.warning(f"⏱️ HIL: Approval timeout for {tool_name}")
+                    return f"Action timed out: {tool_name}. No response received within {timeout_seconds} seconds."
+            
+            return hil_wrapper_sync
 
     async def _create_memory_backend(self, backend_type: Optional[str], agent_id: str):
         """Create memory backend for agent."""

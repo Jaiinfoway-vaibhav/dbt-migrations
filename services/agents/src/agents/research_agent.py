@@ -103,6 +103,9 @@ def knowledge_search(
         agent_id = None
         if filters and "agent_id" in filters:
             agent_id = filters.get("agent_id")
+            logger.info(f"🔍 [knowledge_search] Agent ID found in filters: {agent_id}")
+        else:
+            logger.info(f"🔍 [knowledge_search] No agent_id in filters - will use default collection and filter out agent-specific docs")
         
         # Call the RAG service API with skip_llm=True
         # This skips LLM synthesis in RAG since the Research agent will use its own LLM

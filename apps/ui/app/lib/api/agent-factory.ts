@@ -351,6 +351,9 @@ export interface CreateDirectAgentRequest {
     enable_citations?: boolean;
     allow_file_uploads?: boolean;
     allowed_file_types?: string[];
+    enable_hil?: boolean;
+    critical_tools?: string[];
+    hil_timeout_seconds?: number;
     policy_config?: PolicyConfigRequest;
     llm_config: {
         provider: "openrouter" | "openai" | "anthropic";

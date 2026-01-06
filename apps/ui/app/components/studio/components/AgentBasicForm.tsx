@@ -13,6 +13,9 @@ interface AgentBasicFormProps {
     enableKnowledgeBase?: boolean;
     allowFileUploads?: boolean;
     allowedFileTypes?: string[];
+    enableHIL?: boolean;
+    criticalTools?: string[];
+    hilTimeoutSeconds?: number;
     onAgentNameChange: (value: string) => void;
     onAgentDescriptionChange: (value: string) => void;
     onSystemPromptChange: (value: string) => void;
@@ -24,6 +27,9 @@ interface AgentBasicFormProps {
     onEnableKnowledgeBaseChange?: (value: boolean) => void;
     onAllowFileUploadsChange?: (value: boolean) => void;
     onAllowedFileTypesChange?: (types: string[]) => void;
+    onEnableHILChange?: (value: boolean) => void;
+    onCriticalToolsChange?: (tools: string[]) => void;
+    onHilTimeoutSecondsChange?: (seconds: number) => void;
     modelOptions: Record<"openrouter" | "openai" | "anthropic", Array<{ value: string; label: string }>>;
 }
 
@@ -39,6 +45,9 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     enableKnowledgeBase = false,
     allowFileUploads = false,
     allowedFileTypes = [],
+    enableHIL = false,
+    criticalTools = [],
+    hilTimeoutSeconds = 300,
     onAgentNameChange,
     onAgentDescriptionChange,
     onSystemPromptChange,
@@ -50,6 +59,9 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     onEnableKnowledgeBaseChange,
     onAllowFileUploadsChange,
     onAllowedFileTypesChange,
+    onEnableHILChange,
+    onCriticalToolsChange,
+    onHilTimeoutSecondsChange,
     modelOptions,
 }) => {
     const FILE_TYPE_OPTIONS = [
@@ -315,6 +327,106 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                                     ⚠️ No file types selected. Users won't be able to upload any files.
                                 </p>
                             )}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Human-in-the-Loop (HIL) Toggle */}
+            {onEnableHILChange !== undefined && (
+                <div className="space-y-3">
+                    <div className="flex items-center justify-between p-4 bg-gradient-to-r from-amber-50 to-orange-50 rounded-xl border border-amber-100">
+                        <div className="flex-1">
+                            <div className="flex items-center gap-2 mb-1">
+                                <Shield size={16} className="text-amber-600" />
+                                <label className="text-sm font-medium text-gray-900 cursor-pointer">
+                                    Human-in-the-Loop (HIL)
+                                </label>
+                            </div>
+                            <p className="text-xs text-gray-600">
+                                Require user approval before executing critical actions
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => onEnableHILChange?.(!enableHIL)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 ${
+                                enableHIL ? "bg-amber-600" : "bg-gray-300"
+                            }`}
+                            role="switch"
+                            aria-checked={enableHIL}
+                        >
+                            <span
+                                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                    enableHIL ? "translate-x-6" : "translate-x-1"
+                                }`}
+                            />
+                        </button>
+                    </div>
+
+                    {/* Critical Tools Selection */}
+                    {enableHIL && onCriticalToolsChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <label className="block text-sm font-medium text-gray-700 mb-3">
+                                Critical Tools (Require Approval)
+                            </label>
+                            <p className="text-xs text-gray-600 mb-3">
+                                Select which tools require user approval before execution
+                            </p>
+                            <div className="space-y-2">
+                                {[
+                                    { value: "execute_sql_query", label: "Execute SQL Query", category: "Database" },
+                                    { value: "send_email", label: "Send Email", category: "Communication" },
+                                    { value: "send_gmail_message", label: "Send Gmail Message", category: "Communication" },
+                                    { value: "delete_file", label: "Delete File", category: "Filesystem" },
+                                    { value: "write_file", label: "Write File", category: "Filesystem" },
+                                    { value: "create_task", label: "Create Task", category: "Productivity" },
+                                    { value: "update_task", label: "Update Task", category: "Productivity" },
+                                    { value: "delete_task", label: "Delete Task", category: "Productivity" },
+                                ].map((tool) => (
+                                    <label key={tool.value} className="flex items-center gap-2 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={criticalTools.includes(tool.value)}
+                                            onChange={(e) => {
+                                                const newTools = e.target.checked
+                                                    ? [...criticalTools, tool.value]
+                                                    : criticalTools.filter(t => t !== tool.value);
+                                                onCriticalToolsChange(newTools);
+                                            }}
+                                            className="w-4 h-4 text-amber-600 border-gray-300 rounded focus:ring-amber-500"
+                                        />
+                                        <span className="text-sm text-gray-700">{tool.label}</span>
+                                        <span className="text-xs text-gray-500">({tool.category})</span>
+                                    </label>
+                                ))}
+                            </div>
+                            {criticalTools.length === 0 && (
+                                <p className="text-xs text-amber-600 mt-2">
+                                    ⚠️ No critical tools selected. HIL will not intercept any actions.
+                                </p>
+                            )}
+                        </div>
+                    )}
+
+                    {/* HIL Timeout */}
+                    {enableHIL && onHilTimeoutSecondsChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Approval Timeout (seconds)
+                            </label>
+                            <input
+                                type="number"
+                                min="60"
+                                max="3600"
+                                step="60"
+                                value={hilTimeoutSeconds}
+                                onChange={(e) => onHilTimeoutSecondsChange?.(parseInt(e.target.value) || 300)}
+                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                            />
+                            <p className="text-xs text-gray-600 mt-1">
+                                Actions will be auto-rejected if no response is received within this time (default: 5 minutes)
+                            </p>
                         </div>
                     )}
                 </div>

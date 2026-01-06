@@ -50,3 +50,27 @@ class ErrorMessage(BaseModel):
     session_id: str
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
+
+class ApprovalRequestMessage(BaseModel):
+    """Approval request message for Human-in-the-Loop."""
+    model_config = ConfigDict(ser_json_timedelta="iso8601")
+
+    type: Literal["approval_request"] = "approval_request"
+    approval_id: str
+    agent_id: str
+    tool_name: str
+    tool_arguments: dict
+    session_id: str
+    expires_at: datetime
+    timeout_seconds: int
+    metadata: Optional[dict] = None
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+
+class ApprovalResponseMessage(BaseModel):
+    """Approval response message from client."""
+    type: Literal["approval_response"] = "approval_response"
+    approval_id: str
+    decision: Literal["approved", "rejected"]
+    reason: Optional[str] = None
+    session_id: str

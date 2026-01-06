@@ -971,6 +971,9 @@ class CreateDirectAgentRequest(BaseModel):
     enable_citations: Optional[bool] = Field(default=False, description="Enable source citations in agent responses")
     allow_file_uploads: Optional[bool] = Field(default=False, description="Allow file uploads for this agent")
     allowed_file_types: Optional[List[str]] = Field(default=[], description="Allowed file types (e.g., ['pdf', 'docx', 'txt', 'jpg'])")
+    enable_hil: Optional[bool] = Field(default=False, description="Enable Human-in-the-Loop for critical actions")
+    critical_tools: Optional[List[str]] = Field(default=[], description="List of tool names that require approval (e.g., ['execute_sql_query', 'send_email'])")
+    hil_timeout_seconds: Optional[int] = Field(default=300, description="Timeout in seconds for approval requests (default: 5 minutes)")
     policy_config: Optional[PolicyConfigRequest] = Field(default=None, description="Policy and compliance configuration")
     llm_config: Dict[str, Any] = Field(default_factory=lambda: {
         "provider": "openrouter",
@@ -1149,6 +1152,9 @@ Remember: Your knowledge base is your primary source of information. Use it inte
                 "has_knowledge_base": has_knowledge_base,
                 "allow_file_uploads": request.allow_file_uploads or False,
                 "allowed_file_types": request.allowed_file_types or [],
+                "enable_hil": request.enable_hil or False,
+                "critical_tools": request.critical_tools or [],
+                "hil_timeout_seconds": request.hil_timeout_seconds or 300,
                 **({"policy_config": {
                     "enable_compliance": request.policy_config.enable_compliance,
                     "strict_mode": request.policy_config.strict_mode,

@@ -24,6 +24,9 @@ interface CreateAgentButtonProps {
     enableKnowledgeBase?: boolean;
     allowFileUploads?: boolean;
     allowedFileTypes?: string[];
+    enableHIL?: boolean;
+    criticalTools?: string[];
+    hilTimeoutSeconds?: number;
     policyConfig?: PolicyConfig;
     llmProvider: "openrouter" | "openai" | "anthropic";
     llmModel: string;
@@ -51,6 +54,9 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
     enableKnowledgeBase = false,
     allowFileUploads = false,
     allowedFileTypes = [],
+    enableHIL = false,
+    criticalTools = [],
+    hilTimeoutSeconds = 300,
     policyConfig,
     llmProvider,
     llmModel,
@@ -148,6 +154,9 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
                     enable_citations: enableCitations,
                     allow_file_uploads: allowFileUploads,
                     allowed_file_types: allowedFileTypes.length > 0 ? allowedFileTypes : undefined,
+                    enable_hil: enableHIL,
+                    critical_tools: enableHIL && criticalTools.length > 0 ? criticalTools : undefined,
+                    hil_timeout_seconds: enableHIL ? hilTimeoutSeconds : undefined,
                     policy_config: policyConfig ? {
                         enable_compliance: policyConfig.enableCompliance,
                         strict_mode: policyConfig.strictMode,

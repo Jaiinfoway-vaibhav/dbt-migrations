@@ -521,7 +521,7 @@ async def query_knowledge_base(request: QueryRequest):
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
-    logger.info(f"Querying knowledge base: {request.query} for agent: {request.agent_id}");
+    logger.info(f"🔍 [query_knowledge_base] Query: '{request.query[:50]}...', agent_id: {request.agent_id}, top_k: {request.top_k}, filters: {request.filters}");
     try:
         response = await pipeline.query(
             query=request.query,
@@ -558,6 +558,12 @@ async def search_documents(request: QueryRequest):
     try:
         start_time = time.time()
 
+        # Log search request
+        if request.agent_id:
+            logger.info(f"🔍 [search_documents] Searching agent-specific collection for agent_id: {request.agent_id}, query: '{request.query[:50]}...'")
+        else:
+            logger.info(f"🔍 [search_documents] Searching default collection (no agent_id), query: '{request.query[:50]}...'")
+        
         search_results = await pipeline.search(
             query=request.query,
             top_k=request.top_k,

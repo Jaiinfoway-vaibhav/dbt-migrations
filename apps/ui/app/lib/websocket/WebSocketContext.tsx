@@ -140,6 +140,52 @@ export function WebSocketProvider({
       return;
     }
 
+    // Handle approval request messages
+    if (wsMessage.type === "approval_request" && (wsMessage as any).approval_id) {
+      const approvalMsg = wsMessage as any;
+      setMessages((prev) => {
+        const approvalMessage: Message = {
+          id: `approval-${approvalMsg.approval_id}`,
+          role: "assistant",
+          content: `Action requires approval: ${approvalMsg.tool_name || "Unknown action"}`,
+          timestamp: approvalMsg.timestamp ? new Date(approvalMsg.timestamp) : new Date(),
+          metadata: { approval_request: true },
+          approvalRequest: {
+            approval_id: approvalMsg.approval_id,
+            agent_id: approvalMsg.agent_id,
+            tool_name: approvalMsg.tool_name,
+            tool_arguments: approvalMsg.tool_arguments || {},
+            expires_at: approvalMsg.expires_at,
+            timeout_seconds: approvalMsg.timeout_seconds || 300,
+            metadata: approvalMsg.metadata,
+          },
+        };
+        return [...prev, approvalMessage];
+      });
+      return;
+    }
+      setMessages((prev) => {
+        const approvalMessage: Message = {
+          id: `approval-${wsMessage.approval_id}`,
+          role: "assistant",
+          content: `Action requires approval: ${wsMessage.tool_name || "Unknown action"}`,
+          timestamp: wsMessage.timestamp ? new Date(wsMessage.timestamp) : new Date(),
+          metadata: { approval_request: true },
+          approvalRequest: {
+            approval_id: wsMessage.approval_id,
+            agent_id: wsMessage.agent_id,
+            tool_name: wsMessage.tool_name,
+            tool_arguments: wsMessage.tool_arguments || {},
+            expires_at: wsMessage.expires_at,
+            timeout_seconds: wsMessage.timeout_seconds || 300,
+            metadata: wsMessage.metadata,
+          },
+        };
+        return [...prev, approvalMessage];
+      });
+      return;
+    }
+
     // Handle regular chat messages and research messages
     if ((wsMessage.type === WebSocketMessageType.MESSAGE || wsMessage.type === WebSocketMessageType.RESEARCH) && wsMessage.content) {
       setProcessingStatus(null); // Clear processing status when response arrives
