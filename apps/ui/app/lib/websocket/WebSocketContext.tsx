@@ -141,7 +141,7 @@ export function WebSocketProvider({
     }
 
     // Handle approval request messages
-    if (wsMessage.type === "approval_request" && (wsMessage as any).approval_id) {
+    if ((wsMessage.type as string) === "approval_request" && (wsMessage as any).approval_id) {
       const approvalMsg = wsMessage as any;
       setMessages((prev) => {
         const approvalMessage: Message = {
@@ -158,27 +158,6 @@ export function WebSocketProvider({
             expires_at: approvalMsg.expires_at,
             timeout_seconds: approvalMsg.timeout_seconds || 300,
             metadata: approvalMsg.metadata,
-          },
-        };
-        return [...prev, approvalMessage];
-      });
-      return;
-    }
-      setMessages((prev) => {
-        const approvalMessage: Message = {
-          id: `approval-${wsMessage.approval_id}`,
-          role: "assistant",
-          content: `Action requires approval: ${wsMessage.tool_name || "Unknown action"}`,
-          timestamp: wsMessage.timestamp ? new Date(wsMessage.timestamp) : new Date(),
-          metadata: { approval_request: true },
-          approvalRequest: {
-            approval_id: wsMessage.approval_id,
-            agent_id: wsMessage.agent_id,
-            tool_name: wsMessage.tool_name,
-            tool_arguments: wsMessage.tool_arguments || {},
-            expires_at: wsMessage.expires_at,
-            timeout_seconds: wsMessage.timeout_seconds || 300,
-            metadata: wsMessage.metadata,
           },
         };
         return [...prev, approvalMessage];

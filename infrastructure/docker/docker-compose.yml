@@ -20,8 +20,8 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./init-scripts:/docker-entrypoint-initdb.d
     # Ports are defined in docker-compose.override.yml to avoid conflicts with local PostgreSQL
-    # ports:
-    #   - "5432:5432"
+    ports:
+      - "5432:5432"
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U admin -d intellibooks" ]
       interval: 10s

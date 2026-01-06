@@ -155,18 +155,18 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onSess
         connectNotificationWebSocket();
 
         // Poll every 30 seconds as fallback
-        const interval = setInterval(fetchNotifications, 30000);
+        // const interval = setInterval(fetchNotifications, 30000);
 
-        return () => {
-            clearInterval(interval);
-            if (reconnectTimeoutRef.current) {
-                clearTimeout(reconnectTimeoutRef.current);
-            }
-            if (wsRef.current) {
-                wsRef.current.close();
-                wsRef.current = null;
-            }
-        };
+        // return () => {
+        //     clearInterval(interval);
+        //     if (reconnectTimeoutRef.current) {
+        //         clearTimeout(reconnectTimeoutRef.current);
+        //     }
+        //     if (wsRef.current) {
+        //         wsRef.current.close();
+        //         wsRef.current = null;
+        //     }
+        // };
     }, [currentUserId]);
 
     const markAsRead = async (id: string) => {

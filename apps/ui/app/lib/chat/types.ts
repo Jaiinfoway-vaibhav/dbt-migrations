@@ -12,6 +12,15 @@ export interface Message {
     code?: string;
     [key: string]: unknown;
   };
+  approvalRequest?: {
+    approval_id: string;
+    agent_id: string;
+    tool_name: string;
+    tool_arguments: Record<string, any>;
+    expires_at: string;
+    timeout_seconds: number;
+    metadata?: Record<string, any>;
+  };
 }
 
 export interface ChatSession {

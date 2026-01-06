@@ -1,5 +1,6 @@
 import { FC } from "react";
-import { FileText, Upload } from "lucide-react";
+import { FileText, Shield, Upload } from "lucide-react";
+import HILRuleBuilder, { HILCustomRule } from "./HILRuleBuilder";
 
 interface AgentBasicFormProps {
     agentName: string;
@@ -16,6 +17,10 @@ interface AgentBasicFormProps {
     enableHIL?: boolean;
     criticalTools?: string[];
     hilTimeoutSeconds?: number;
+    hilApprovalMode?: "smart" | "always";
+    hilCustomRules?: HILCustomRule[];
+    hilSmartApprovalEnabled?: boolean;
+    hilSmartApprovalConfidenceThreshold?: number;
     onAgentNameChange: (value: string) => void;
     onAgentDescriptionChange: (value: string) => void;
     onSystemPromptChange: (value: string) => void;
@@ -30,6 +35,10 @@ interface AgentBasicFormProps {
     onEnableHILChange?: (value: boolean) => void;
     onCriticalToolsChange?: (tools: string[]) => void;
     onHilTimeoutSecondsChange?: (seconds: number) => void;
+    onHilApprovalModeChange?: (mode: "smart" | "always") => void;
+    onHilCustomRulesChange?: (rules: HILCustomRule[]) => void;
+    onHilSmartApprovalEnabledChange?: (enabled: boolean) => void;
+    onHilSmartApprovalConfidenceThresholdChange?: (threshold: number) => void;
     modelOptions: Record<"openrouter" | "openai" | "anthropic", Array<{ value: string; label: string }>>;
 }
 
@@ -48,6 +57,10 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     enableHIL = false,
     criticalTools = [],
     hilTimeoutSeconds = 300,
+    hilApprovalMode = "smart",
+    hilCustomRules = [],
+    hilSmartApprovalEnabled = false,
+    hilSmartApprovalConfidenceThreshold = 0.8,
     onAgentNameChange,
     onAgentDescriptionChange,
     onSystemPromptChange,
@@ -62,6 +75,10 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     onEnableHILChange,
     onCriticalToolsChange,
     onHilTimeoutSecondsChange,
+    onHilApprovalModeChange,
+    onHilCustomRulesChange,
+    onHilSmartApprovalEnabledChange,
+    onHilSmartApprovalConfidenceThresholdChange,
     modelOptions,
 }) => {
     const FILE_TYPE_OPTIONS = [
@@ -405,6 +422,92 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                                 <p className="text-xs text-amber-600 mt-2">
                                     ⚠️ No critical tools selected. HIL will not intercept any actions.
                                 </p>
+                            )}
+                        </div>
+                    )}
+
+                    {/* HIL Approval Mode */}
+                    {enableHIL && onHilApprovalModeChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Approval Mode
+                            </label>
+                            <select
+                                value={hilApprovalMode}
+                                onChange={(e) => onHilApprovalModeChange?.(e.target.value as "smart" | "always")}
+                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                            >
+                                <option value="smart">Smart (Analyze arguments, only approve critical operations)</option>
+                                <option value="always">Always (Require approval for all critical tool calls)</option>
+                            </select>
+                            <p className="text-xs text-gray-600 mt-1">
+                                {hilApprovalMode === "smart" 
+                                    ? "✅ Smart mode: Only SQL DELETE/UPDATE/INSERT, file writes, and destructive operations require approval. SELECT queries and read operations execute automatically."
+                                    : "⚠️ Always mode: All calls to critical tools require approval, even read-only operations."}
+                            </p>
+                        </div>
+                    )}
+
+                    {/* Custom Approval Rules */}
+                    {enableHIL && onHilCustomRulesChange && criticalTools.length > 0 && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <HILRuleBuilder
+                                rules={hilCustomRules}
+                                criticalTools={criticalTools}
+                                onRulesChange={onHilCustomRulesChange}
+                            />
+                        </div>
+                    )}
+
+                    {/* Smart Auto-Approval */}
+                    {enableHIL && onHilSmartApprovalEnabledChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <div className="flex items-center justify-between mb-3">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-900">
+                                        Smart Auto-Approval
+                                    </label>
+                                    <p className="text-xs text-gray-600 mt-1">
+                                        Use AI to automatically approve safe actions without human interruption
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => onHilSmartApprovalEnabledChange?.(!hilSmartApprovalEnabled)}
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 ${
+                                        hilSmartApprovalEnabled ? "bg-amber-600" : "bg-gray-300"
+                                    }`}
+                                    role="switch"
+                                    aria-checked={hilSmartApprovalEnabled}
+                                >
+                                    <span
+                                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                            hilSmartApprovalEnabled ? "translate-x-6" : "translate-x-1"
+                                        }`}
+                                    />
+                                </button>
+                            </div>
+
+                            {hilSmartApprovalEnabled && onHilSmartApprovalConfidenceThresholdChange && (
+                                <div className="mt-4 pt-4 border-t border-gray-200">
+                                    <label className="block text-xs font-medium text-gray-700 mb-2">
+                                        Confidence Threshold: {(hilSmartApprovalConfidenceThreshold * 100).toFixed(0)}%
+                                    </label>
+                                    <input
+                                        type="range"
+                                        min="0.5"
+                                        max="1.0"
+                                        step="0.05"
+                                        value={hilSmartApprovalConfidenceThreshold}
+                                        onChange={(e) =>
+                                            onHilSmartApprovalConfidenceThresholdChange?.(parseFloat(e.target.value))
+                                        }
+                                        className="w-full"
+                                    />
+                                    <p className="text-xs text-gray-600 mt-1">
+                                        Higher threshold = more conservative (only very safe actions auto-approved)
+                                    </p>
+                                </div>
                             )}
                         </div>
                     )}

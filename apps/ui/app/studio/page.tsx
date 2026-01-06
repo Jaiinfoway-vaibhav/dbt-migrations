@@ -3,7 +3,7 @@
 import { useRef, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
-import { selectUser, selectUserId, selectIsSignedIn, selectIsLoaded } from "@/lib/store/selectors";
+import { selectUserId, selectIsSignedIn, selectIsLoaded } from "@/lib/store/selectors";
 import {
   selectIsMobile,
   selectIsTablet,
@@ -17,7 +17,6 @@ import {
   selectDocuments,
   selectUploadProgress,
   selectNotebookTitle,
-  selectIsUploading,
   selectSelectedTools,
   selectSelectedTool,
   selectSelectedSubagents,
@@ -30,7 +29,6 @@ import {
   selectConversationMessages,
   selectIsLoadingConversation,
   selectUserConversationRole,
-  selectShowUploadModal,
   selectPendingGeneration,
   selectIsInitialized,
 } from "@/lib/store/selectors/studioSelectors";
@@ -41,12 +39,10 @@ import {
   setStudioCollapsed,
   setSidebarMode,
   setSidebarWidth,
-  setStudioWidth,
   SidebarMode,
 } from "@/lib/store/slices/studioLayoutSlice";
 import {
   openModal,
-  closeModal,
 } from "@/lib/store/slices/studioModalsSlice";
 import {
   setDocuments,
@@ -59,7 +55,6 @@ import {
   setIsLoadingConversation,
 } from "@/lib/store/slices/studioSessionSlice";
 import {
-  setSelectedAgentId,
   setSelectedTool,
   setSelectedTools,
   setSelectedSubagents,
@@ -68,9 +63,8 @@ import {
   setSuggestedAgentConfig,
   setSuggestedTools,
 } from "@/lib/store/slices/studioAgentsSlice";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import * as Icons from "lucide-react";
 import Sidebar from "@/components/studio/Sidebar";
 import ChatPanel from "@/components/studio/ChatPanel";
 import StudioPanel from "@/components/studio/StudioPanel";
@@ -85,14 +79,10 @@ import { getNangoProviderKey, useNangoConnections } from "@/lib/hooks/use-nango-
 import {
     listSessions,
     updateSessionTitle,
-    generateSessionId,
-    createSession,
     fetchDocuments,
 } from "@/lib/api/sessions";
 // Document operations are now handled by useStudioDocuments hook
 import { getRAGStats, uploadAgentFile } from "@/lib/api/rag";
-import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
-import { getAgentDetails } from "@/lib/api/agent-factory";
 import { useStudioLayout } from "@/lib/hooks/use-studio-layout";
 import { useStudioDocuments } from "@/lib/hooks/use-studio-documents";
 import { useStudioAgents } from "@/lib/hooks/use-studio-agents";
@@ -102,23 +92,6 @@ import { createContentHandlers } from "@/lib/handlers/studio-content-handlers";
 import { setLiveTranscript } from "@/lib/store/slices/studioModalsSlice";
 import { setCurrentSessionId } from "@/lib/store/slices/studioSessionSlice";
 
-// Types for RAG integration
-interface Document {
-    id: string;
-    filename: string;
-    chunks: number;
-    uploadedAt: Date;
-    status: "processing" | "ready" | "error";
-}
-
-
-interface UploadProgress {
-    filename: string;
-    progress: number;
-    status: "uploading" | "processing" | "done" | "error";
-    error?: string;
-    chunks?: number;
-}
 
 
 // Inner component that uses WebSocket context
@@ -132,12 +105,10 @@ function KnowledgePageContent({
     const dispatch = useAppDispatch();
     const wsContext = useWebSocketContext();
     // Use Redux for user state - ensures each user has their own isolated UI
-    const user = useAppSelector(selectUser);
     const userId = useAppSelector(selectUserId);
     const isSignedIn = useAppSelector(selectIsSignedIn);
     const isLoaded = useAppSelector(selectIsLoaded);
     const router = useRouter();
-    const queryClient = useQueryClient();
     const { data: mcpServers = [] } = useMCPServers();
     const { data: nangoConnections = [] } = useNangoConnections();
 
@@ -212,7 +183,6 @@ function KnowledgePageContent({
     const conversationMessages = useAppSelector(selectConversationMessages);
     const isLoadingConversation = useAppSelector(selectIsLoadingConversation);
     const userConversationRole = useAppSelector(selectUserConversationRole);
-    const showUploadModal = useAppSelector(selectShowUploadModal);
     const pendingGeneration = useAppSelector(selectPendingGeneration);
 
     // Meeting recording state - managed at page level so it persists when modal closes
@@ -234,13 +204,9 @@ function KnowledgePageContent({
         },
     });
 
-    // Agent document upload hook
-    const uploadAgentDocumentMutation = useUploadAgentDocument();
 
     // Use custom hooks
     const {
-        handleFileUpload,
-        handleTextUpload,
         handleDeleteDocument,
         handleClearAll,
         handleClearKnowledgeBase,
@@ -348,7 +314,6 @@ function KnowledgePageContent({
     // Content handlers
     const contentHandlers = createContentHandlers(dispatch);
     const handleItemClickFromStudio = contentHandlers.handleItemClickFromStudio;
-    const handleGenerateContent = contentHandlers.handleGenerateContent;
 
     // NOTE: All handlers (handleFileUpload, handleTextUpload, handleDeleteDocument, 
     // handleClearAll, handleClearKnowledgeBase, handleAgentSelect, handleAgentEdit, 
@@ -622,28 +587,27 @@ function KnowledgePageContent({
                                     selectedSubagents={selectedSubagents}
                                     onSubagentsChange={setSelectedSubagents}
                                     chatMessages={chatMessages}
-                                    onSendChatMessage={handleSendChatMessage}
-                                    onNewChat={handleNewChat}
-                                    refreshTrigger={refreshSidebarTrigger}
                                     onSendChatMessage={async (message: string) => {
                                         // Add user message
                                         const userMessage = {
                                             id: Date.now().toString(),
-                                            // ... rest matches until line 1350
-
                                             role: "user" as const,
                                             content: message,
                                             timestamp: new Date(),
                                         };
-                                        setChatMessages(prev => [...prev, userMessage]);
-                                        setIsProcessingChat(true);
+                                        dispatch(setChatMessages([...chatMessages, userMessage]));
+                                        dispatch(setIsProcessingChat(true));
+                                        
+                                        // Get current chat messages for conversation history
+                                        const currentChatMessages = [...chatMessages, userMessage];
 
                                         try {
                                             // Call backend API to get suggestions
+                                            const { suggestTools } = await import('@/lib/api/agent-factory');
                                             const response = await suggestTools(
                                                 {
                                                     description: message,
-                                                    conversation_history: chatMessages.map(m => ({
+                                                    conversation_history: currentChatMessages.map(m => ({
                                                         role: m.role,
                                                         content: m.content,
                                                     })),
@@ -662,7 +626,7 @@ function KnowledgePageContent({
 
                                             // Convert suggested tools to SelectedTool format
                                             // Enrich with OAuth requirement from server metadata
-                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => {
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map((tool: any) => {
                                                 // Find the server metadata to check if it requires OAuth
                                                 const serverMetadata = mcpServers.find(s => s.name === tool.server);
                                                 const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
@@ -694,9 +658,9 @@ function KnowledgePageContent({
                                                 description: string;
                                                 system_prompt: string;
                                                 tools: SelectedTool[];
-                                            }> = (response.suggested_subagents || []).map((subagent, index) => {
+                                            }> = (response.suggested_subagents || []).map((subagent: any, index: number) => {
                                                 // Convert sub-agent tools to SelectedTool format
-                                                const subagentTools: SelectedTool[] = subagent.tools.map(tool => {
+                                                const subagentTools: SelectedTool[] = subagent.tools.map((tool: any) => {
                                                     const serverMetadata = mcpServers.find(s => s.name === tool.server);
                                                     const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
                                                     const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
@@ -749,23 +713,23 @@ function KnowledgePageContent({
                                                 agent_description: response.agent_description,
                                                 system_prompt: response.system_prompt,
                                             });
-                                            setSuggestedAgentConfig({
+                                            dispatch(setSuggestedAgentConfig({
                                                 agent_name: response.agent_name,
                                                 agent_description: response.agent_description,
                                                 system_prompt: response.system_prompt,
-                                            });
+                                            }));
 
                                             // Update suggested tools
-                                            setSuggestedTools(suggestedToolsList);
+                                            dispatch(setSuggestedTools(suggestedToolsList));
                                             // Also add to selected tools (only if no sub-agents, or if main agent has tools)
                                             // If sub-agents exist, we might want to keep main tools separate
                                             if (suggestedToolsList.length > 0) {
-                                                setSelectedTools(suggestedToolsList);
+                                                dispatch(setSelectedTools(suggestedToolsList));
                                             }
 
                                             // Update suggested sub-agents
                                             if (suggestedSubagentsList.length > 0) {
-                                                setSelectedSubagents(suggestedSubagentsList);
+                                                dispatch(setSelectedSubagents(suggestedSubagentsList));
                                             }
 
                                             // Add assistant message
@@ -776,7 +740,7 @@ function KnowledgePageContent({
                                                 timestamp: new Date(),
                                                 suggestedTools: suggestedToolsList,
                                             };
-                                            setChatMessages(prev => [...prev, assistantMessage]);
+                                            dispatch(setChatMessages([...currentChatMessages, assistantMessage]));
                                         } catch (error) {
                                             console.error("Failed to get suggestions:", error);
                                             const errorMessage = {
@@ -785,9 +749,9 @@ function KnowledgePageContent({
                                                 content: "Sorry, I couldn't generate suggestions. Please try again.",
                                                 timestamp: new Date(),
                                             };
-                                            setChatMessages(prev => [...prev, errorMessage]);
+                                            dispatch(setChatMessages([...currentChatMessages, errorMessage]));
                                         } finally {
-                                            setIsProcessingChat(false);
+                                            dispatch(setIsProcessingChat(false));
                                         }
                                     }}
                                     isProcessingChat={isProcessingChat}
@@ -871,18 +835,33 @@ function KnowledgePageContent({
                                     chatMessages={chatMessages}
                                     onSendChatMessage={handleSendChatMessage}
                                     isProcessingChat={isProcessingChat}
-                                    onConversationSelect={(conversationId) => {
+                                    onConversationSelect={async (conversationId) => {
                                         console.log(`[Studio] Conversation selected from sidebar: ${conversationId}`);
                                         if (conversationId === currentSessionId) return;
 
-                                        // Update session ID and reset chat state
-                                        setCurrentSessionId(conversationId);
-                                        setConversationMessages([]);
-                                        setUserConversationRole(null);
-                                        setIsLoadingConversation(true);
+                                        if (userId) {
+                                            try {
+                                                const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
+                                                    headers: { "X-User-Id": userId }
+                                                });
+                                                if (accessCheck.ok) {
+                                                    // Update session ID and reset chat state
+                                                    dispatch(setCurrentSessionId(conversationId));
+                                                    dispatch(setConversationMessages([]));
+                                                    dispatch(setUserConversationRole(null));
+                                                    dispatch(setIsLoadingConversation(true));
+                                                    onSessionChange(conversationId);
 
-                                        // Update URL
-                                        router.push(`/studio?sessionId=${conversationId}`, { scroll: false });
+                                                    // Update URL
+                                                    router.push(`/studio?sessionId=${conversationId}`, { scroll: false });
+                                                } else {
+                                                    alert("You don't have access to this session.");
+                                                }
+                                            } catch (err) {
+                                                console.error(`[Studio] Error loading session:`, err);
+                                                alert("Failed to load session. Please try again.");
+                                            }
+                                        }
                                     }}
                                 />
                             </div>
@@ -1118,7 +1097,7 @@ function KnowledgePageContent({
             <ModalsContainer 
                 onQuery={handleQuery}
                 currentSessionId={currentSessionId}
-                currentUserId={userId}
+                currentUserId={userId || undefined}
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,

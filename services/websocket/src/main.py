@@ -386,9 +386,12 @@ async def update_session(session_id: str, request: UpdateSessionRequest):
 async def approve_action(
     approval_id: str,
     reason: Optional[str] = Body(None, embed=True),
-    user_id: str = Depends(get_current_user),
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
 ):
     """Approve a pending action."""
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
     from .handlers.approval_handler import handle_approval_response
     from agent_factory.src.hil_store import get_approval
     
@@ -417,9 +420,12 @@ async def approve_action(
 async def reject_action(
     approval_id: str,
     reason: Optional[str] = Body(None, embed=True),
-    user_id: str = Depends(get_current_user),
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
 ):
     """Reject a pending action."""
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
     from .handlers.approval_handler import handle_approval_response
     from agent_factory.src.hil_store import get_approval
     
@@ -447,9 +453,12 @@ async def reject_action(
 async def list_pending_approvals(
     session_id: Optional[str] = None,
     agent_id: Optional[str] = None,
-    user_id: str = Depends(get_current_user),
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
 ):
     """List pending approvals, optionally filtered by session_id or agent_id."""
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
     from agent_factory.src.hil_store import get_pending_approvals
     
     approvals = await get_pending_approvals(

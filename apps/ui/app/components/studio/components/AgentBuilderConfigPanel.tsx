@@ -84,6 +84,17 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     const [enableHIL, setEnableHIL] = useState(false);
     const [criticalTools, setCriticalTools] = useState<string[]>([]);
     const [hilTimeoutSeconds, setHilTimeoutSeconds] = useState(300);
+    const [hilApprovalMode, setHilApprovalMode] = useState<"smart" | "always">("smart");
+    const [hilCustomRules, setHilCustomRules] = useState<Array<{
+        id: string;
+        tool_name: string;
+        field: string;
+        condition: "<" | ">" | "==" | "!=" | "contains" | "regex";
+        value: string | number;
+        action: "auto_approve" | "require_approval";
+    }>>([]);
+    const [hilSmartApprovalEnabled, setHilSmartApprovalEnabled] = useState(false);
+    const [hilSmartApprovalConfidenceThreshold, setHilSmartApprovalConfidenceThreshold] = useState(0.8);
     const [isCreating, setIsCreating] = useState(false);
     const [activeTab, setActiveTab] = useState<"configuration" | "policy">("configuration");
     
@@ -257,6 +268,10 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             enableHIL={enableHIL}
                             criticalTools={criticalTools}
                             hilTimeoutSeconds={hilTimeoutSeconds}
+                            hilApprovalMode={hilApprovalMode}
+                            hilCustomRules={hilCustomRules}
+                            hilSmartApprovalEnabled={hilSmartApprovalEnabled}
+                            hilSmartApprovalConfidenceThreshold={hilSmartApprovalConfidenceThreshold}
                             llmProvider={llmProvider}
                             llmModel={llmModel}
                             onAgentNameChange={setAgentName}
@@ -271,6 +286,10 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             onEnableHILChange={setEnableHIL}
                             onCriticalToolsChange={setCriticalTools}
                             onHilTimeoutSecondsChange={setHilTimeoutSeconds}
+                            onHilApprovalModeChange={setHilApprovalMode}
+                            onHilCustomRulesChange={setHilCustomRules}
+                            onHilSmartApprovalEnabledChange={setHilSmartApprovalEnabled}
+                            onHilSmartApprovalConfidenceThresholdChange={setHilSmartApprovalConfidenceThreshold}
                             onLlmProviderChange={setLlmProvider}
                             onLlmModelChange={setLlmModel}
                             modelOptions={MODEL_OPTIONS}
@@ -307,6 +326,13 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             enableKnowledgeBase={enableKnowledgeBase}
                             allowFileUploads={allowFileUploads}
                             allowedFileTypes={allowedFileTypes}
+                            enableHIL={enableHIL}
+                            criticalTools={criticalTools}
+                            hilTimeoutSeconds={hilTimeoutSeconds}
+                            hilApprovalMode={hilApprovalMode}
+                            hilCustomRules={hilCustomRules}
+                            hilSmartApprovalEnabled={hilSmartApprovalEnabled}
+                            hilSmartApprovalConfidenceThreshold={hilSmartApprovalConfidenceThreshold}
                             policyConfig={policyConfig}
                             llmProvider={llmProvider}
                             llmModel={llmModel}

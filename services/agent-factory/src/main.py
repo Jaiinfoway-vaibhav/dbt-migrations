@@ -974,6 +974,10 @@ class CreateDirectAgentRequest(BaseModel):
     enable_hil: Optional[bool] = Field(default=False, description="Enable Human-in-the-Loop for critical actions")
     critical_tools: Optional[List[str]] = Field(default=[], description="List of tool names that require approval (e.g., ['execute_sql_query', 'send_email'])")
     hil_timeout_seconds: Optional[int] = Field(default=300, description="Timeout in seconds for approval requests (default: 5 minutes)")
+    hil_approval_mode: Optional[str] = Field(default="smart", description="Approval mode: 'smart' (analyze arguments, only approve critical ops) or 'always' (always require approval for critical tools)")
+    hil_custom_rules: Optional[List[Dict[str, Any]]] = Field(default=[], description="Custom approval rules for fine-grained control")
+    hil_smart_approval_enabled: Optional[bool] = Field(default=False, description="Enable AI-based smart auto-approval")
+    hil_smart_approval_confidence_threshold: Optional[float] = Field(default=0.8, description="Confidence threshold for smart auto-approval (0.0-1.0)")
     policy_config: Optional[PolicyConfigRequest] = Field(default=None, description="Policy and compliance configuration")
     llm_config: Dict[str, Any] = Field(default_factory=lambda: {
         "provider": "openrouter",
@@ -1155,6 +1159,10 @@ Remember: Your knowledge base is your primary source of information. Use it inte
                 "enable_hil": request.enable_hil or False,
                 "critical_tools": request.critical_tools or [],
                 "hil_timeout_seconds": request.hil_timeout_seconds or 300,
+                "hil_approval_mode": request.hil_approval_mode or "smart",
+                "hil_custom_rules": request.hil_custom_rules or [],
+                "hil_smart_approval_enabled": request.hil_smart_approval_enabled or False,
+                "hil_smart_approval_confidence_threshold": request.hil_smart_approval_confidence_threshold or 0.8,
                 **({"policy_config": {
                     "enable_compliance": request.policy_config.enable_compliance,
                     "strict_mode": request.policy_config.strict_mode,

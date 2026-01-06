@@ -121,7 +121,6 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
       }
 
       dispatch(setIsInitialized(true));
-      setIsInitializedLocal(true);
     };
 
     initSession();

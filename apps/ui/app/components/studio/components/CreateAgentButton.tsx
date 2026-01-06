@@ -27,6 +27,17 @@ interface CreateAgentButtonProps {
     enableHIL?: boolean;
     criticalTools?: string[];
     hilTimeoutSeconds?: number;
+    hilApprovalMode?: "smart" | "always";
+    hilCustomRules?: Array<{
+        id: string;
+        tool_name: string;
+        field: string;
+        condition: "<" | ">" | "==" | "!=" | "contains" | "regex";
+        value: string | number;
+        action: "auto_approve" | "require_approval";
+    }>;
+    hilSmartApprovalEnabled?: boolean;
+    hilSmartApprovalConfidenceThreshold?: number;
     policyConfig?: PolicyConfig;
     llmProvider: "openrouter" | "openai" | "anthropic";
     llmModel: string;
@@ -57,6 +68,10 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
     enableHIL = false,
     criticalTools = [],
     hilTimeoutSeconds = 300,
+    hilApprovalMode = "smart",
+    hilCustomRules = [],
+    hilSmartApprovalEnabled = false,
+    hilSmartApprovalConfidenceThreshold = 0.8,
     policyConfig,
     llmProvider,
     llmModel,
@@ -157,6 +172,10 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
                     enable_hil: enableHIL,
                     critical_tools: enableHIL && criticalTools.length > 0 ? criticalTools : undefined,
                     hil_timeout_seconds: enableHIL ? hilTimeoutSeconds : undefined,
+                    hil_approval_mode: enableHIL ? hilApprovalMode : undefined,
+                    hil_custom_rules: enableHIL && hilCustomRules.length > 0 ? hilCustomRules : undefined,
+                    hil_smart_approval_enabled: enableHIL ? hilSmartApprovalEnabled : undefined,
+                    hil_smart_approval_confidence_threshold: enableHIL && hilSmartApprovalEnabled ? hilSmartApprovalConfidenceThreshold : undefined,
                     policy_config: policyConfig ? {
                         enable_compliance: policyConfig.enableCompliance,
                         strict_mode: policyConfig.strictMode,

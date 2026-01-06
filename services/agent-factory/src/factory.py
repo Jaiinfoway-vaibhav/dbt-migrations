@@ -129,6 +129,11 @@ class DeepAgentFactory:
             "enable_hil": metadata.get("enable_hil", False),
             "critical_tools": metadata.get("critical_tools", []),
             "hil_timeout_seconds": metadata.get("hil_timeout_seconds", 300),
+            "hil_approval_mode": metadata.get("hil_approval_mode", "smart"),
+            "hil_custom_rules": metadata.get("hil_custom_rules", None),
+            "hil_smart_approval_enabled": metadata.get("hil_smart_approval_enabled", False),
+            "hil_smart_approval_confidence_threshold": metadata.get("hil_smart_approval_confidence_threshold", 0.8),
+            "llm_model": model,  # Store model for smart approval
         }
         
         # 2. Build tools list (pass agent_id and HIL config for connection mapping and approval)
@@ -164,6 +169,24 @@ class DeepAgentFactory:
                 # Guardrails middleware is always added for basic safety
             except Exception as e:
                 logger.warning(f"Failed to setup middleware: {e}")
+        
+        # 3.5. Setup HIL middleware if enabled (optional - uses LangChain middleware if available)
+        # Note: Current implementation uses custom tool wrapping which works well.
+        # This is for future LangChain middleware integration.
+        hil_middleware = None
+        if hil_config.get("enable_hil", False) and hil_config.get("critical_tools"):
+            try:
+                from .hil_middleware import create_hil_middleware
+                hil_middleware = create_hil_middleware(
+                    hil_config=hil_config,
+                    critical_tools=hil_config.get("critical_tools", []),
+                    llm_model=model,
+                )
+                if hil_middleware:
+                    middleware.append(hil_middleware)
+                    logger.info(f"HIL middleware enabled for agent {agent_id}")
+            except Exception as e:
+                logger.warning(f"Failed to create HIL middleware (using custom tool wrapping): {e}")
 
         # 4. Configure memory backend
         backend = None
@@ -210,6 +233,16 @@ class DeepAgentFactory:
                 except Exception as e:
                     logger.warning(f"Subagents parameter not supported: {e}")
 
+        # 6.5. Setup Redis checkpointer for HIL (if enabled)
+        checkpointer = None
+        if hil_config.get("enable_hil", False):
+            try:
+                from .redis_checkpointer import RedisCheckpointSaver
+                checkpointer = RedisCheckpointSaver(ttl_seconds=86400 * 7)  # 7 days
+                logger.info(f"Redis checkpointer initialized for agent {agent_id}")
+            except Exception as e:
+                logger.warning(f"Failed to initialize Redis checkpointer: {e}")
+
         try:
             deep_agent = create_deep_agent(**create_kwargs)
             logger.info(f"✅ Created Deep Agent: {agent_id}")
@@ -217,6 +250,8 @@ class DeepAgentFactory:
                 "agent_id": agent_id,
                 "deep_agent": deep_agent,
                 "status": "active",
+                "checkpointer": checkpointer,
+                "hil_config": hil_config,
             }
         except KeyError as e:
             logger.error(f"Missing required field in Deep Agent creation: {e}")
@@ -728,10 +763,11 @@ class DeepAgentFactory:
         Wrap a tool function with Human-in-the-Loop approval interception.
         
         If HIL is enabled and the tool is in critical_tools list, the wrapper will:
-        1. Create an approval request
-        2. Send approval request via WebSocket
-        3. Wait for user approval/rejection
-        4. Execute tool if approved, return rejection message if rejected
+        1. Check if approval is actually needed using smart rules (analyzes arguments)
+        2. Create an approval request only if needed
+        3. Send approval request via WebSocket
+        4. Wait for user approval/rejection
+        5. Execute tool if approved, return rejection message if rejected
         """
         if not hil_config or not hil_config.get("enable_hil"):
             return tool_func  # No HIL, return tool as-is
@@ -739,6 +775,10 @@ class DeepAgentFactory:
         critical_tools = hil_config.get("critical_tools", [])
         if tool_name not in critical_tools:
             return tool_func  # Tool not critical, return as-is
+        
+        # Get approval mode: "smart" (use rules) or "always" (always approve)
+        approval_mode = hil_config.get("hil_approval_mode", "smart")
+        custom_rules = hil_config.get("hil_custom_rules", None)
         
         timeout_seconds = hil_config.get("hil_timeout_seconds", 300)
         
@@ -748,9 +788,76 @@ class DeepAgentFactory:
         
         if is_async:
             async def hil_wrapper_async(**kwargs):
-                """Async wrapper for HIL interception."""
+                """Async wrapper for HIL interception with custom rules and smart approval."""
                 from .hil_store import create_approval, wait_for_approval
+                from .hil_rules import requires_approval
+                from .hil_custom_rules import evaluate_custom_rules
+                from .hil_smart_approval import analyze_approval_need
                 import os
+                
+                # Step 1: Check custom rules first (highest priority)
+                if custom_rules:
+                    custom_action, matched_rule_id = evaluate_custom_rules(
+                        tool_name=tool_name,
+                        tool_arguments=kwargs,
+                        custom_rules=custom_rules
+                    )
+                    
+                    if custom_action == "auto_approve":
+                        logger.info(f"✅ HIL: Custom rule auto-approved {tool_name} (rule_id: {matched_rule_id})")
+                        return await tool_func(**kwargs)
+                    elif custom_action == "require_approval":
+                        logger.info(f"🔔 HIL: Custom rule requires approval for {tool_name} (rule_id: {matched_rule_id})")
+                        # Continue to create approval request
+                    # If no custom rule matched, continue to smart rules
+                
+                # Step 2: Check smart rules (default behavior)
+                if approval_mode == "smart":
+                    needs_approval, approval_reason = requires_approval(
+                        tool_name=tool_name,
+                        tool_arguments=kwargs,
+                        approval_rules=None,  # Use default rules
+                        default_behavior="smart"
+                    )
+                    
+                    # If smart rules say no approval needed, execute directly
+                    if not needs_approval:
+                        logger.info(f"✅ HIL: Smart rule determined {tool_name} doesn't need approval, executing directly")
+                        return await tool_func(**kwargs)
+                
+                # Step 3: Smart auto-approval (if enabled)
+                smart_approval_enabled = hil_config.get("hil_smart_approval_enabled", False)
+                if smart_approval_enabled:
+                    # Get LLM model from hil_config
+                    llm_model = hil_config.get("llm_model")
+                    
+                    if llm_model:
+                        try:
+                            analysis = await analyze_approval_need(
+                                tool_name=tool_name,
+                                tool_arguments=kwargs,
+                                llm_model=llm_model,
+                            )
+                            
+                            confidence_threshold = hil_config.get("hil_smart_approval_confidence_threshold", 0.8)
+                            if analysis["should_approve"] and analysis["confidence"] >= confidence_threshold:
+                                logger.info(
+                                    f"✅ HIL: Smart approval auto-approved {tool_name} "
+                                    f"(confidence: {analysis['confidence']:.2f}, reason: {analysis['reason']})"
+                                )
+                                return await tool_func(**kwargs)
+                            else:
+                                logger.info(
+                                    f"🔔 HIL: Smart approval requires human review for {tool_name} "
+                                    f"(confidence: {analysis['confidence']:.2f} < threshold: {confidence_threshold}, reason: {analysis['reason']})"
+                                )
+                        except Exception as e:
+                            logger.warning(f"Error in smart approval analysis: {e}, falling back to manual approval")
+                    else:
+                        logger.warning("Smart approval enabled but LLM model not available, falling back to manual approval")
+                
+                # Step 4: Create approval request (all checks failed)
+                logger.info(f"🔔 HIL: Approval required for {tool_name}")
                 
                 # Get session_id from kwargs, context, or agent input
                 session_id = kwargs.get("session_id") or kwargs.get("sessionId") or "default"
@@ -774,10 +881,12 @@ class DeepAgentFactory:
                     metadata={
                         "tool_description": getattr(tool_func, "__doc__", ""),
                         "context": "Agent execution",
+                        "approval_reason": approval_reason,
+                        "approval_mode": approval_mode,
                     },
                 )
                 
-                logger.info(f"🔔 HIL: Created approval {approval_id} for tool {tool_name} (agent: {agent_id})")
+                logger.info(f"🔔 HIL: Created approval {approval_id} for tool {tool_name} (agent: {agent_id}, reason: {approval_reason})")
                 
                 # Send approval request via WebSocket
                 websocket_url = os.getenv("WEBSOCKET_SERVICE_URL", "http://localhost:8004")
@@ -820,9 +929,75 @@ class DeepAgentFactory:
         else:
             # Sync tool - wrap in async
             async def hil_wrapper_sync(**kwargs):
-                """Async wrapper for sync tool with HIL interception."""
+                """Async wrapper for sync tool with HIL interception, custom rules, and smart approval."""
                 from .hil_store import create_approval, wait_for_approval
+                from .hil_rules import requires_approval
+                from .hil_custom_rules import evaluate_custom_rules
+                from .hil_smart_approval import analyze_approval_need
                 import os
+                
+                # Step 1: Check custom rules first (highest priority)
+                if custom_rules:
+                    custom_action, matched_rule_id = evaluate_custom_rules(
+                        tool_name=tool_name,
+                        tool_arguments=kwargs,
+                        custom_rules=custom_rules
+                    )
+                    
+                    if custom_action == "auto_approve":
+                        logger.info(f"✅ HIL: Custom rule auto-approved {tool_name} (rule_id: {matched_rule_id})")
+                        return tool_func(**kwargs)
+                    elif custom_action == "require_approval":
+                        logger.info(f"🔔 HIL: Custom rule requires approval for {tool_name} (rule_id: {matched_rule_id})")
+                        # Continue to create approval request
+                
+                # Step 2: Check smart rules (default behavior)
+                if approval_mode == "smart":
+                    needs_approval, approval_reason = requires_approval(
+                        tool_name=tool_name,
+                        tool_arguments=kwargs,
+                        approval_rules=None,  # Use default rules
+                        default_behavior="smart"
+                    )
+                    
+                    # If smart rules say no approval needed, execute directly
+                    if not needs_approval:
+                        logger.info(f"✅ HIL: Smart rule determined {tool_name} doesn't need approval, executing directly")
+                        return tool_func(**kwargs)
+                
+                # Step 3: Smart auto-approval (if enabled)
+                smart_approval_enabled = hil_config.get("hil_smart_approval_enabled", False)
+                if smart_approval_enabled:
+                    # Get LLM model from hil_config
+                    llm_model = hil_config.get("llm_model")
+                    
+                    if llm_model:
+                        try:
+                            analysis = await analyze_approval_need(
+                                tool_name=tool_name,
+                                tool_arguments=kwargs,
+                                llm_model=llm_model,
+                            )
+                            
+                            confidence_threshold = hil_config.get("hil_smart_approval_confidence_threshold", 0.8)
+                            if analysis["should_approve"] and analysis["confidence"] >= confidence_threshold:
+                                logger.info(
+                                    f"✅ HIL: Smart approval auto-approved {tool_name} "
+                                    f"(confidence: {analysis['confidence']:.2f}, reason: {analysis['reason']})"
+                                )
+                                return tool_func(**kwargs)
+                            else:
+                                logger.info(
+                                    f"🔔 HIL: Smart approval requires human review for {tool_name} "
+                                    f"(confidence: {analysis['confidence']:.2f} < threshold: {confidence_threshold}, reason: {analysis['reason']})"
+                                )
+                        except Exception as e:
+                            logger.warning(f"Error in smart approval analysis: {e}, falling back to manual approval")
+                    else:
+                        logger.warning("Smart approval enabled but LLM model not available, falling back to manual approval")
+                
+                # Step 4: Create approval request (all checks failed)
+                logger.info(f"🔔 HIL: Approval required for {tool_name}")
                 
                 session_id = kwargs.get("session_id") or kwargs.get("sessionId") or "default"
                 if not session_id or session_id == "default":
@@ -843,10 +1018,12 @@ class DeepAgentFactory:
                     metadata={
                         "tool_description": getattr(tool_func, "__doc__", ""),
                         "context": "Agent execution",
+                        "approval_reason": approval_reason,
+                        "approval_mode": approval_mode,
                     },
                 )
                 
-                logger.info(f"🔔 HIL: Created approval {approval_id} for tool {tool_name} (agent: {agent_id})")
+                logger.info(f"🔔 HIL: Created approval {approval_id} for tool {tool_name} (agent: {agent_id}, reason: {approval_reason})")
                 
                 websocket_url = os.getenv("WEBSOCKET_SERVICE_URL", "http://localhost:8004")
                 try:

@@ -354,6 +354,17 @@ export interface CreateDirectAgentRequest {
     enable_hil?: boolean;
     critical_tools?: string[];
     hil_timeout_seconds?: number;
+    hil_approval_mode?: "smart" | "always";
+    hil_custom_rules?: Array<{
+        id: string;
+        tool_name: string;
+        field: string;
+        condition: "<" | ">" | "==" | "!=" | "contains" | "regex";
+        value: string | number;
+        action: "auto_approve" | "require_approval";
+    }>;
+    hil_smart_approval_enabled?: boolean;
+    hil_smart_approval_confidence_threshold?: number;
     policy_config?: PolicyConfigRequest;
     llm_config: {
         provider: "openrouter" | "openai" | "anthropic";
