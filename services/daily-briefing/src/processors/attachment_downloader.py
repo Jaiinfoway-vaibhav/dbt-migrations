@@ -21,7 +21,19 @@ class AttachmentDownloader:
         """
         self.mcp_gateway_url = mcp_gateway_url
         self.storage_path = Path(storage_path)
-        self.storage_path.mkdir(parents=True, exist_ok=True)
+        # Resolve relative paths from current working directory
+        if not self.storage_path.is_absolute():
+            import os
+            project_root = Path(os.getcwd())
+            self.storage_path = project_root / self.storage_path
+        try:
+            self.storage_path.mkdir(parents=True, exist_ok=True)
+        except (OSError, PermissionError) as e:
+            logger.warning(f"Could not create attachment storage directory {self.storage_path}: {e}")
+            # Create a temporary directory in /tmp as fallback
+            import tempfile
+            self.storage_path = Path(tempfile.mkdtemp(prefix="daily-briefing-attachments-"))
+            logger.info(f"Using temporary directory: {self.storage_path}")
 
     async def download_email_attachment(
         self,

@@ -19,8 +19,22 @@ class JSONExporter:
             export_base_path: Base directory for JSON exports
         """
         self.export_base_path = Path(export_base_path)
-        self.export_base_path.mkdir(parents=True, exist_ok=True)
-        logger.info(f"Initialized JSON Exporter at {export_base_path}")
+        # Resolve relative paths from current working directory
+        if not self.export_base_path.is_absolute():
+            # If relative path, make it relative to project root
+            import os
+            project_root = Path(os.getcwd())
+            self.export_base_path = project_root / self.export_base_path
+        try:
+            self.export_base_path.mkdir(parents=True, exist_ok=True)
+            logger.info(f"Initialized JSON Exporter at {self.export_base_path}")
+        except (OSError, PermissionError) as e:
+            logger.warning(f"Could not create export directory {self.export_base_path}: {e}")
+            logger.warning("JSON export functionality will be disabled")
+            # Create a temporary directory in /tmp as fallback
+            import tempfile
+            self.export_base_path = Path(tempfile.mkdtemp(prefix="daily-briefing-"))
+            logger.info(f"Using temporary directory: {self.export_base_path}")
 
     async def export_daily_briefing(
         self,

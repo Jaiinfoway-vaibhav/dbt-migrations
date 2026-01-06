@@ -88,6 +88,8 @@ interface SidebarProps {
     selectedSubagents?: SelectedSubagent[];
     onSubagentsChange?: (subagents: SelectedSubagent[]) => void;
     onConversationSelect?: (conversationId: string) => void;
+    onNewChat?: () => void;
+    refreshTrigger?: number;
 }
 
 const Sidebar: FC<SidebarProps> = ({
@@ -115,6 +117,8 @@ const Sidebar: FC<SidebarProps> = ({
     selectedSubagents = [],
     onSubagentsChange,
     onConversationSelect,
+    onNewChat,
+    refreshTrigger = 0,
 }) => {
     const [showClearKBConfirm, setShowClearKBConfirm] = useState(false);
     const [isClearingKB, setIsClearingKB] = useState(false);
@@ -142,18 +146,25 @@ const Sidebar: FC<SidebarProps> = ({
     useEffect(() => {
         const fetchConversations = async () => {
             if (mode !== "conversations" || !userId) return;
-            
+
             setIsLoadingConversations(true);
             try {
-                const response = await fetch("http://localhost:8004/api/conversations/", {
+                const response = await fetch("http://localhost:8004/api/sessions/", {
                     headers: { "X-User-Id": userId }
                 });
-                
+
                 if (response.ok) {
                     const data = await response.json();
-                    console.log(`[Sidebar] Loaded ${data.length} conversations`);
+                    const sessionList = data.sessions || (Array.isArray(data) ? data : []);
+                    console.log(`[Sidebar] Loaded ${sessionList.length} conversations`);
+
                     // Sort by updated_at descending (most recent first)
-                    const sorted = data.sort((a: Conversation, b: Conversation) => {
+                    const sorted = sessionList.map((s: any) => ({
+                        ...s,
+                        id: s.session_id || s.id,
+                        // Ensure we have messages array if expected, or handle missing messages
+                        messages: s.messages || [],
+                    })).sort((a: any, b: any) => {
                         const aTime = new Date(a.updated_at || a.created_at).getTime();
                         const bTime = new Date(b.updated_at || b.created_at).getTime();
                         return bTime - aTime;
@@ -170,7 +181,7 @@ const Sidebar: FC<SidebarProps> = ({
         };
 
         fetchConversations();
-    }, [mode, userId]);
+    }, [mode, userId, refreshTrigger]);
 
     const handleClearKnowledgeBase = async () => {
         if (!onClearKnowledgeBase) return;
@@ -216,7 +227,7 @@ const Sidebar: FC<SidebarProps> = ({
             <div className="flex items-center justify-between p-3 md:p-4 border-b border-gray-100 shrink-0 gap-2">
                 <div className="flex items-center gap-2 flex-1 min-w-0">
                     {/* Mobile close button - only visible on mobile */}
-                    <button 
+                    <button
                         onClick={() => {
                             // Switch back to sources mode instead of just closing
                             if (mode && mode !== "sources" && onModeChange) {
@@ -257,9 +268,9 @@ const Sidebar: FC<SidebarProps> = ({
                                     <span className="font-semibold text-gray-700 truncate text-sm">Agents</span>
                                 </>
                             )}
-                            <ChevronDown 
-                                size={14} 
-                                className={`text-gray-400 ml-auto shrink-0 transition-transform ${showModeDropdown ? 'rotate-180' : ''}`} 
+                            <ChevronDown
+                                size={14}
+                                className={`text-gray-400 ml-auto shrink-0 transition-transform ${showModeDropdown ? 'rotate-180' : ''}`}
                             />
                         </button>
 
@@ -271,9 +282,8 @@ const Sidebar: FC<SidebarProps> = ({
                                         onModeChange?.("sources");
                                         setShowModeDropdown(false);
                                     }}
-                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors touch-manipulation ${
-                                        mode === "sources" ? "bg-purple-50" : ""
-                                    }`}
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors touch-manipulation ${mode === "sources" ? "bg-purple-50" : ""
+                                        }`}
                                 >
                                     <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "sources" ? "bg-purple-100" : "bg-gray-100"}`}>
                                         <BookOpen size={14} className={`md:w-4 md:h-4 ${mode === "sources" ? "text-purple-600" : "text-gray-600"}`} />
@@ -292,9 +302,8 @@ const Sidebar: FC<SidebarProps> = ({
                                         onModeChange?.("create-agent");
                                         setShowModeDropdown(false);
                                     }}
-                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${
-                                        mode === "create-agent" ? "bg-indigo-50" : ""
-                                    }`}
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${mode === "create-agent" ? "bg-indigo-50" : ""
+                                        }`}
                                 >
                                     <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "create-agent" ? "bg-indigo-100" : "bg-gray-100"}`}>
                                         <Bot size={14} className={`md:w-4 md:h-4 ${mode === "create-agent" ? "text-indigo-600" : "text-gray-600"}`} />
@@ -312,9 +321,8 @@ const Sidebar: FC<SidebarProps> = ({
                                         onModeChange?.("agents");
                                         setShowModeDropdown(false);
                                     }}
-                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${
-                                        mode === "agents" ? "bg-blue-50" : ""
-                                    }`}
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${mode === "agents" ? "bg-blue-50" : ""
+                                        }`}
                                 >
                                     <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "agents" ? "bg-blue-100" : "bg-gray-100"}`}>
                                         <Bot size={14} className={`md:w-4 md:h-4 ${mode === "agents" ? "text-blue-600" : "text-gray-600"}`} />
@@ -332,9 +340,8 @@ const Sidebar: FC<SidebarProps> = ({
                                         onModeChange?.("conversations");
                                         setShowModeDropdown(false);
                                     }}
-                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${
-                                        mode === "conversations" ? "bg-green-50" : ""
-                                    }`}
+                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${mode === "conversations" ? "bg-green-50" : ""
+                                        }`}
                                 >
                                     <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "conversations" ? "bg-green-100" : "bg-gray-100"}`}>
                                         <MessageSquare size={14} className={`md:w-4 md:h-4 ${mode === "conversations" ? "text-green-600" : "text-gray-600"}`} />
@@ -357,6 +364,16 @@ const Sidebar: FC<SidebarProps> = ({
                             {stats.total_chunks}
                         </span>
                     )}
+
+                    {mode === "conversations" && (
+                        <button
+                            onClick={onNewChat}
+                            className="p-1.5 text-green-600 bg-green-50 hover:bg-green-100 rounded-lg transition-colors shrink-0"
+                            title="New Chat"
+                        >
+                            <Plus size={18} />
+                        </button>
+                    )}
                 </div>
                 <button onClick={onToggle} className="hidden md:flex p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0 ml-2">
                     <PanelLeftClose size={18} />
@@ -371,7 +388,7 @@ const Sidebar: FC<SidebarProps> = ({
                         <div className="w-[35%] border-r border-gray-200 flex flex-col overflow-hidden">
                             <AgentBuilderExplorer
                                 selectedTools={selectedTools}
-                                onToolsChange={onToolsChange || (() => {})}
+                                onToolsChange={onToolsChange || (() => { })}
                                 selectedTool={selectedTool}
                                 onToolSelect={onToolSelect}
                                 suggestedTools={suggestedTools}
@@ -383,7 +400,7 @@ const Sidebar: FC<SidebarProps> = ({
                         <div className="flex-1 flex flex-col overflow-hidden">
                             <AgentBuilderChat
                                 messages={chatMessages}
-                                onSendMessage={onSendChatMessage || (() => {})}
+                                onSendMessage={onSendChatMessage || (() => { })}
                                 isProcessing={isProcessingChat}
                                 onToolSuggestion={onToolsChange}
                             />
@@ -428,19 +445,19 @@ const Sidebar: FC<SidebarProps> = ({
                         ) : (
                             <div className="space-y-1">
                                 {conversations.map((conv: Conversation) => {
-                                    const lastMessage = conv.messages && conv.messages.length > 0 
-                                        ? conv.messages[conv.messages.length - 1] 
+                                    const lastMessage = conv.messages && conv.messages.length > 0
+                                        ? conv.messages[conv.messages.length - 1]
                                         : null;
-                                    const messagePreview = lastMessage 
-                                        ? (lastMessage.content.length > 50 
-                                            ? lastMessage.content.substring(0, 50) + "..." 
+                                    const messagePreview = lastMessage
+                                        ? (lastMessage.content.length > 50
+                                            ? lastMessage.content.substring(0, 50) + "..."
                                             : lastMessage.content)
                                         : "No messages yet";
                                     const updatedTime = new Date(conv.updated_at || conv.created_at);
                                     const timeAgo = updatedTime.toLocaleDateString() === new Date().toLocaleDateString()
                                         ? updatedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                                         : updatedTime.toLocaleDateString([], { month: 'short', day: 'numeric' });
-                                    
+
                                     return (
                                         <button
                                             key={conv.id}
@@ -554,11 +571,10 @@ const Sidebar: FC<SidebarProps> = ({
                                             <div className="mt-2">
                                                 <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
                                                     <div
-                                                        className={`h-full rounded-full transition-all duration-500 ${
-                                                            progress.status === "uploading"
-                                                                ? "bg-blue-500 w-1/3"
-                                                                : "bg-purple-500 w-2/3 animate-pulse"
-                                                        }`}
+                                                        className={`h-full rounded-full transition-all duration-500 ${progress.status === "uploading"
+                                                            ? "bg-blue-500 w-1/3"
+                                                            : "bg-purple-500 w-2/3 animate-pulse"
+                                                            }`}
                                                     />
                                                 </div>
                                             </div>

@@ -360,28 +360,28 @@ function KnowledgePageContent({
     const savedSourcesWidthRef = useRef<number | null>(null);
     const currentSidebarWidthRef = useRef(sidebarWidth);
     const isResizingRef = useRef(false); // Flag to prevent useEffect from interfering during resize
-    
+
     // Keep ref in sync with state
     useEffect(() => {
         currentSidebarWidthRef.current = sidebarWidth;
     }, [sidebarWidth]);
-    
+
     // Adjust sidebar width based on mode (only when switching modes, not during resize)
     useEffect(() => {
         // Don't adjust width if user is actively resizing
         if (isResizingRef.current) return;
-        
+
         const modeChanged = prevModeRef.current !== sidebarMode;
         const prevMode = prevModeRef.current;
         prevModeRef.current = sidebarMode;
-        
+
         if (sidebarMode === "create-agent" || sidebarMode === "agents") {
             // Before switching to create-agent/agents, save the current sources width if it's valid
             const currentWidth = currentSidebarWidthRef.current;
             if (prevMode === "sources" && currentWidth >= 200 && currentWidth <= 450) {
                 savedSourcesWidthRef.current = currentWidth;
             }
-            
+
             // Calculate expanded width: container width - studio width - gaps - padding
             const calculateExpandedWidth = () => {
                 if (containerRef.current) {
@@ -400,11 +400,11 @@ function KnowledgePageContent({
             // Adjust default based on screen size
             const containerWidth = containerRef.current?.clientWidth || 1200;
             const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
-            const defaultWidth = isTabletSize ? 240 : 320;
-            const maxWidth = isTabletSize ? 300 : 450;
-            
-            if (savedSourcesWidthRef.current !== null && 
-                savedSourcesWidthRef.current >= 200 && 
+            const defaultWidth = isTabletSize ? 230 : 320;
+            const maxWidth = isTabletSize ? 280 : 450;
+
+            if (savedSourcesWidthRef.current !== null &&
+                savedSourcesWidthRef.current >= 200 &&
                 savedSourcesWidthRef.current <= maxWidth) {
                 dispatch(setSidebarWidth(savedSourcesWidthRef.current));
             } else {
@@ -510,9 +510,9 @@ function KnowledgePageContent({
                             const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
                                 headers: { "X-User-Id": userId }
                             });
-                            
+
                             console.log(`[Studio] Access check response status: ${accessCheck.status}`);
-                            
+
                             if (accessCheck.ok) {
                                 const conversationData = await accessCheck.json();
                                 console.log(`[Studio] ✅ Access verified, conversation data:`, {
@@ -520,7 +520,7 @@ function KnowledgePageContent({
                                     title: conversationData.title,
                                     messageCount: conversationData.messages?.length || 0
                                 });
-                                
+
                                 // Clear previous conversation messages and state
                                 dispatch(setConversationMessages([]));
                                 dispatch(setUserConversationRole(null));
@@ -533,10 +533,10 @@ function KnowledgePageContent({
                                 // Call onSessionChange to ensure WebSocket connects
                                 console.log(`[Studio] Calling onSessionChange with: ${conversationId}`);
                                 onSessionChange(conversationId);
-                                
+
                                 // Update URL without reload to reflect the conversation
                                 router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
-                                
+
                                 console.log(`[Studio] ✅ Conversation switch initiated for: ${conversationId}`);
                             } else {
                                 const errorText = await accessCheck.text();
@@ -556,7 +556,7 @@ function KnowledgePageContent({
             <main className="flex-1 flex flex-col md:flex-row overflow-hidden p-2 md:p-4 gap-2 relative">
                 {/* Mobile overlay for sidebar */}
                 {isMobile && showMobileSidebar && (
-                    <div 
+                    <div
                         className="fixed inset-0 bg-black/50 z-40 md:hidden"
                         onClick={() => dispatch(setMobileSidebar(false))}
                     />
@@ -571,8 +571,8 @@ function KnowledgePageContent({
                             initial={{ flex: 0, width: sidebarWidth }}
                             animate={{
                                 flex: isMobile ? (showMobileSidebar ? 1 : 0) : (isSidebarCollapsed ? 0 : 1),
-                                width: isMobile 
-                                    ? (showMobileSidebar ? "100%" : "0") 
+                                width: isMobile
+                                    ? (showMobileSidebar ? "100%" : "0")
                                     : (isSidebarCollapsed ? 48 : "100%"),
                             }}
                             transition={{
@@ -580,7 +580,7 @@ function KnowledgePageContent({
                                 ease: [0.4, 0, 0.2, 1],
                             }}
                             className={`flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
-                            style={{ 
+                            style={{
                                 minWidth: isMobile ? (showMobileSidebar ? "100%" : "0") : (isSidebarCollapsed ? "48px" : "0"),
                             }}
                         >
@@ -623,6 +623,173 @@ function KnowledgePageContent({
                                     onSubagentsChange={setSelectedSubagents}
                                     chatMessages={chatMessages}
                                     onSendChatMessage={handleSendChatMessage}
+                                    onNewChat={handleNewChat}
+                                    refreshTrigger={refreshSidebarTrigger}
+                                    onSendChatMessage={async (message: string) => {
+                                        // Add user message
+                                        const userMessage = {
+                                            id: Date.now().toString(),
+                                            // ... rest matches until line 1350
+
+                                            role: "user" as const,
+                                            content: message,
+                                            timestamp: new Date(),
+                                        };
+                                        setChatMessages(prev => [...prev, userMessage]);
+                                        setIsProcessingChat(true);
+
+                                        try {
+                                            // Call backend API to get suggestions
+                                            const response = await suggestTools(
+                                                {
+                                                    description: message,
+                                                    conversation_history: chatMessages.map(m => ({
+                                                        role: m.role,
+                                                        content: m.content,
+                                                    })),
+                                                },
+                                                userId || "user-123"
+                                            );
+
+                                            // Log the response structure
+                                            console.log("🔧 [AgentBuilder] API Response Structure:", {
+                                                response: response,
+                                                suggested_tools_count: response.suggested_tools?.length || 0,
+                                                suggested_tools: response.suggested_tools,
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                            });
+
+                                            // Convert suggested tools to SelectedTool format
+                                            // Enrich with OAuth requirement from server metadata
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => {
+                                                // Find the server metadata to check if it requires OAuth
+                                                const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+
+                                                // Get OAuth provider key from server name
+                                                const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+
+                                                // Check actual connection status
+                                                const providerKey = getNangoProviderKey(tool.server);
+                                                const isConnected = providerKey ? nangoConnections.some(
+                                                    (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                ) : false;
+
+                                                return {
+                                                    server: tool.server,
+                                                    toolName: tool.toolName,
+                                                    description: tool.description,
+                                                    inputSchema: tool.inputSchema,
+                                                    requiresOAuth: requiresOAuth,
+                                                    oauthProvider: oauthProvider,
+                                                    connected: isConnected,
+                                                };
+                                            });
+
+                                            // Convert suggested sub-agents to SelectedSubagent format
+                                            const suggestedSubagentsList: Array<{
+                                                id: string;
+                                                name: string;
+                                                description: string;
+                                                system_prompt: string;
+                                                tools: SelectedTool[];
+                                            }> = (response.suggested_subagents || []).map((subagent, index) => {
+                                                // Convert sub-agent tools to SelectedTool format
+                                                const subagentTools: SelectedTool[] = subagent.tools.map(tool => {
+                                                    const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                    const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                    const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                    const providerKey = getNangoProviderKey(tool.server);
+                                                    const isConnected = providerKey ? nangoConnections.some(
+                                                        (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                    ) : false;
+
+                                                    return {
+                                                        server: tool.server,
+                                                        toolName: tool.toolName,
+                                                        description: tool.description,
+                                                        inputSchema: tool.inputSchema,
+                                                        requiresOAuth: requiresOAuth,
+                                                        oauthProvider: oauthProvider,
+                                                        connected: isConnected,
+                                                    };
+                                                });
+
+                                                return {
+                                                    id: `suggested-subagent-${index}`,
+                                                    name: subagent.name,
+                                                    description: subagent.description,
+                                                    system_prompt: subagent.system_prompt,
+                                                    tools: subagentTools,
+                                                };
+                                            });
+
+                                            console.log("🔧 [AgentBuilder] Converted Suggested Tools:", {
+                                                count: suggestedToolsList.length,
+                                                tools: suggestedToolsList.map(t => ({
+                                                    server: t.server,
+                                                    toolName: t.toolName,
+                                                    connected: t.connected,
+                                                })),
+                                            });
+
+                                            console.log("🔧 [AgentBuilder] Converted Suggested Sub-agents:", {
+                                                count: suggestedSubagentsList.length,
+                                                subagents: suggestedSubagentsList.map(sa => ({
+                                                    name: sa.name,
+                                                    toolsCount: sa.tools.length,
+                                                    tools: sa.tools.map(t => `${t.server}:${t.toolName}`),
+                                                })),
+                                            });
+
+                                            // Update suggested agent config
+                                            console.log("🔍 [Page] Setting suggestedAgentConfig:", {
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            setSuggestedAgentConfig({
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+
+                                            // Update suggested tools
+                                            setSuggestedTools(suggestedToolsList);
+                                            // Also add to selected tools (only if no sub-agents, or if main agent has tools)
+                                            // If sub-agents exist, we might want to keep main tools separate
+                                            if (suggestedToolsList.length > 0) {
+                                                setSelectedTools(suggestedToolsList);
+                                            }
+
+                                            // Update suggested sub-agents
+                                            if (suggestedSubagentsList.length > 0) {
+                                                setSelectedSubagents(suggestedSubagentsList);
+                                            }
+
+                                            // Add assistant message
+                                            const assistantMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: response.message,
+                                                timestamp: new Date(),
+                                                suggestedTools: suggestedToolsList,
+                                            };
+                                            setChatMessages(prev => [...prev, assistantMessage]);
+                                        } catch (error) {
+                                            console.error("Failed to get suggestions:", error);
+                                            const errorMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: "Sorry, I couldn't generate suggestions. Please try again.",
+                                                timestamp: new Date(),
+                                            };
+                                            setChatMessages(prev => [...prev, errorMessage]);
+                                        } finally {
+                                            setIsProcessingChat(false);
+                                        }
+                                    }}
                                     isProcessingChat={isProcessingChat}
                                     onConversationSelect={async (sessionId: string) => {
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
@@ -654,16 +821,16 @@ function KnowledgePageContent({
                         // In sources mode, use fixed width
                         <motion.div
                             animate={{
-                                width: isMobile 
-                                    ? (showMobileSidebar ? "100%" : "0") 
-                                    : (isSidebarCollapsed ? 48 : Math.min(sidebarWidth, isTablet ? 300 : 450)),
+                                width: isMobile
+                                    ? (showMobileSidebar ? "100%" : "0")
+                                    : (isSidebarCollapsed ? 48 : Math.min(sidebarWidth, isTablet ? 280 : 450)),
                             }}
                             transition={{
                                 duration: 0.3,
                                 ease: [0.4, 0, 0.2, 1], // Custom easing for smooth animation
                             }}
                             className={`shrink-0 flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
-                            style={{ maxWidth: isTablet && !isSidebarCollapsed ? '300px' : 'none' }}
+                            style={{ maxWidth: isTablet && !isSidebarCollapsed ? '280px' : 'none' }}
                         >
                             <div className="flex-1 flex overflow-hidden">
                                 <Sidebar
@@ -704,13 +871,26 @@ function KnowledgePageContent({
                                     chatMessages={chatMessages}
                                     onSendChatMessage={handleSendChatMessage}
                                     isProcessingChat={isProcessingChat}
+                                    onConversationSelect={(conversationId) => {
+                                        console.log(`[Studio] Conversation selected from sidebar: ${conversationId}`);
+                                        if (conversationId === currentSessionId) return;
+
+                                        // Update session ID and reset chat state
+                                        setCurrentSessionId(conversationId);
+                                        setConversationMessages([]);
+                                        setUserConversationRole(null);
+                                        setIsLoadingConversation(true);
+
+                                        // Update URL
+                                        router.push(`/studio?sessionId=${conversationId}`, { scroll: false });
+                                    }}
                                 />
                             </div>
                         </motion.div>
                     )}
 
                     {/* Resize handle between sidebar and chat (only in sources mode) - centered in gap */}
-                    {!isSidebarCollapsed && sidebarMode === "sources" && !isMobile && (
+                    {!isSidebarCollapsed && (sidebarMode === "sources" || sidebarMode === "conversations") && !isMobile && (
                         <div className="hidden md:flex items-center justify-center shrink-0 w-4">
                             <ResizeHandle onMouseDown={startResizingSidebar} />
                         </div>
@@ -718,7 +898,7 @@ function KnowledgePageContent({
 
                     {/* Chat Section - Completely hidden when in create-agent or agents mode */}
                     <AnimatePresence>
-                        {sidebarMode === "sources" && (
+                        {(sidebarMode === "sources" || sidebarMode === "conversations") && (
                             <motion.div
                                 initial={{ width: 0, opacity: 0 }}
                                 animate={{ width: "auto", opacity: 1, flex: 1 }}
@@ -728,8 +908,8 @@ function KnowledgePageContent({
                                     ease: [0.4, 0, 0.2, 1],
                                 }}
                                 className={`flex flex-col min-w-0 ${isMobile && showMobileSidebar ? 'hidden' : ''}`}
-                                style={{ 
-                                    minWidth: isTablet ? '280px' : '300px',
+                                style={{
+                                    minWidth: isTablet ? '260px' : '300px',
                                     flex: '1 1 0%',
                                     maxWidth: isTablet ? 'none' : 'none'
                                 }}
@@ -855,7 +1035,7 @@ function KnowledgePageContent({
 
                 {/* Mobile overlay for studio */}
                 {isMobile && showMobileStudio && (
-                    <div 
+                    <div
                         className="fixed inset-0 bg-black/50 z-40 md:hidden"
                         onClick={() => dispatch(setMobileStudio(false))}
                     />
@@ -863,11 +1043,11 @@ function KnowledgePageContent({
 
                 {/* Studio Section - Fixed on the right, doesn't move during animation */}
                 <div
-                    style={{ 
-                        width: isMobile 
-                            ? (showMobileStudio ? "100%" : "0") 
-                            : (isStudioCollapsed ? "48px" : `${Math.min(studioWidth, isTablet ? 320 : 500)}px`),
-                        maxWidth: isTablet && !isStudioCollapsed ? '320px' : 'none'
+                    style={{
+                        width: isMobile
+                            ? (showMobileStudio ? "100%" : "0")
+                            : (isStudioCollapsed ? "48px" : `${Math.min(studioWidth, isTablet ? 300 : 500)}px`),
+                        maxWidth: isTablet && !isStudioCollapsed ? '300px' : 'none'
                     }}
                     className={`shrink-0 flex items-stretch transition-all duration-75 ${isMobile ? (showMobileStudio ? 'fixed inset-y-0 right-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
                 >

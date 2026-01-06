@@ -74,21 +74,21 @@ export function SourceBreakdown({ userId, days }: Props) {
   }
 
   return (
-    <div className="bg-white p-6 rounded-lg shadow">
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-xl font-semibold text-gray-900">Activity by Source</h2>
-        <span className="text-sm text-gray-500">
+    <div className="bg-white p-3 sm:p-4 md:p-6 rounded-lg sm:rounded-xl shadow">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-4 mb-3 sm:mb-4">
+        <h2 className="text-base sm:text-lg md:text-xl font-semibold text-gray-900">Activity by Source</h2>
+        <span className="text-xs sm:text-sm text-gray-500 whitespace-nowrap">
           Total: {totalActivities}
         </span>
       </div>
 
       {chartData.length === 0 ? (
-        <div className="text-center py-12 text-gray-500">
+        <div className="text-center py-8 sm:py-12 text-gray-500 text-sm sm:text-base">
           No source data available
         </div>
       ) : (
         <>
-          <ResponsiveContainer width="100%" height={250}>
+          <ResponsiveContainer width="100%" height={200} className="sm:h-[250px]">
             <PieChart>
               <Pie
                 data={chartData}
@@ -115,14 +115,14 @@ export function SourceBreakdown({ userId, days }: Props) {
           </ResponsiveContainer>
 
           {/* Legend with counts */}
-          <div className="mt-4 grid grid-cols-2 gap-2">
+          <div className="mt-3 sm:mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
             {chartData.map((item, index) => (
               <div key={item.name} className="flex items-center gap-2">
                 <div
-                  className="w-3 h-3 rounded-full"
+                  className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full shrink-0"
                   style={{ backgroundColor: COLORS[index % COLORS.length] }}
                 ></div>
-                <span className="text-sm text-gray-700">
+                <span className="text-xs sm:text-sm text-gray-700 truncate">
                   {item.name}: <span className="font-semibold">{item.value}</span>
                 </span>
               </div>

@@ -52,9 +52,9 @@ class Settings(BaseSettings):
     context_aggregator_url: str = "http://localhost:8006"
     mcp_gateway_url: str = "http://localhost:8005"
 
-    # Storage paths
-    attachment_storage_path: str = "./data/attachments"
-    json_export_path: str = "./data/exports/daily"
+    # Storage paths (use local paths for development, /data for Docker)
+    attachment_storage_path: str = "../data/daily-briefing/attachments"
+    json_export_path: str = "../data/daily-briefing/exports"
 
     # LLM
     openai_api_key: Optional[str] = None

@@ -116,57 +116,57 @@ export function TaskBoard({ userId, hours }: Props) {
   };
 
   return (
-    <div className="bg-white p-6 rounded-lg shadow">
-      <div className="flex justify-between items-center mb-6">
-        <h2 className="text-xl font-semibold text-gray-900">Task Board</h2>
-        <span className="text-sm text-gray-500">
+    <div className="bg-white p-3 sm:p-4 md:p-6 rounded-lg sm:rounded-xl shadow">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-4 mb-3 sm:mb-4 md:mb-6">
+        <h2 className="text-base sm:text-lg md:text-xl font-semibold text-gray-900">Task Board</h2>
+        <span className="text-xs sm:text-sm text-gray-500 whitespace-nowrap">
           {tasks.length} total tasks
         </span>
       </div>
 
       {tasks.length === 0 ? (
-        <div className="text-center py-12 text-gray-500">
+        <div className="text-center py-8 sm:py-12 text-gray-500 text-sm sm:text-base">
           No tasks found for this period
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
           {statuses.map((status) => (
-            <div key={status.key} className={`${status.color} p-4 rounded-lg`}>
-              <h3 className="font-semibold mb-3 text-gray-900 flex items-center justify-between">
+            <div key={status.key} className={`${status.color} p-2.5 sm:p-3 md:p-4 rounded-lg`}>
+              <h3 className="font-semibold mb-2 sm:mb-3 text-gray-900 flex items-center justify-between text-sm sm:text-base">
                 <span>{status.label}</span>
-                <span className="text-sm font-normal text-gray-600">
+                <span className="text-xs sm:text-sm font-normal text-gray-600">
                   {tasksByStatus[status.key].length}
                 </span>
               </h3>
 
-              <div className="space-y-3 max-h-96 overflow-y-auto">
+              <div className="space-y-2 sm:space-y-3 max-h-64 sm:max-h-80 md:max-h-96 overflow-y-auto">
                 {tasksByStatus[status.key].map((task) => (
                   <div
                     key={task.activity_id}
-                    className="bg-white p-3 rounded-lg shadow-sm border border-gray-200 hover:shadow-md transition-shadow"
+                    className="bg-white p-2 sm:p-3 rounded-lg shadow-sm border border-gray-200 hover:shadow-md transition-shadow"
                   >
                     {/* Task Title */}
-                    <div className="font-medium text-sm text-gray-900 mb-2">
+                    <div className="font-medium text-xs sm:text-sm text-gray-900 mb-1.5 sm:mb-2 line-clamp-2">
                       {task.data.title}
                     </div>
 
                     {/* Priority Badge */}
-                    <div className="flex items-center gap-2 mb-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2 mb-1.5 sm:mb-2 flex-wrap">
                       <span
-                        className={`text-xs px-2 py-1 rounded-full font-medium ${getPriorityColor(task.data.priority)}`}
+                        className={`text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full font-medium ${getPriorityColor(task.data.priority)}`}
                       >
                         {task.data.priority || 'Normal'}
                       </span>
 
                       {/* Source Badge */}
-                      <span className="text-xs px-2 py-1 rounded-full bg-purple-50 text-purple-600 font-medium">
+                      <span className="text-[10px] sm:text-xs px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full bg-purple-50 text-purple-600 font-medium">
                         {task.source}
                       </span>
                     </div>
 
                     {/* Assignee */}
                     {task.data.assignee && (
-                      <div className="text-xs text-gray-600 mb-1">
+                      <div className="text-[10px] sm:text-xs text-gray-600 mb-1 truncate">
                         Assignee: {task.data.assignee.name}
                       </div>
                     )}
@@ -187,7 +187,7 @@ export function TaskBoard({ userId, hours }: Props) {
 
                     {/* Project */}
                     {task.data.project && (
-                      <div className="text-xs text-gray-500 mt-2 truncate">
+                      <div className="text-[10px] sm:text-xs text-gray-500 mt-1.5 sm:mt-2 truncate">
                         📁 {task.data.project}
                       </div>
                     )}
