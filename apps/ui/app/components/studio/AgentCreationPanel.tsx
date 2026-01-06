@@ -1,6 +1,6 @@
 "use client";
 
-import { FC, useState } from "react";
+import { FC, useState, useEffect } from "react";
 import {
     Bot,
     Sparkles,
@@ -64,6 +64,7 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
     });
     const [createdAgent, setCreatedAgent] = useState<CreateAgentResponse | null>(null);
     const [enableCitations, setEnableCitations] = useState(false);
+    const [enableKnowledgeBase, setEnableKnowledgeBase] = useState(false);
     const [modifications, setModifications] = useState<{
         description?: string;
         tools?: any[];
@@ -75,6 +76,14 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
     const [pendingFiles, setPendingFiles] = useState<File[]>([]);
     const [selectedKnowledgeSourceTools, setSelectedKnowledgeSourceTools] = useState<SelectedTool[]>([]);
     const uploadMutation = useUploadAgentDocument();
+
+    // Clear knowledge base state when toggle is turned off
+    useEffect(() => {
+        if (!enableKnowledgeBase) {
+            setPendingFiles([]);
+            setSelectedKnowledgeSourceTools([]);
+        }
+    }, [enableKnowledgeBase]);
 
     // TanStack Query hooks
     const createWorkflowMutation = useCreateWorkflow();
@@ -172,7 +181,7 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
                 workflowId, 
                 enableCitations, 
                 userId,
-                hasKnowledgeBase: pendingFiles.length > 0 || selectedKnowledgeSourceTools.length > 0,
+                hasKnowledgeBase: enableKnowledgeBase,
             },
             {
                 onSuccess: async (response) => {
@@ -373,14 +382,46 @@ const AgentCreationPanel: FC<AgentCreationPanelProps> = ({
                             </div>
                         </div>
 
+                        {/* Knowledge Base Toggle */}
+                        <div className="flex items-center justify-between p-4 bg-gradient-to-r from-blue-50 to-cyan-50 rounded-xl border border-blue-100">
+                            <div className="flex-1">
+                                <div className="flex items-center gap-2 mb-1">
+                                    <FileText size={16} className="text-blue-600" />
+                                    <label className="text-sm font-medium text-gray-900 cursor-pointer">
+                                        Enable Knowledge Base
+                                    </label>
+                                </div>
+                                <p className="text-xs text-gray-600">
+                                    Allow agent to search and use documents from knowledge base
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setEnableKnowledgeBase(!enableKnowledgeBase)}
+                                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                                    enableKnowledgeBase ? "bg-blue-600" : "bg-gray-300"
+                                }`}
+                                role="switch"
+                                aria-checked={enableKnowledgeBase}
+                            >
+                                <span
+                                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                        enableKnowledgeBase ? "translate-x-6" : "translate-x-1"
+                                    }`}
+                                />
+                            </button>
+                        </div>
+
                         {/* Knowledge Base Section */}
-                        <KnowledgeBaseSection
-                            createdAgentId={null} // Not created yet
-                            selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
-                            onSelectedKnowledgeSourceToolsChange={setSelectedKnowledgeSourceTools}
-                            pendingFiles={pendingFiles}
-                            onPendingFilesChange={setPendingFiles}
-                        />
+                        {enableKnowledgeBase && (
+                            <KnowledgeBaseSection
+                                createdAgentId={null} // Not created yet
+                                selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
+                                onSelectedKnowledgeSourceToolsChange={setSelectedKnowledgeSourceTools}
+                                pendingFiles={pendingFiles}
+                                onPendingFilesChange={setPendingFiles}
+                            />
+                        )}
 
                         {/* Citations Toggle */}
                         <div className="flex items-center justify-between p-4 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-xl border border-indigo-100">

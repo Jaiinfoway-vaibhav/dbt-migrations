@@ -536,7 +536,123 @@ class DeepAgentFactory:
             tool_name: Name of the custom tool
             agent_id: Optional agent ID for agent-specific isolation
         """
-        if tool_name == "knowledge_search":
+        if tool_name == "read_uploaded_file":
+            # Create tool for reading uploaded files
+            async def read_uploaded_file(
+                file_id: str | None = None,
+                filename: str | None = None,
+                session_id: str | None = None,
+            ) -> str:
+                """
+                Read contents of an uploaded file for this agent.
+                
+                Args:
+                    file_id: Specific file ID to read (optional)
+                    filename: Find file by filename, most recent first (optional)
+                    session_id: Filter files by session ID (optional)
+                
+                Returns:
+                    File contents as text, or error message if file not found
+                """
+                if not agent_id:
+                    return "Error: Agent ID not available. Cannot read uploaded files."
+                
+                try:
+                    import asyncpg
+                    import os
+                    
+                    # Get database connection
+                    database_url = os.getenv("POSTGRES_URL") or os.getenv("DATABASE_URL")
+                    if not database_url:
+                        return "Error: Database not configured. Cannot read uploaded files."
+                    
+                    # Fix postgres:// to postgresql:// for asyncpg
+                    if database_url.startswith("postgres://"):
+                        database_url = database_url.replace("postgres://", "postgresql://", 1)
+                    
+                    conn = await asyncpg.connect(database_url)
+                    try:
+                        # Build query based on provided parameters
+                        if file_id:
+                            row = await conn.fetchrow(
+                                """
+                                SELECT extracted_text, filename, file_type, file_path
+                                FROM agent_files
+                                WHERE file_id = $1 AND agent_id = $2
+                                """,
+                                file_id,
+                                agent_id,
+                            )
+                        elif filename:
+                            row = await conn.fetchrow(
+                                """
+                                SELECT extracted_text, filename, file_type, file_path
+                                FROM agent_files
+                                WHERE agent_id = $1 AND filename = $2
+                                ORDER BY created_at DESC
+                                LIMIT 1
+                                """,
+                                agent_id,
+                                filename,
+                            )
+                        elif session_id:
+                            row = await conn.fetchrow(
+                                """
+                                SELECT extracted_text, filename, file_type, file_path
+                                FROM agent_files
+                                WHERE agent_id = $1 AND session_id = $2
+                                ORDER BY created_at DESC
+                                LIMIT 1
+                                """,
+                                agent_id,
+                                session_id,
+                            )
+                        else:
+                            # Get most recent file for this agent
+                            row = await conn.fetchrow(
+                                """
+                                SELECT extracted_text, filename, file_type, file_path
+                                FROM agent_files
+                                WHERE agent_id = $1
+                                ORDER BY created_at DESC
+                                LIMIT 1
+                                """,
+                                agent_id,
+                            )
+                        
+                        if not row:
+                            return f"Error: No file found matching the criteria (file_id={file_id}, filename={filename}, session_id={session_id})"
+                        
+                        extracted_text = row.get("extracted_text")
+                        if extracted_text:
+                            return f"File: {row.get('filename')}\nType: {row.get('file_type')}\n\nContent:\n{extracted_text}"
+                        else:
+                            # Try to read from file path if text not extracted
+                            file_path = row.get("file_path")
+                            if file_path and os.path.exists(file_path):
+                                with open(file_path, "rb") as f:
+                                    content = f.read()
+                                # Try to decode as text
+                                try:
+                                    text = content.decode('utf-8', errors='ignore')
+                                    return f"File: {row.get('filename')}\nType: {row.get('file_type')}\n\nContent:\n{text[:50000]}"  # Limit size
+                                except:
+                                    return f"File: {row.get('filename')}\nType: {row.get('file_type')}\n\nError: File is binary and text extraction is not available."
+                            else:
+                                return f"File: {row.get('filename')}\nType: {row.get('file_type')}\n\nError: File content not available and file path not found."
+                    
+                    finally:
+                        await conn.close()
+                
+                except Exception as e:
+                    logger.error(f"Error reading uploaded file: {e}")
+                    return f"Error reading file: {str(e)}"
+            
+            read_uploaded_file.__name__ = "read_uploaded_file"
+            read_uploaded_file.__doc__ = "Read contents of an uploaded file for this agent. Provide file_id, filename, or session_id to specify which file to read."
+            return read_uploaded_file
+        
+        elif tool_name == "knowledge_search":
             # Import knowledge_search from research_agent
             try:
                 _agents_path = Path(__file__).parent.parent.parent.parent / "services" / "agents" / "src"

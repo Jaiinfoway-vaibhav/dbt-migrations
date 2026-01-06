@@ -37,6 +37,9 @@ interface ChatPanelProps {
     sessionId?: string;
     readOnly?: boolean;
     selectedAgentId?: string;
+    allowFileUpload?: boolean;
+    allowedFileTypes?: string[];
+    onFileSelect?: (file: File) => void;
 }
 
 // Internal component that uses WebSocket context
@@ -53,6 +56,9 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     readOnly = false,
     sessionId,
     selectedAgentId,
+    allowFileUpload = false,
+    allowedFileTypes = [],
+    onFileSelect,
 }) => {
     const [input, setInput] = useState("");
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -283,6 +289,9 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             </div>
 
             <MessageInput
+                allowFileUpload={allowFileUpload}
+                allowedFileTypes={allowedFileTypes}
+                onFileSelect={onFileSelect}
                 input={input}
                 setInput={setInput}
                 onSend={handleSend}

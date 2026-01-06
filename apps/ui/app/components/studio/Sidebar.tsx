@@ -288,6 +288,7 @@ const Sidebar: FC<SidebarProps> = ({
                                 </button>
                                 <button
                                     onClick={() => {
+                                        console.log("on mode change Creating agent", onModeChange);
                                         onModeChange?.("create-agent");
                                         setShowModeDropdown(false);
                                     }}

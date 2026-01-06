@@ -1,5 +1,5 @@
 import { FC } from "react";
-import { FileText } from "lucide-react";
+import { FileText, Upload } from "lucide-react";
 
 interface AgentBasicFormProps {
     agentName: string;
@@ -10,6 +10,9 @@ interface AgentBasicFormProps {
     inputPlaceholder?: string;
     conversationStarter?: string;
     enableCitations?: boolean;
+    enableKnowledgeBase?: boolean;
+    allowFileUploads?: boolean;
+    allowedFileTypes?: string[];
     onAgentNameChange: (value: string) => void;
     onAgentDescriptionChange: (value: string) => void;
     onSystemPromptChange: (value: string) => void;
@@ -18,6 +21,9 @@ interface AgentBasicFormProps {
     onInputPlaceholderChange?: (value: string) => void;
     onConversationStarterChange?: (value: string) => void;
     onEnableCitationsChange?: (value: boolean) => void;
+    onEnableKnowledgeBaseChange?: (value: boolean) => void;
+    onAllowFileUploadsChange?: (value: boolean) => void;
+    onAllowedFileTypesChange?: (types: string[]) => void;
     modelOptions: Record<"openrouter" | "openai" | "anthropic", Array<{ value: string; label: string }>>;
 }
 
@@ -30,6 +36,9 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     inputPlaceholder = "",
     conversationStarter = "",
     enableCitations = false,
+    enableKnowledgeBase = false,
+    allowFileUploads = false,
+    allowedFileTypes = [],
     onAgentNameChange,
     onAgentDescriptionChange,
     onSystemPromptChange,
@@ -38,8 +47,34 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     onInputPlaceholderChange,
     onConversationStarterChange,
     onEnableCitationsChange,
+    onEnableKnowledgeBaseChange,
+    onAllowFileUploadsChange,
+    onAllowedFileTypesChange,
     modelOptions,
 }) => {
+    const FILE_TYPE_OPTIONS = [
+        { value: "pdf", label: "PDF", category: "Documents" },
+        { value: "docx", label: "DOCX", category: "Documents" },
+        { value: "txt", label: "TXT", category: "Documents" },
+        { value: "md", label: "Markdown", category: "Documents" },
+        { value: "html", label: "HTML", category: "Documents" },
+        { value: "jpg", label: "JPG", category: "Images" },
+        { value: "jpeg", label: "JPEG", category: "Images" },
+        { value: "png", label: "PNG", category: "Images" },
+        { value: "gif", label: "GIF", category: "Images" },
+        { value: "xlsx", label: "XLSX", category: "Spreadsheets" },
+        { value: "csv", label: "CSV", category: "Spreadsheets" },
+        { value: "json", label: "JSON", category: "Data" },
+        { value: "xml", label: "XML", category: "Data" },
+    ];
+
+    const handleFileTypeToggle = (fileType: string) => {
+        if (!onAllowedFileTypesChange) return;
+        const newTypes = allowedFileTypes.includes(fileType)
+            ? allowedFileTypes.filter(t => t !== fileType)
+            : [...allowedFileTypes, fileType];
+        onAllowedFileTypesChange(newTypes);
+    };
     return (
         <>
             {/* Agent Name */}
@@ -145,6 +180,38 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                 </div>
             </div>
 
+            {/* Knowledge Base Toggle */}
+            {onEnableKnowledgeBaseChange !== undefined && (
+                <div className="flex items-center justify-between p-4 bg-gradient-to-r from-blue-50 to-cyan-50 rounded-xl border border-blue-100">
+                    <div className="flex-1">
+                        <div className="flex items-center gap-2 mb-1">
+                            <FileText size={16} className="text-blue-600" />
+                            <label className="text-sm font-medium text-gray-900 cursor-pointer">
+                                Enable Knowledge Base
+                            </label>
+                        </div>
+                        <p className="text-xs text-gray-600">
+                            Allow agent to search and use documents from knowledge base
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => onEnableKnowledgeBaseChange?.(!enableKnowledgeBase)}
+                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${
+                            enableKnowledgeBase ? "bg-blue-600" : "bg-gray-300"
+                        }`}
+                        role="switch"
+                        aria-checked={enableKnowledgeBase}
+                    >
+                        <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                enableKnowledgeBase ? "translate-x-6" : "translate-x-1"
+                            }`}
+                        />
+                    </button>
+                </div>
+            )}
+
             {/* Citations Toggle */}
             {onEnableCitationsChange !== undefined && (
                 <div className="flex items-center justify-between p-4 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-xl border border-indigo-100">
@@ -174,6 +241,82 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                             }`}
                         />
                     </button>
+                </div>
+            )}
+
+            {/* File Upload Toggle */}
+            {onAllowFileUploadsChange !== undefined && (
+                <div className="space-y-3">
+                    <div className="flex items-center justify-between p-4 bg-gradient-to-r from-green-50 to-emerald-50 rounded-xl border border-green-100">
+                        <div className="flex-1">
+                            <div className="flex items-center gap-2 mb-1">
+                                <Upload size={16} className="text-green-600" />
+                                <label className="text-sm font-medium text-gray-900 cursor-pointer">
+                                    Allow File Uploads
+                                </label>
+                            </div>
+                            <p className="text-xs text-gray-600">
+                                Allow users to upload files during chat with this agent
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => onAllowFileUploadsChange?.(!allowFileUploads)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 ${
+                                allowFileUploads ? "bg-green-600" : "bg-gray-300"
+                            }`}
+                            role="switch"
+                            aria-checked={allowFileUploads}
+                        >
+                            <span
+                                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                    allowFileUploads ? "translate-x-6" : "translate-x-1"
+                                }`}
+                            />
+                        </button>
+                    </div>
+
+                    {/* File Type Selection */}
+                    {allowFileUploads && onAllowedFileTypesChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <label className="block text-sm font-medium text-gray-700 mb-3">
+                                Allowed File Types
+                            </label>
+                            <div className="space-y-3">
+                                {["Documents", "Images", "Spreadsheets", "Data"].map((category) => {
+                                    const categoryTypes = FILE_TYPE_OPTIONS.filter(opt => opt.category === category);
+                                    if (categoryTypes.length === 0) return null;
+                                    
+                                    return (
+                                        <div key={category}>
+                                            <p className="text-xs font-medium text-gray-500 mb-2">{category}</p>
+                                            <div className="flex flex-wrap gap-2">
+                                                {categoryTypes.map((option) => (
+                                                    <button
+                                                        key={option.value}
+                                                        type="button"
+                                                        onClick={() => handleFileTypeToggle(option.value)}
+                                                        className={`px-3 py-1.5 text-xs rounded-lg border transition-colors ${
+                                                            allowedFileTypes.includes(option.value)
+                                                                ? "bg-green-100 border-green-300 text-green-700"
+                                                                : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
+                                                        }`}
+                                                    >
+                                                        {option.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            {allowedFileTypes.length === 0 && (
+                                <p className="text-xs text-amber-600 mt-2">
+                                    ⚠️ No file types selected. Users won't be able to upload any files.
+                                </p>
+                            )}
+                        </div>
+                    )}
                 </div>
             )}
         </>

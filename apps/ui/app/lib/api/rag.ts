@@ -75,3 +75,41 @@ export async function clearKnowledgeBase(): Promise<ClearResponse> {
   return response.data;
 }
 
+/**
+ * Upload file for a specific agent
+ */
+export interface UploadAgentFileResponse {
+  success: boolean;
+  file_id: string;
+  filename: string;
+  file_type: string;
+  file_size: number;
+  extracted_text_preview: string;
+  extracted_text_length: number;
+  error?: string;
+}
+
+export async function uploadAgentFile(
+  file: File,
+  agentId: string,
+  userId: string,
+  sessionId?: string
+): Promise<UploadAgentFileResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("agent_id", agentId);
+  formData.append("user_id", userId);
+  if (sessionId) {
+    formData.append("session_id", sessionId);
+  }
+
+  const response = await ragApiClient.post("/api/rag/upload-agent-file", formData, {
+    headers: {
+      "Content-Type": "multipart/form-data",
+    },
+    timeout: 60000, // 60 seconds for file upload
+  });
+
+  return response.data;
+}
+

@@ -21,6 +21,9 @@ interface CreateAgentButtonProps {
     inputPlaceholder?: string;
     conversationStarter?: string;
     enableCitations?: boolean;
+    enableKnowledgeBase?: boolean;
+    allowFileUploads?: boolean;
+    allowedFileTypes?: string[];
     policyConfig?: PolicyConfig;
     llmProvider: "openrouter" | "openai" | "anthropic";
     llmModel: string;
@@ -45,6 +48,9 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
     inputPlaceholder = "",
     conversationStarter = "",
     enableCitations = false,
+    enableKnowledgeBase = false,
+    allowFileUploads = false,
+    allowedFileTypes = [],
     policyConfig,
     llmProvider,
     llmModel,
@@ -96,9 +102,9 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
                 tools,
             }));
             
-            // Add knowledge_search to custom_tools if knowledge base is configured
+            // Add knowledge_search to custom_tools if knowledge base is enabled
             const customTools: string[] = [];
-            if (pendingFiles.length > 0 || selectedKnowledgeSourceTools.length > 0) {
+            if (enableKnowledgeBase) {
                 customTools.push("knowledge_search");
             }
 
@@ -140,6 +146,8 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
                     input_placeholder: inputPlaceholder || undefined,
                     conversation_starter: conversationStarter || undefined,
                     enable_citations: enableCitations,
+                    allow_file_uploads: allowFileUploads,
+                    allowed_file_types: allowedFileTypes.length > 0 ? allowedFileTypes : undefined,
                     policy_config: policyConfig ? {
                         enable_compliance: policyConfig.enableCompliance,
                         strict_mode: policyConfig.strictMode,

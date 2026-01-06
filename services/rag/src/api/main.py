@@ -322,6 +322,142 @@ async def upload_document(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/api/rag/upload-agent-file")
+async def upload_agent_file(
+    file: UploadFile = File(...),
+    agent_id: str = Form(...),
+    user_id: str = Form(...),
+    session_id: Optional[str] = Form(None),
+):
+    """Upload file for a specific agent. Files are stored persistently in agent_files table.
+    
+    Args:
+        file: The file to upload
+        agent_id: Agent ID that this file belongs to
+        user_id: User ID who uploaded the file
+        session_id: Optional session ID to associate with chat session
+    """
+    if pipeline is None:
+        raise HTTPException(status_code=503, detail="RAG service not initialized")
+    
+    try:
+        # Validate agent exists and check file upload config
+        import httpx
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            agent_response = await client.get(
+                f"http://localhost:8007/api/agents/{agent_id}",
+                params={"user_id": user_id} if user_id else {}
+            )
+            if agent_response.status_code != 200:
+                raise HTTPException(status_code=404, detail=f"Agent {agent_id} not found")
+            
+            agent_config = agent_response.json()
+            metadata = agent_config.get("metadata", {})
+            if isinstance(metadata, str):
+                import json
+                metadata = json.loads(metadata)
+            
+            allow_file_uploads = metadata.get("allow_file_uploads", False)
+            allowed_file_types = metadata.get("allowed_file_types", [])
+            
+            if not allow_file_uploads:
+                raise HTTPException(status_code=400, detail="File uploads are not enabled for this agent")
+        
+        # Read file content
+        content = await file.read()
+        filename = file.filename or "unknown"
+        file_extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else None
+        
+        # Validate file type
+        if allowed_file_types and file_extension not in allowed_file_types:
+            raise HTTPException(
+                status_code=400,
+                detail=f"File type '{file_extension}' is not allowed. Allowed types: {', '.join(allowed_file_types)}"
+            )
+        
+        # Validate file size (10MB limit)
+        MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+        if len(content) > MAX_FILE_SIZE:
+            raise HTTPException(status_code=400, detail=f"File size exceeds maximum of {MAX_FILE_SIZE / 1024 / 1024}MB")
+        
+        # Generate file ID
+        from uuid import uuid4
+        file_id = f"file_{uuid4().hex}"
+        
+        # Extract text using DocumentProcessor
+        processor = pipeline.processor
+        extracted_text = ""
+        try:
+            if file_extension:
+                extracted_text = processor.extract_text(content, f".{file_extension}")
+            else:
+                # Try to extract as plain text
+                extracted_text = content.decode('utf-8', errors='ignore')
+        except Exception as e:
+            logger.warning(f"Text extraction failed for {filename}: {e}")
+            extracted_text = ""  # Continue even if extraction fails
+        
+        # Determine MIME type
+        mime_type = file.content_type or "application/octet-stream"
+        
+        # Store file on filesystem
+        import os
+        from pathlib import Path
+        uploads_dir = Path(__file__).parent.parent.parent.parent / "data" / "agent_files"
+        uploads_dir.mkdir(parents=True, exist_ok=True)
+        
+        file_path = uploads_dir / f"{agent_id}" / file_id
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        with open(file_path, "wb") as f:
+            f.write(content)
+        
+        # Store in database
+        if db_pool:
+            try:
+                await db_pool.execute(
+                    """
+                    INSERT INTO agent_files (
+                        file_id, agent_id, user_id, session_id, filename,
+                        file_type, file_path, extracted_text, file_size, mime_type
+                    )
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    """,
+                    file_id,
+                    agent_id,
+                    user_id,
+                    session_id,
+                    filename,
+                    file_extension or "unknown",
+                    str(file_path),
+                    extracted_text[:100000] if extracted_text else None,  # Limit text size
+                    len(content),
+                    mime_type,
+                )
+                logger.info(f"Stored agent file: {file_id} for agent {agent_id}")
+            except Exception as db_error:
+                logger.error(f"Failed to store file in database: {db_error}")
+                # Continue even if DB storage fails
+        else:
+            logger.warning("Database not available, file stored but not tracked in DB")
+        
+        return {
+            "success": True,
+            "file_id": file_id,
+            "filename": filename,
+            "file_type": file_extension or "unknown",
+            "file_size": len(content),
+            "extracted_text_preview": extracted_text[:500] if extracted_text else "",
+            "extracted_text_length": len(extracted_text) if extracted_text else 0,
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Error uploading agent file: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.post("/api/rag/upload-multiple")
 async def upload_multiple_documents(
     files: List[UploadFile] = File(...),
@@ -385,7 +521,7 @@ async def query_knowledge_base(request: QueryRequest):
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
-
+    logger.info(f"Querying knowledge base: {request.query} for agent: {request.agent_id}");
     try:
         response = await pipeline.query(
             query=request.query,

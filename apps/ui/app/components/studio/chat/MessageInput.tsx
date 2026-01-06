@@ -1,5 +1,5 @@
-import { FC, RefObject } from "react";
-import { Mic, MicOff, Square, X, ArrowUpRight, Loader2 } from "lucide-react";
+import { FC, RefObject, useRef } from "react";
+import { Mic, MicOff, Square, X, ArrowUpRight, Loader2, Plus } from "lucide-react";
 
 interface MessageInputProps {
     input: string;
@@ -22,6 +22,9 @@ interface MessageInputProps {
     formatDuration: (seconds: number) => string;
     onTranscribeAudio: (audioBlob: Blob) => Promise<void>;
     readOnly?: boolean;
+    allowFileUpload?: boolean;
+    allowedFileTypes?: string[];
+    onFileSelect?: (file: File) => void;
 }
 
 export const MessageInput: FC<MessageInputProps> = ({
@@ -43,7 +46,34 @@ export const MessageInput: FC<MessageInputProps> = ({
     formatDuration,
     onTranscribeAudio,
     readOnly = false,
+    allowFileUpload = false,
+    allowedFileTypes = [],
+    onFileSelect,
 }) => {
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const handleFileClick = () => {
+        if (allowFileUpload && fileInputRef.current) {
+            fileInputRef.current.click();
+        }
+    };
+
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file && onFileSelect) {
+            // Validate file type
+            const fileExtension = file.name.split('.').pop()?.toLowerCase();
+            if (allowedFileTypes.length > 0 && fileExtension && !allowedFileTypes.includes(fileExtension)) {
+                alert(`File type "${fileExtension}" is not allowed. Allowed types: ${allowedFileTypes.join(', ')}`);
+                return;
+            }
+            onFileSelect(file);
+        }
+        // Reset input
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+    };
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -117,7 +147,27 @@ export const MessageInput: FC<MessageInputProps> = ({
                 </div>
             )}
 
-            <div className="relative group">
+            <div className="relative group flex items-center">
+                    {/* File Upload Button */}
+                    {allowFileUpload && (
+                        <>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept={allowedFileTypes.length > 0 ? allowedFileTypes.map(t => `.${t}`).join(',') : undefined}
+                                onChange={handleFileChange}
+                                className="hidden"
+                            />
+                            <button
+                                onClick={handleFileClick}
+                                disabled={isDisabled}
+                                className="p-1.5 md:p-2 rounded-lg md:rounded-xl transition-colors touch-manipulation shrink-0 hover:bg-gray-200 text-gray-500 hover:text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Upload file"
+                            >
+                                <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                            </button>
+                        </>
+                    )}
                 <textarea
                     ref={inputRef}
                     value={input}
@@ -137,6 +187,7 @@ export const MessageInput: FC<MessageInputProps> = ({
                     }}
                 />
                 <div className="absolute right-2 md:right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 md:gap-3">
+                
                     {/* Microphone Button */}
                     <button
                         onClick={isRecording ? stopRecording : startRecording}
