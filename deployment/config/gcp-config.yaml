@@ -1,0 +1,77 @@
+# GCP Configuration Template
+# Copy this file and update with your values
+
+project:
+  id: "your-project-id"
+  region: "us-central1"
+  zone: "us-central1-a"
+
+artifact_registry:
+  repository: "intellibooks"
+  location: "us-central1"
+
+networking:
+  vpc_name: "intellibooks-vpc"
+  vpc_connector_name: "intellibooks-connector"
+  vpc_connector_range: "10.8.0.0/28"
+
+services:
+  # Service configurations
+  - name: "mcp-gateway"
+    port: 8005
+    cpu: 1
+    memory: "512Mi"
+    min_instances: 0
+    max_instances: 10
+    
+  - name: "context-aggregator"
+    port: 8006
+    cpu: 1
+    memory: "512Mi"
+    min_instances: 0
+    max_instances: 5
+    
+  - name: "rag-service"
+    port: 8002
+    cpu: 2
+    memory: "2Gi"
+    min_instances: 0
+    max_instances: 10
+    timeout: "3600s"
+    
+  - name: "agent-factory"
+    port: 8007
+    cpu: 1
+    memory: "512Mi"
+    min_instances: 0
+    max_instances: 5
+    
+  - name: "daily-briefing"
+    port: 8008
+    cpu: 2
+    memory: "1Gi"
+    min_instances: 0
+    max_instances: 5
+    
+  - name: "agents-service"
+    port: 8001
+    cpu: 2
+    memory: "1Gi"
+    min_instances: 0
+    max_instances: 5
+    
+  - name: "websocket-service"
+    port: 8004
+    cpu: 2
+    memory: "512Mi"
+    min_instances: 0
+    max_instances: 20
+    timeout: "3600s"
+    
+  - name: "ui"
+    port: 3000
+    cpu: 2
+    memory: "1Gi"
+    min_instances: 1
+    max_instances: 10
+

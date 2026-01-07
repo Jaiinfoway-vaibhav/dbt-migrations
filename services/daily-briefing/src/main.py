@@ -101,7 +101,8 @@ async def generate_daily_briefing(
             attachment_storage_path=settings.attachment_storage_path,
             anthropic_api_key=settings.anthropic_api_key,
             openrouter_api_key=settings.openrouter_api_key,
-            openrouter_model=settings.openrouter_model
+            openrouter_model=settings.openrouter_model,
+            use_synthetic_data=settings.use_synthetic_data
         ) as collector:
             result = await collector.collect_and_process(user_id, hours)
 
@@ -501,6 +502,344 @@ async def get_document_network(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to get document network: {str(e)}"
+        )
+
+
+@app.post("/api/activities/clear")
+async def clear_activities(
+    user_id: str = Query(..., description="User ID from Clerk")
+):
+    """
+    Clear all activities for a user (for synthetic data reset).
+
+    This deletes:
+    - All activities from activity_stream
+    - All insights
+    - All daily briefings
+
+    Args:
+        user_id: User ID from Clerk authentication
+
+    Returns:
+        Deletion summary
+    """
+    try:
+        logger.info(f"Clearing all activities for user {user_id}")
+
+        # Delete activities - use execute and fetch count separately
+        result = await storage.pool.execute(
+            "DELETE FROM activity_stream WHERE user_id = $1",
+            user_id
+        )
+        activity_count = int(result.split()[-1]) if result else 0
+
+        # Delete insights
+        result = await storage.pool.execute(
+            "DELETE FROM insights WHERE user_id = $1",
+            user_id
+        )
+        insight_count = int(result.split()[-1]) if result else 0
+
+        # Delete briefings
+        result = await storage.pool.execute(
+            "DELETE FROM daily_briefings WHERE user_id = $1",
+            user_id
+        )
+        briefing_count = int(result.split()[-1]) if result else 0
+
+        logger.info(f"Cleared {activity_count or 0} activities, {insight_count or 0} insights, {briefing_count or 0} briefings for user {user_id}")
+
+        return {
+            "success": True,
+            "user_id": user_id,
+            "deleted": {
+                "activities": activity_count or 0,
+                "insights": insight_count or 0,
+                "briefings": briefing_count or 0
+            },
+            "message": f"All data cleared for {user_id}"
+        }
+
+    except Exception as e:
+        logger.error(f"Error clearing activities: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to clear activities: {str(e)}"
+        )
+
+
+@app.post("/api/activities/generate")
+async def generate_synthetic_activities(
+    user_id: str = Query(..., description="User ID from Clerk"),
+    hours: int = Query(168, ge=1, le=168, description="Number of hours to generate (default 168)")
+):
+    """
+    Trigger fresh synthetic data generation.
+
+    This generates new activities using the synthetic data generator
+    and stores them in the database.
+
+    Args:
+        user_id: User ID from Clerk authentication
+        hours: Number of hours of data to generate
+
+    Returns:
+        Generation summary with counts
+    """
+    try:
+        logger.info(f"Generating synthetic activities for user {user_id}, {hours} hours")
+
+        # Trigger daily briefing generation which will use synthetic data if enabled
+        async with ContextAggregatorCollector(
+            nango_secret_key=settings.nango_secret_key,
+            context_aggregator_url=settings.context_aggregator_url,
+            mcp_gateway_url=settings.mcp_gateway_url,
+            rag_service_url=settings.rag_service_url,
+            attachment_storage_path=settings.attachment_storage_path,
+            anthropic_api_key=settings.anthropic_api_key,
+            openrouter_api_key=settings.openrouter_api_key,
+            openrouter_model=settings.openrouter_model,
+            use_synthetic_data=True  # Force synthetic data
+        ) as collector:
+            result = await collector.collect_and_process(user_id, hours)
+
+        activities = result["activities"]
+
+        # Store activities
+        if activities:
+            count = await storage.store_activities(user_id, activities)
+            logger.info(f"Generated and stored {count} synthetic activities")
+        else:
+            count = 0
+
+        return {
+            "success": True,
+            "user_id": user_id,
+            "activities_generated": count,
+            "summary": result["summary"],
+            "message": f"Successfully generated {count} synthetic activities"
+        }
+
+    except Exception as e:
+        logger.error(f"Error generating synthetic activities: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to generate synthetic activities: {str(e)}"
+        )
+
+
+@app.get("/api/activities/{activity_id}")
+async def get_activity_detail(
+    activity_id: str,
+    user_id: str = Query(..., description="User ID from Clerk")
+):
+    """
+    Get full activity details with complete content.
+
+    Returns the complete activity data including full email body,
+    complete message threads, full document content, etc.
+
+    Args:
+        activity_id: Activity ID
+        user_id: User ID from Clerk authentication
+
+    Returns:
+        Complete activity details
+    """
+    try:
+        logger.info(f"Fetching activity details for {activity_id}, user {user_id}")
+
+        # Get activity from database
+        activity = await storage.pool.fetchrow(
+            """
+            SELECT activity_id, user_id, activity_type, source, timestamp,
+                   data, priority, metadata
+            FROM activity_stream
+            WHERE activity_id = $1 AND user_id = $2
+            """,
+            activity_id, user_id
+        )
+
+        if not activity:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Activity {activity_id} not found"
+            )
+
+        # Convert to dict
+        activity_dict = dict(activity)
+
+        logger.info(f"Retrieved activity {activity_id}")
+
+        return {
+            "success": True,
+            "activity": activity_dict
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching activity detail: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch activity detail: {str(e)}"
+        )
+
+
+@app.post("/api/activities/snooze")
+async def snooze_activity(
+    user_id: str = Query(..., description="User ID from Clerk"),
+    activity_id: str = Query(..., description="Activity ID to snooze"),
+    duration_minutes: int = Query(..., ge=1, description="Snooze duration in minutes")
+):
+    """
+    Snooze an activity for a specified duration.
+
+    The activity will be marked as snoozed and will reappear after the duration.
+
+    Args:
+        user_id: User ID from Clerk authentication
+        activity_id: Activity ID to snooze
+        duration_minutes: Duration in minutes
+
+    Returns:
+        Snooze confirmation
+    """
+    try:
+        logger.info(f"Snoozing activity {activity_id} for user {user_id}, duration: {duration_minutes} minutes")
+
+        snoozed_until = datetime.now() + timedelta(minutes=duration_minutes)
+
+        # Update activity with snooze information
+        result = await storage.pool.execute(
+            """
+            UPDATE activity_stream
+            SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+                'snoozed', true,
+                'snoozed_until', $3::text,
+                'snoozed_at', $4::text
+            )
+            WHERE activity_id = $1 AND user_id = $2
+            """,
+            activity_id, user_id, snoozed_until.isoformat(), datetime.now().isoformat()
+        )
+
+        if result == "UPDATE 0":
+            raise HTTPException(
+                status_code=404,
+                detail=f"Activity {activity_id} not found"
+            )
+
+        logger.info(f"Snoozed activity {activity_id} until {snoozed_until}")
+
+        return {
+            "success": True,
+            "activity_id": activity_id,
+            "snoozed_until": snoozed_until.isoformat(),
+            "message": f"Activity snoozed for {duration_minutes} minutes"
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error snoozing activity: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to snooze activity: {str(e)}"
+        )
+
+
+@app.get("/api/analytics/trends")
+async def get_analytics_trends(
+    user_id: str = Query(..., description="User ID from Clerk"),
+    days: int = Query(30, ge=1, le=90, description="Number of days for trends")
+):
+    """
+    Get historic trends and time-series data.
+
+    Returns activity trends, patterns, and analytics over time.
+
+    Args:
+        user_id: User ID from Clerk authentication
+        days: Number of days to analyze
+
+    Returns:
+        Trend data and analytics
+    """
+    try:
+        logger.info(f"Fetching analytics trends for user {user_id}, {days} days")
+
+        until = datetime.now()
+        since = until - timedelta(days=days)
+
+        # Get daily activity counts
+        daily_counts = await storage.pool.fetch(
+            """
+            SELECT
+                DATE(timestamp) as date,
+                activity_type,
+                COUNT(*) as count
+            FROM activity_stream
+            WHERE user_id = $1 AND timestamp >= $2 AND timestamp <= $3
+            GROUP BY DATE(timestamp), activity_type
+            ORDER BY date
+            """,
+            user_id, since, until
+        )
+
+        # Get hourly activity patterns
+        hourly_patterns = await storage.pool.fetch(
+            """
+            SELECT
+                EXTRACT(HOUR FROM timestamp) as hour,
+                COUNT(*) as count
+            FROM activity_stream
+            WHERE user_id = $1 AND timestamp >= $2 AND timestamp <= $3
+            GROUP BY EXTRACT(HOUR FROM timestamp)
+            ORDER BY hour
+            """,
+            user_id, since, until
+        )
+
+        # Get priority distribution over time
+        priority_trends = await storage.pool.fetch(
+            """
+            SELECT
+                DATE(timestamp) as date,
+                priority,
+                COUNT(*) as count
+            FROM activity_stream
+            WHERE user_id = $1 AND timestamp >= $2 AND timestamp <= $3
+            GROUP BY DATE(timestamp), priority
+            ORDER BY date
+            """,
+            user_id, since, until
+        )
+
+        # Format results
+        trends = {
+            "period": {
+                "start": since.isoformat(),
+                "end": until.isoformat(),
+                "days": days
+            },
+            "daily_counts": [dict(row) for row in daily_counts],
+            "hourly_patterns": [dict(row) for row in hourly_patterns],
+            "priority_trends": [dict(row) for row in priority_trends]
+        }
+
+        logger.info(f"Retrieved trends for user {user_id}")
+
+        return {
+            "success": True,
+            "trends": trends
+        }
+
+    except Exception as e:
+        logger.error(f"Error fetching analytics trends: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch analytics trends: {str(e)}"
         )
 
 

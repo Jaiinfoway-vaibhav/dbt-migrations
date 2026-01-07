@@ -303,6 +303,37 @@ export function SmartActivityCard({
               </>
             )}
 
+            {activityType === "meeting" && (
+              <>
+                {data.join_url && (
+                  <motion.button
+                    whileHover={{ scale: 1.05 }}
+                    whileTap={{ scale: 0.95 }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      window.open(data.join_url, '_blank');
+                    }}
+                    className="flex items-center gap-1 px-3 py-1 bg-green-500 hover:bg-green-600 text-white text-xs rounded-lg transition-colors"
+                  >
+                    <Video size={12} />
+                    Join Meeting
+                  </motion.button>
+                )}
+                <motion.button
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleQuickAction("schedule_followup");
+                  }}
+                  className="flex items-center gap-1 px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white text-xs rounded-lg transition-colors"
+                >
+                  <Calendar size={12} />
+                  Schedule Follow-up
+                </motion.button>
+              </>
+            )}
+
             {delegation.can_delegate && (
               <motion.button
                 whileHover={{ scale: 1.05 }}
@@ -323,9 +354,22 @@ export function SmartActivityCard({
               whileTap={{ scale: 0.95 }}
               onClick={(e) => {
                 e.stopPropagation();
+                handleQuickAction("view_full");
+              }}
+              className="flex items-center gap-1 px-3 py-1 bg-indigo-500 hover:bg-indigo-600 text-white text-xs rounded-lg transition-colors ml-auto"
+            >
+              <Eye size={12} />
+              View Full
+            </motion.button>
+
+            <motion.button
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={(e) => {
+                e.stopPropagation();
                 handleQuickAction("snooze");
               }}
-              className="flex items-center gap-1 px-3 py-1 bg-gray-400 hover:bg-gray-500 text-white text-xs rounded-lg transition-colors ml-auto"
+              className="flex items-center gap-1 px-3 py-1 bg-gray-400 hover:bg-gray-500 text-white text-xs rounded-lg transition-colors"
             >
               <Clock size={12} />
               Snooze

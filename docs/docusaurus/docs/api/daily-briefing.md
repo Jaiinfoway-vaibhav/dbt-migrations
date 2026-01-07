@@ -374,6 +374,150 @@ curl "http://localhost:8008/api/insights?user_id=user_2qmhtU3EpZLnkJACcyPQOG8Vv8
 
 ---
 
+### Snooze Activity
+
+Snooze an activity to hide it temporarily and resurface it later.
+
+```http
+POST /api/activities/snooze
+```
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `user_id` | string | Yes | Clerk user ID |
+| `activity_id` | string | Yes | Activity ID to snooze |
+| `duration_minutes` | integer | Yes | Snooze duration (15, 30, 60, 120, 1440) |
+
+**Example Request:**
+
+```bash
+curl -X POST "http://localhost:8008/api/activities/snooze?user_id=user_123&activity_id=gmail_msg_abc&duration_minutes=30"
+```
+
+**Success Response (200):**
+
+```json
+{
+  "success": true,
+  "message": "Activity snoozed for 30 minutes",
+  "snooze_until": "2026-01-06T17:00:00Z",
+  "activity_id": "gmail_msg_abc"
+}
+```
+
+**Error Response (400):**
+
+```json
+{
+  "success": false,
+  "error": "Invalid duration_minutes. Must be one of: 15, 30, 60, 120, 1440"
+}
+```
+
+---
+
+### Generate Synthetic Data
+
+Generate synthetic activity data for testing and development.
+
+```http
+POST /api/activities/generate
+```
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `user_id` | string | Yes | - | User ID to generate data for |
+| `hours` | integer | No | 168 | Hours of data to generate (1-720) |
+
+**Example Request:**
+
+```bash
+curl -X POST "http://localhost:8008/api/activities/generate?user_id=test_user&hours=168"
+```
+
+**Success Response (200):**
+
+```json
+{
+  "success": true,
+  "message": "Generated synthetic data successfully",
+  "activities_generated": 69,
+  "breakdown": {
+    "emails": 26,
+    "messages": 13,
+    "tasks": 18,
+    "meetings": 4,
+    "documents": 8
+  },
+  "entities_created": {
+    "people": 6,
+    "projects": 10,
+    "clients": 2,
+    "topics": 90
+  },
+  "correlations": 5,
+  "insights": 4,
+  "processing_time_ms": 15234
+}
+```
+
+**Notes:**
+
+- Uses AI (Claude Sonnet 4 via OpenRouter) to generate realistic content
+- Creates activities with proper entity relationships
+- Generates correlations and insights
+- Useful for UI development and testing
+- **Warning:** This is for development/testing only. Do not use in production.
+
+---
+
+### Clear All Data
+
+Delete all activities, insights, and briefings for a user.
+
+```http
+POST /api/activities/clear
+```
+
+**Query Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `user_id` | string | Yes | User ID to clear data for |
+
+**Example Request:**
+
+```bash
+curl -X POST "http://localhost:8008/api/activities/clear?user_id=test_user"
+```
+
+**Success Response (200):**
+
+```json
+{
+  "success": true,
+  "message": "All data cleared successfully",
+  "deleted": {
+    "activities": 142,
+    "insights": 12,
+    "briefings": 3,
+    "entities": 85
+  }
+}
+```
+
+**Notes:**
+
+- **Warning:** This is a destructive operation and cannot be undone
+- Clears all data from `activity_stream`, `insights`, `daily_briefings`, and `entities` tables
+- Use with caution, typically only in development/testing environments
+
+---
+
 ### Get User Statistics
 
 Get aggregated statistics for a time period.
