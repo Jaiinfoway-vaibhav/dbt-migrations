@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     openrouter_model: str = "anthropic/claude-sonnet-4"
     default_llm_provider: str = "openrouter"
 
+    # Development/Testing
+    use_synthetic_data: bool = False  # Set to True to use fake data instead of MCP/Nango API calls
+
     # Scheduler
     daily_briefing_hour: int = 9  # 9 AM
     daily_briefing_minute: int = 0

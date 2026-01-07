@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from typing import Optional
 import httpx
 import os
+import asyncio
 
 app = FastAPI(title="Message Sender Service")
 
@@ -23,6 +24,9 @@ app.add_middleware(
 
 # MCP Gateway URL
 MCP_GATEWAY_URL = os.getenv("MCP_GATEWAY_URL", "http://localhost:8003")
+
+# Mock mode for synthetic data testing (no actual MCP calls)
+MOCK_MODE = os.getenv("MOCK_MODE", "true").lower() == "true"
 
 # ============================================================================
 # Models
@@ -40,7 +44,31 @@ class SendMessageRequest(BaseModel):
 
 @app.post("/api/message/send")
 async def send_slack_message(request: SendMessageRequest):
-    """Send Slack message"""
+    """Send Slack message (or mock for synthetic data testing)"""
+
+    # Mock mode - simulate successful message sending without actual MCP calls
+    if MOCK_MODE:
+        import time
+        import random
+
+        # Simulate network delay
+        await asyncio.sleep(random.uniform(0.2, 0.6))
+
+        return {
+            "success": True,
+            "message": f"✅ Message sent successfully to #{request.channel} (Mock Mode)",
+            "data": {
+                "message_id": f"mock_{int(time.time())}_{random.randint(1000, 9999)}",
+                "channel": request.channel,
+                "text": request.text[:100] + "..." if len(request.text) > 100 else request.text,
+                "thread_ts": request.thread_ts,
+                "sent_at": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "mock": True,
+                "note": "Message simulated - MCP servers not required in mock mode"
+            }
+        }
+
+    # Real mode - call MCP Gateway
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(

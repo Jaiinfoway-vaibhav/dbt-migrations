@@ -53,18 +53,50 @@ export function DataChat({ userId }: DataChatProps) {
     setLoading(true);
 
     try {
-      // First, get all activities from context-aggregator
-      const contextResponse = await fetch('http://localhost:8006/api/context/daily', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, hours: 168 })
-      });
+      // Get all activities from daily-briefing service (stored in database)
+      const contextResponse = await fetch(`http://localhost:8008/api/activities?user_id=${encodeURIComponent(userId)}&hours=168`);
 
       if (!contextResponse.ok) {
-        throw new Error("Failed to fetch activities from context-aggregator");
+        throw new Error("Failed to fetch activities from daily-briefing service");
       }
 
-      const contextData = await contextResponse.json();
+      const contextDataRaw = await contextResponse.json();
+
+      // Transform from activity_stream format to grouped format
+      const contextData: any = {
+        emails: [],
+        chats: [],
+        tasks: [],
+        meetings: [],
+        documents: []
+      };
+
+      contextDataRaw.activities.forEach((activity: any) => {
+        const item = {
+          ...activity.data,
+          id: activity.activity_id,
+          source: activity.source,
+          timestamp: activity.timestamp
+        };
+
+        switch (activity.activity_type) {
+          case 'email':
+            contextData.emails.push(item);
+            break;
+          case 'message':
+            contextData.chats.push(item);
+            break;
+          case 'task':
+            contextData.tasks.push(item);
+            break;
+          case 'meeting':
+            contextData.meetings.push(item);
+            break;
+          case 'document':
+            contextData.documents.push(item);
+            break;
+        }
+      });
 
       // Process the query locally to find matching activities
       const query = input.toLowerCase();
