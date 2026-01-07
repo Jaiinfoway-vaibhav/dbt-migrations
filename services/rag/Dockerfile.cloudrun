@@ -9,8 +9,20 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
-COPY requirements.txt .
+# Copy packages, services, and mcp-servers folders
+COPY packages ./packages
+COPY services ./services
+
+
+# Copy shared package (for sentry_config)
+RUN mkdir -p ./packages/shared
+COPY packages/shared ./packages/shared
+RUN touch ./packages/__init__.py
+
+# Copy requirements.txt first (for better layer caching)
+COPY services/rag/requirements.txt .
+
+# Install Python dependencies (this layer will be cached if requirements.txt doesn't change)
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Install Google Cloud libraries for Cloud Storage and Pub/Sub
@@ -18,10 +30,10 @@ RUN pip install --no-cache-dir \
     google-cloud-storage \
     google-cloud-pubsub
 
-# Copy source code
-COPY . .
+# Copy source code (changes frequently, so copy last for better caching)
+COPY services/rag/src/ ./src/
 
-# Set Python path
+# Set Python path to include packages directory
 ENV PYTHONPATH=/app
 
 # Cloud Run will set PORT environment variable

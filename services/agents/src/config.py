@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     @property
     def database_url(self) -> str:
         """Get PostgreSQL connection URL."""
+        # If DATABASE_URL environment variable is set, use it (highest priority)
+        import os
+        env_db_url = os.getenv("DATABASE_URL")
+        if env_db_url:
+            return env_db_url
+        # Otherwise, build from components
         return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
 
     # Redis

@@ -22,6 +22,7 @@ dependencies = [
     "psycopg2-binary>=2.9.0",  # PostgreSQL adapter for SQLAlchemy
     "python-dotenv>=1.0.0",  # For environment variables
     "python-multipart>=0.0.9",  # Required for FastAPI form data
+    "deepagents>=0.1.0",  # For deep agent functionality
 ]
 
 [project.optional-dependencies]
