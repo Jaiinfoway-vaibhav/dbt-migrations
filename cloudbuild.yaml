@@ -1,0 +1,162 @@
+# Cloud Build configuration for IntelliBooks Studio
+# Builds and deploys all services to Cloud Run
+
+steps:
+  # Build UI service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-ui'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/ui:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/ui:latest'
+      - '-f'
+      - 'apps/ui/Dockerfile.cloudrun'
+      - 'apps/ui'
+    waitFor: ['-']
+
+  # Build RAG service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-rag'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/rag-service:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/rag-service:latest'
+      - '-f'
+      - 'services/rag/Dockerfile.cloudrun'
+      - 'services/rag'
+    waitFor: ['-']
+
+  # Build WebSocket service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-websocket'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/websocket-service:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/websocket-service:latest'
+      - '-f'
+      - 'services/websocket/Dockerfile.cloudrun'
+      - 'services/websocket'
+    waitFor: ['-']
+
+  # Build Agents service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-agents'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agents-service:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agents-service:latest'
+      - '-f'
+      - 'services/agents/Dockerfile.cloudrun'
+      - 'services/agents'
+    waitFor: ['-']
+
+  # Build Daily Briefing service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-daily-briefing'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/daily-briefing:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/daily-briefing:latest'
+      - '-f'
+      - 'services/daily-briefing/Dockerfile.cloudrun'
+      - 'services/daily-briefing'
+    waitFor: ['-']
+
+  # Build MCP Gateway service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-mcp-gateway'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/mcp-gateway:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/mcp-gateway:latest'
+      - '-f'
+      - 'services/mcp-gateway/Dockerfile.cloudrun'
+      - 'services/mcp-gateway'
+    waitFor: ['-']
+
+  # Build Context Aggregator service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-context-aggregator'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/context-aggregator:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/context-aggregator:latest'
+      - '-f'
+      - 'services/context-aggregator/Dockerfile.cloudrun'
+      - 'services/context-aggregator'
+    waitFor: ['-']
+
+  # Build Agent Factory service
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build-agent-factory'
+    args:
+      - 'build'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent-factory:${SHORT_SHA}'
+      - '-t'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent-factory:latest'
+      - '-f'
+      - 'services/agent-factory/Dockerfile.cloudrun'
+      - 'services/agent-factory'
+    waitFor: ['-']
+
+  # Push all images to Artifact Registry
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push-images'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/ui']
+    waitFor: ['build-ui']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/rag-service']
+    waitFor: ['build-rag']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/websocket-service']
+    waitFor: ['build-websocket']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agents-service']
+    waitFor: ['build-agents']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/daily-briefing']
+    waitFor: ['build-daily-briefing']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/mcp-gateway']
+    waitFor: ['build-mcp-gateway']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/context-aggregator']
+    waitFor: ['build-context-aggregator']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent-factory']
+    waitFor: ['build-agent-factory']
+
+# Substitutions
+substitutions:
+  _REGION: 'us-central1'
+  _REPO_NAME: 'intellibooks'
+
+# Options
+options:
+  machineType: 'E2_HIGHCPU_8'
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: '3600s'
+

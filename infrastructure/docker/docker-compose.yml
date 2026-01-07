@@ -20,8 +20,8 @@ services:
       - postgres_data:/var/lib/postgresql/data
       - ./init-scripts:/docker-entrypoint-initdb.d
     # Ports are defined in docker-compose.override.yml to avoid conflicts with local PostgreSQL
-    # ports:
-    #   - "5432:5432"
+    ports:
+      - "5432:5432"
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U admin -d intellibooks" ]
       interval: 10s
@@ -43,25 +43,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    networks:
-      - intellibooks-network
-
-  chroma:
-    image: chromadb/chroma:latest
-    container_name: intellibooks-chroma
-    environment:
-      - IS_PERSISTENT=TRUE
-      - PERSIST_DIRECTORY=/chroma/chroma
-      - ANONYMIZED_TELEMETRY=FALSE
-    volumes:
-      - chroma_data:/chroma/chroma
-    ports:
-      - "8000:8000"
-    healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8000/api/v2/heartbeat" ]
-      interval: 30s
-      timeout: 10s
-      retries: 3
     networks:
       - intellibooks-network
 
@@ -132,14 +113,14 @@ services:
   rag-service:
     build:
       context: ../../services/rag
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.cloudrun
     container_name: intellibooks-rag
     environment:
       - PYTHONPATH=/app
       - DATABASE_URL=postgresql://admin:${DB_PASSWORD:-devpassword123}@postgres:5432/intellibooks
       - REDIS_URL=redis://redis:6379
-      - CHROMA_HOST=chroma
-      - CHROMA_PORT=8000
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
       - NEO4J_URI=bolt://neo4j:7687
       - NEO4J_USER=${NEO4J_USER:-neo4j}
       - NEO4J_PASSWORD=${NEO4J_PASSWORD:-devpassword123}
@@ -156,7 +137,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      chroma:
+      qdrant:
+        condition: service_healthy
+      neo4j:
         condition: service_healthy
     networks:
       - intellibooks-network
@@ -166,7 +149,7 @@ services:
   websocket-service:
     build:
       context: ../../services/websocket
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.cloudrun
     container_name: intellibooks-websocket
     environment:
       - PYTHONPATH=/app
@@ -195,7 +178,7 @@ services:
   mcp-gateway:
     build:
       context: ../../services/mcp-gateway
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.cloudrun
     container_name: intellibooks-mcp-gateway
     environment:
       - PYTHONPATH=/app
@@ -214,7 +197,7 @@ services:
   context-aggregator:
     build:
       context: ../../services/context-aggregator
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.cloudrun
     container_name: intellibooks-context-aggregator
     environment:
       - PYTHONPATH=/app
@@ -232,7 +215,7 @@ services:
   agent-factory:
     build:
       context: ../../services/agent-factory
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.cloudrun
     container_name: intellibooks-agent-factory
     environment:
       - PYTHONPATH=/app
@@ -253,9 +236,11 @@ services:
   ui:
     build:
       context: ../../apps/ui
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.cloudrun
     container_name: intellibooks-ui
     environment:
+      - PORT=3000
+      - HOSTNAME=0.0.0.0
       - NODE_ENV=production
       - NEXT_PUBLIC_WS_URL=http://localhost:8004
       - NEXT_PUBLIC_RAG_URL=http://localhost:8002
@@ -267,37 +252,6 @@ services:
       - intellibooks-network
     profiles:
       - app
-
-  # ============================================
-  # Ray Cluster (Infrastructure - Always run)
-  # ============================================
-
-  ray-head:
-    image: rayproject/ray:2.44.1-py312  # Latest stable Ray
-    container_name: intellibooks-ray-head
-    command: >
-      bash -c "ray start --head --dashboard-host=0.0.0.0 --port=6379 --dashboard-port=8265 --ray-client-server-port=10001 --block"
-    environment:
-      - RAY_DISABLE_DOCKER_CPU_WARNING=1
-    ports:
-      - "6380:6379"
-      - "8265:8265"
-      - "10001:10001"
-    shm_size: '2gb'
-    networks:
-      - intellibooks-network
-
-  ray-worker:
-    image: rayproject/ray:2.44.1-py312  # Latest stable Ray
-    container_name: intellibooks-ray-worker
-    command: ray start --address=ray-head:6379 --block
-    environment:
-      - RAY_DISABLE_DOCKER_CPU_WARNING=1
-    shm_size: '2gb'
-    depends_on:
-      - ray-head
-    networks:
-      - intellibooks-network
 
   # ============================================
   # Development Tools (profile: tools)
@@ -334,8 +288,6 @@ volumes:
     name: intellibooks-postgres-data
   redis_data:
     name: intellibooks-redis-data
-  chroma_data:
-    name: intellibooks-chroma-data
   qdrant_data:
     name: intellibooks-qdrant-data
   rabbitmq_data:

@@ -21,7 +21,8 @@ class ContextAggregatorCollector(BaseCollector):
         attachment_storage_path: Optional[str] = None,
         anthropic_api_key: Optional[str] = None,
         openrouter_api_key: Optional[str] = None,
-        openrouter_model: str = "anthropic/claude-sonnet-4"
+        openrouter_model: str = "anthropic/claude-sonnet-4",
+        use_synthetic_data: bool = False
     ):
         """Initialize collector.
 
@@ -34,6 +35,7 @@ class ContextAggregatorCollector(BaseCollector):
             anthropic_api_key: Anthropic API key for LLM processing
             openrouter_api_key: OpenRouter API key (alternative to Anthropic)
             openrouter_model: Model to use with OpenRouter
+            use_synthetic_data: Use synthetic data instead of calling MCP/Nango (for dev/testing)
         """
         super().__init__(nango_secret_key)
         self.context_aggregator_url = context_aggregator_url
@@ -43,6 +45,7 @@ class ContextAggregatorCollector(BaseCollector):
         self.anthropic_api_key = anthropic_api_key
         self.openrouter_api_key = openrouter_api_key
         self.openrouter_model = openrouter_model
+        self.use_synthetic_data = use_synthetic_data
         self._downloader = None
         self._indexer = None
         self._entity_extractor = None
@@ -52,7 +55,7 @@ class ContextAggregatorCollector(BaseCollector):
     async def collect(
         self, user_id: str, since: datetime, until: Optional[datetime] = None
     ) -> List[Dict]:
-        """Collect all data from context-aggregator.
+        """Collect all data from context-aggregator or synthetic data.
 
         Args:
             user_id: User ID
@@ -62,11 +65,24 @@ class ContextAggregatorCollector(BaseCollector):
         Returns:
             Raw context data
         """
-        if not self.client:
-            raise RuntimeError("Collector must be used as context manager")
-
         until = until or datetime.now()
         hours = int((until - since).total_seconds() / 3600)
+
+        # Use synthetic data if enabled (for dev/testing to avoid API costs)
+        if self.use_synthetic_data:
+            logger.info(f"🎭 Using SYNTHETIC DATA for user {user_id} (last {hours} hours)")
+            from .synthetic_data_generator import SyntheticDataGenerator
+            generator = SyntheticDataGenerator(
+                user_email=user_id,
+                openrouter_api_key=self.openrouter_api_key,
+                openrouter_model=self.openrouter_model
+            )
+            context = await generator.generate_full_context(hours=hours)
+            return self._extract_activities(context)
+
+        # Otherwise use real data from context-aggregator
+        if not self.client:
+            raise RuntimeError("Collector must be used as context manager")
 
         try:
             # Call POST /api/context/daily endpoint (correct endpoint)
@@ -189,10 +205,12 @@ class ContextAggregatorCollector(BaseCollector):
                 "is_read": email.get("is_read", False),
                 "has_attachments": email.get("has_attachments", False),
                 "labels": email.get("labels", []),
+                "project": email.get("project"),  # Add project to data for grouping
+                "tags": email.get("tags", []),     # Add tags to data
             },
             "entities": {
                 "people": [email.get("sender", "")] + email.get("recipients", []),
-                "projects": [],
+                "projects": [email.get("project")] if email.get("project") else [],
                 "documents": [],
                 "topics": [],
                 "mentions": [],
@@ -216,10 +234,12 @@ class ContextAggregatorCollector(BaseCollector):
                 "content": message.get("content", ""),
                 "thread_id": message.get("thread_id"),
                 "reactions": message.get("reactions", []),
+                "project": message.get("project"),  # Add project to data for grouping
+                "tags": message.get("tags", []),     # Add tags to data
             },
             "entities": {
                 "people": [message.get("sender", "")],
-                "projects": [],
+                "projects": [message.get("project")] if message.get("project") else [],
                 "documents": [],
                 "topics": [],
                 "mentions": [],
@@ -272,10 +292,12 @@ class ContextAggregatorCollector(BaseCollector):
                 "duration_minutes": meeting.get("duration_minutes", 0),
                 "participants": meeting.get("participants", []),
                 "recording_url": meeting.get("recording_url"),
+                "project": meeting.get("project"),  # Add project to data for grouping
+                "tags": meeting.get("tags", []),     # Add tags to data
             },
             "entities": {
                 "people": meeting.get("participants", []),
-                "projects": [],
+                "projects": [meeting.get("project")] if meeting.get("project") else [],
                 "documents": [],
                 "topics": [],
                 "mentions": [],
@@ -299,10 +321,12 @@ class ContextAggregatorCollector(BaseCollector):
                 "modified_by": doc.get("modified_by", ""),
                 "url": doc.get("url"),
                 "size_bytes": doc.get("size_bytes", 0),
+                "project": doc.get("project"),
+                "tags": doc.get("tags", []),
             },
             "entities": {
                 "people": [doc.get("modified_by", "")] if doc.get("modified_by") else [],
-                "projects": [],
+                "projects": [doc.get("project")] if doc.get("project") else [],
                 "documents": [doc.get("id", "")],
                 "topics": [],
                 "mentions": [],
