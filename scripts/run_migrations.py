@@ -134,6 +134,7 @@ async def get_migration_files() -> List[Tuple[int, Path]]:
         "02_add_sharing_to_chat_sessions.sql",
         "03_migration_tracker.sql",
         "agent_factory_schema.sql",
+        "04_agent_files_schema.sql",
     ]
     
     migrations = []

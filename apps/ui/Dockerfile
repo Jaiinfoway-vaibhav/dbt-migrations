@@ -6,8 +6,9 @@ RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
 # Copy package files
-COPY package.json ./
-RUN npm install
+COPY package.json package-lock.json* ./
+# Use npm ci if package-lock.json exists, otherwise use npm install with --legacy-peer-deps
+RUN if [ -f package-lock.json ]; then npm ci; else npm install --legacy-peer-deps; fi
 
 # Build the application
 FROM base AS builder

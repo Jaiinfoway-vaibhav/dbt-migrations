@@ -969,6 +969,8 @@ class CreateDirectAgentRequest(BaseModel):
     input_placeholder: Optional[str] = Field(default=None, description="Placeholder text for input field")
     conversation_starter: Optional[str] = Field(default=None, description="Suggested first message for users")
     enable_citations: Optional[bool] = Field(default=False, description="Enable source citations in agent responses")
+    allow_file_uploads: Optional[bool] = Field(default=False, description="Allow file uploads for this agent")
+    allowed_file_types: Optional[List[str]] = Field(default=[], description="Allowed file types (e.g., ['pdf', 'docx', 'txt', 'jpg'])")
     policy_config: Optional[PolicyConfigRequest] = Field(default=None, description="Policy and compliance configuration")
     llm_config: Dict[str, Any] = Field(default_factory=lambda: {
         "provider": "openrouter",
@@ -1035,6 +1037,13 @@ async def create_agent_direct(
         for custom_tool in request.custom_tools or []:
             tools_config.append({
                 "name": custom_tool,
+                "type": "custom",
+            })
+        
+        # Add read_uploaded_file tool if file uploads are enabled
+        if request.allow_file_uploads:
+            tools_config.append({
+                "name": "read_uploaded_file",
                 "type": "custom",
             })
         
@@ -1138,6 +1147,8 @@ Remember: Your knowledge base is your primary source of information. Use it inte
                 "conversation_starter": request.conversation_starter,
                 "enable_citations": request.enable_citations or False,
                 "has_knowledge_base": has_knowledge_base,
+                "allow_file_uploads": request.allow_file_uploads or False,
+                "allowed_file_types": request.allowed_file_types or [],
                 **({"policy_config": {
                     "enable_compliance": request.policy_config.enable_compliance,
                     "strict_mode": request.policy_config.strict_mode,

@@ -1,5 +1,5 @@
-import { FC, RefObject } from "react";
-import { Mic, MicOff, Square, X, ArrowUpRight, Loader2 } from "lucide-react";
+import { FC, RefObject, useRef } from "react";
+import { Mic, MicOff, Square, X, ArrowUpRight, Loader2, Plus } from "lucide-react";
 
 interface MessageInputProps {
     input: string;
@@ -22,6 +22,9 @@ interface MessageInputProps {
     formatDuration: (seconds: number) => string;
     onTranscribeAudio: (audioBlob: Blob) => Promise<void>;
     readOnly?: boolean;
+    allowFileUpload?: boolean;
+    allowedFileTypes?: string[];
+    onFileSelect?: (file: File) => void;
 }
 
 export const MessageInput: FC<MessageInputProps> = ({
@@ -43,7 +46,34 @@ export const MessageInput: FC<MessageInputProps> = ({
     formatDuration,
     onTranscribeAudio,
     readOnly = false,
+    allowFileUpload = false,
+    allowedFileTypes = [],
+    onFileSelect,
 }) => {
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const handleFileClick = () => {
+        if (allowFileUpload && fileInputRef.current) {
+            fileInputRef.current.click();
+        }
+    };
+
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (file && onFileSelect) {
+            // Validate file type
+            const fileExtension = file.name.split('.').pop()?.toLowerCase();
+            if (allowedFileTypes.length > 0 && fileExtension && !allowedFileTypes.includes(fileExtension)) {
+                alert(`File type "${fileExtension}" is not allowed. Allowed types: ${allowedFileTypes.join(', ')}`);
+                return;
+            }
+            onFileSelect(file);
+        }
+        // Reset input
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+    };
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
@@ -117,7 +147,27 @@ export const MessageInput: FC<MessageInputProps> = ({
                 </div>
             )}
 
-            <div className="relative group">
+            <div className="relative group flex items-center">
+                    {/* File Upload Button */}
+                    {allowFileUpload && (
+                        <>
+                            <input
+                                ref={fileInputRef}
+                                type="file"
+                                accept={allowedFileTypes.length > 0 ? allowedFileTypes.map(t => `.${t}`).join(',') : undefined}
+                                onChange={handleFileChange}
+                                className="hidden"
+                            />
+                            <button
+                                onClick={handleFileClick}
+                                disabled={isDisabled}
+                                className="p-1.5 md:p-2 rounded-lg md:rounded-xl transition-colors touch-manipulation shrink-0 hover:bg-gray-200 text-gray-500 hover:text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Upload file"
+                            >
+                                <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" />
+                            </button>
+                        </>
+                    )}
                 <textarea
                     ref={inputRef}
                     value={input}
@@ -128,42 +178,45 @@ export const MessageInput: FC<MessageInputProps> = ({
                             ? "Processing documents..."
                             : "Ask anything..."
                     }
-                    className="w-full bg-[#f8fafc] border border-gray-200 rounded-xl md:rounded-2xl py-2.5 md:py-3 pl-3 md:pl-4 pr-24 md:pr-32 text-sm outline-none transition-all focus:bg-white focus:ring-2 md:focus:ring-4 focus:ring-purple-500/10 focus:border-purple-300 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
+                    className="w-full bg-[#f8fafc] border border-gray-200 rounded-lg min-[375px]:rounded-xl md:rounded-2xl py-2 min-[375px]:py-2.5 md:py-3 pl-2.5 min-[375px]:pl-3 md:pl-4 pr-20 min-[375px]:pr-24 sm:pr-24 md:pr-32 text-xs min-[375px]:text-sm outline-none transition-all focus:bg-white focus:ring-2 md:focus:ring-4 focus:ring-purple-500/10 focus:border-purple-300 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
                     disabled={isDisabled}
                     rows={1}
                     style={{
-                        minHeight: "44px",
+                        minHeight: "40px",
                         maxHeight: "200px",
                     }}
                 />
-                <div className="absolute right-2 md:right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 md:gap-3">
+                <div className="absolute right-1 min-[375px]:right-1.5 sm:right-2 md:right-3 top-1/2 -translate-y-1/2 flex items-center gap-0.5 min-[375px]:gap-1 sm:gap-1.5 md:gap-3">
+                
                     {/* Microphone Button */}
                     <button
                         onClick={isRecording ? stopRecording : startRecording}
                         disabled={isDisabled}
-                        className={`p-1.5 md:p-2 rounded-lg md:rounded-xl transition-colors touch-manipulation shrink-0 ${isRecording
+                        className={`p-0.5 min-[375px]:p-1 sm:p-1.5 md:p-2 rounded-md min-[375px]:rounded-lg md:rounded-xl transition-colors touch-manipulation shrink-0 ${isRecording
                             ? "bg-red-100 hover:bg-red-200 text-red-600"
                             : "hover:bg-gray-200 text-gray-500 hover:text-gray-700"
                             } disabled:opacity-50 disabled:cursor-not-allowed`}
                         title={isRecording ? "Stop recording" : "Start voice input"}
+                        aria-label={isRecording ? "Stop recording" : "Start voice input"}
                     >
-                        {isRecording ? <MicOff className="w-3.5 h-3.5 md:w-4 md:h-4" /> : <Mic className="w-3.5 h-3.5 md:w-4 md:h-4" />}
+                        {isRecording ? <MicOff className="w-2.5 h-2.5 min-[375px]:w-3 min-[375px]:h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4" /> : <Mic className="w-2.5 h-2.5 min-[375px]:w-3 min-[375px]:h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4" />}
                     </button>
                     {stats && (
-                        <span className="hidden sm:inline text-[10px] md:text-[11px] text-gray-400 bg-white border border-gray-100 px-1.5 md:px-2 py-0.5 rounded-full shadow-sm whitespace-nowrap">
+                        <span className="hidden min-[400px]:inline text-[8px] min-[375px]:text-[9px] sm:text-[10px] md:text-[11px] text-gray-400 bg-white border border-gray-100 px-1 min-[375px]:px-1.5 md:px-2 py-0.5 rounded-full shadow-sm whitespace-nowrap">
                             {stats.total_chunks || 0} chunks
                         </span>
                     )}
                     <button
                         onClick={onSend}
                         disabled={!input.trim() || isQuerying || isDisabled}
-                        className="w-7 h-7 md:w-8 md:h-8 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-full flex items-center justify-center transition-colors touch-manipulation shrink-0"
+                        className="w-5 h-5 min-[375px]:w-6 min-[375px]:h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white rounded-full flex items-center justify-center transition-colors touch-manipulation shrink-0"
+                        aria-label="Send message"
                     >
-                        {isQuerying ? <Loader2 size={14} className="md:w-4 md:h-4 animate-spin" /> : <ArrowUpRight size={16} className="md:w-[18px] md:h-[18px]" />}
+                        {isQuerying ? <Loader2 size={10} className="min-[375px]:w-3 min-[375px]:h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4 animate-spin" /> : <ArrowUpRight size={12} className="min-[375px]:w-3.5 min-[375px]:h-3.5 sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />}
                     </button>
                 </div>
             </div>
-            <p className="text-[10px] md:text-[11px] text-gray-400 text-center mt-1.5 md:mt-2 font-medium px-2 line-clamp-1">
+            <p className="text-[9px] min-[375px]:text-[10px] md:text-[11px] text-gray-400 text-center mt-1 min-[375px]:mt-1.5 md:mt-2 font-medium px-1.5 min-[375px]:px-2 line-clamp-1">
                 Smart chat auto-detects when to search your knowledge base
             </p>
         </div>

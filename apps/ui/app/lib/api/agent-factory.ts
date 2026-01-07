@@ -349,6 +349,8 @@ export interface CreateDirectAgentRequest {
     input_placeholder?: string;
     conversation_starter?: string;
     enable_citations?: boolean;
+    allow_file_uploads?: boolean;
+    allowed_file_types?: string[];
     policy_config?: PolicyConfigRequest;
     llm_config: {
         provider: "openrouter" | "openai" | "anthropic";

@@ -21,6 +21,7 @@ dependencies = [
     "sqlalchemy>=2.0.0",  # For ORM and database operations
     "psycopg2-binary>=2.9.0",  # PostgreSQL adapter for SQLAlchemy
     "python-dotenv>=1.0.0",  # For environment variables
+    "python-multipart>=0.0.9",  # Required for FastAPI form data
 ]
 
 [project.optional-dependencies]

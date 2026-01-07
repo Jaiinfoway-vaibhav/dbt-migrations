@@ -1,0 +1,92 @@
+# This file specifies files that are *not* uploaded to Google Cloud
+# using gcloud. It follows the same syntax as .gitignore
+
+# Git files
+.git/
+.gitignore
+.gitattributes
+
+# Documentation
+*.md
+docs/
+DEPLOYMENT_PLAN.md
+
+# Node modules
+node_modules/
+**/node_modules/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Test files
+**/__tests__/
+**/*.test.*
+**/*.spec.*
+coverage/
+.nyc_output/
+
+# Build artifacts
+.next/
+out/
+dist/
+build/
+
+# Logs
+*.log
+logs/
+
+# Data directories
+data/
+*.sql
+*.db
+
+# Whisper model files (large, not needed in build)
+whisper.cpp/
+**/whisper.cpp/
+**/*.bin
+**/*.ggml
+
+# MCP servers (not deployed)
+mcp-servers/
+
+# Scripts (not needed in build)
+scripts/
+*.bat
+*.sh
+
+# Infrastructure (not needed in build)
+infrastructure/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+

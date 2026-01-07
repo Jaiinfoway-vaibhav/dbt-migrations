@@ -78,6 +78,9 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     const [llmProvider, setLlmProvider] = useState<"openrouter" | "openai" | "anthropic">("openrouter");
     const [llmModel, setLlmModel] = useState("anthropic/claude-sonnet-4");
     const [enableCitations, setEnableCitations] = useState(false);
+    const [enableKnowledgeBase, setEnableKnowledgeBase] = useState(false);
+    const [allowFileUploads, setAllowFileUploads] = useState(false);
+    const [allowedFileTypes, setAllowedFileTypes] = useState<string[]>([]);
     const [isCreating, setIsCreating] = useState(false);
     const [activeTab, setActiveTab] = useState<"configuration" | "policy">("configuration");
     
@@ -103,6 +106,14 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     
     // Pending files to upload after agent creation
     const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+
+    // Clear knowledge base state when toggle is turned off
+    useEffect(() => {
+        if (!enableKnowledgeBase) {
+            setPendingFiles([]);
+            setSelectedKnowledgeSourceTools([]);
+        }
+    }, [enableKnowledgeBase]);
 
     // Update model when provider changes
     useEffect(() => {
@@ -237,6 +248,9 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             inputPlaceholder={inputPlaceholder}
                             conversationStarter={conversationStarter}
                             enableCitations={enableCitations}
+                            enableKnowledgeBase={enableKnowledgeBase}
+                            allowFileUploads={allowFileUploads}
+                            allowedFileTypes={allowedFileTypes}
                             llmProvider={llmProvider}
                             llmModel={llmModel}
                             onAgentNameChange={setAgentName}
@@ -245,6 +259,9 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             onInputPlaceholderChange={setInputPlaceholder}
                             onConversationStarterChange={setConversationStarter}
                             onEnableCitationsChange={setEnableCitations}
+                            onEnableKnowledgeBaseChange={setEnableKnowledgeBase}
+                            onAllowFileUploadsChange={setAllowFileUploads}
+                            onAllowedFileTypesChange={setAllowedFileTypes}
                             onLlmProviderChange={setLlmProvider}
                             onLlmModelChange={setLlmModel}
                             modelOptions={MODEL_OPTIONS}
@@ -261,13 +278,15 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             onConnectionMappingsChange={setConnectionMappings}
                         />
 
-                        <KnowledgeBaseSection
-                            createdAgentId={createdAgentId}
-                            selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
-                            onSelectedKnowledgeSourceToolsChange={setSelectedKnowledgeSourceTools}
-                            pendingFiles={pendingFiles}
-                            onPendingFilesChange={setPendingFiles}
-                        />
+                        {enableKnowledgeBase && (
+                            <KnowledgeBaseSection
+                                createdAgentId={createdAgentId}
+                                selectedKnowledgeSourceTools={selectedKnowledgeSourceTools}
+                                onSelectedKnowledgeSourceToolsChange={setSelectedKnowledgeSourceTools}
+                                pendingFiles={pendingFiles}
+                                onPendingFilesChange={setPendingFiles}
+                            />
+                        )}
 
                         <CreateAgentButton
                             agentName={agentName}
@@ -276,6 +295,9 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             inputPlaceholder={inputPlaceholder}
                             conversationStarter={conversationStarter}
                             enableCitations={enableCitations}
+                            enableKnowledgeBase={enableKnowledgeBase}
+                            allowFileUploads={allowFileUploads}
+                            allowedFileTypes={allowedFileTypes}
                             policyConfig={policyConfig}
                             llmProvider={llmProvider}
                             llmModel={llmModel}

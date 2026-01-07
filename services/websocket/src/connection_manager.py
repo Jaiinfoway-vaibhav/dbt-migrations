@@ -23,7 +23,7 @@ class ConnectionManager:
 
     async def connect(self, websocket: WebSocket, session_id: str, user_id: Optional[str] = None):
         """Connect a WebSocket to a session, optionally tracking by user_id."""
-        await websocket.accept()
+        # Note: websocket.accept() should already be called before this method
         
         if session_id not in self.active_connections:
             self.active_connections[session_id] = set()

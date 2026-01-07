@@ -37,6 +37,10 @@ interface ChatPanelProps {
     sessionId?: string;
     readOnly?: boolean;
     selectedAgentId?: string;
+    allowFileUpload?: boolean;
+    allowedFileTypes?: string[];
+    onFileSelect?: (file: File) => void;
+    isConnected?: boolean; // Allow external connection status override (for public share)
 }
 
 // Internal component that uses WebSocket context
@@ -53,6 +57,10 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     readOnly = false,
     sessionId,
     selectedAgentId,
+    allowFileUpload = false,
+    allowedFileTypes = [],
+    onFileSelect,
+    isConnected: externalIsConnected,
 }) => {
     const [input, setInput] = useState("");
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -63,7 +71,10 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     // Only use WebSocket if explicitly enabled and context is available
     const shouldUseWebSocket = useWebSocket && wsContext !== null;
     const wsMessages = shouldUseWebSocket && wsContext ? wsContext.messages : [];
-    const wsIsConnected = shouldUseWebSocket && wsContext ? wsContext.isConnected : false;
+    // Use external isConnected if provided (for public share), otherwise use WebSocket context
+    const wsIsConnected = externalIsConnected !== undefined 
+        ? externalIsConnected 
+        : (shouldUseWebSocket && wsContext ? wsContext.isConnected : false);
     const wsProcessingStatus = shouldUseWebSocket && wsContext ? wsContext.processingStatus : null;
     // Use WebSocket sessionId if available, otherwise fall back to prop
     const effectiveSessionId = shouldUseWebSocket && wsContext?.sessionId ? wsContext.sessionId : sessionId;
@@ -283,6 +294,9 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             </div>
 
             <MessageInput
+                allowFileUpload={allowFileUpload}
+                allowedFileTypes={allowedFileTypes}
+                onFileSelect={onFileSelect}
                 input={input}
                 setInput={setInput}
                 onSend={handleSend}

@@ -13,29 +13,47 @@ from ..connection_manager import manager
 
 logger = logging.getLogger(__name__)
 
-# Import ResearchAgent with proper path resolution
-# Try installed package first, then fallback to direct import with sys.path manipulation
-try:
-    # First try: If services are installed as editable packages
-    from services.agents.src.agents.research_agent import ResearchAgent
-    logger.debug("Imported ResearchAgent from installed package")
-except ImportError:
+# Lazy import function for ResearchAgent to avoid dependency issues at module load time
+# Use a sentinel to track if we've already tried and failed
+_ResearchAgent_import_failed = False
+
+def _lazy_import_research_agent():
+    """Lazy import ResearchAgent - only import when needed."""
+    global ResearchAgent, _ResearchAgent_import_failed
+    
+    # If already imported successfully, return early
+    if ResearchAgent is not None:
+        return
+    
+    # If we've already tried and failed, don't try again
+    if _ResearchAgent_import_failed:
+        return
+    
     try:
-        # Second try: Direct import (if running from workspace root)
-        from agents.src.agents.research_agent import ResearchAgent
-        logger.debug("Imported ResearchAgent via direct import")
-    except ImportError:
-        # Third try: Add project root to path and import
-        project_root = Path(__file__).parent.parent.parent.parent.parent
-        if str(project_root) not in sys.path:
-            sys.path.insert(0, str(project_root))
+        # First try: If services are installed as editable packages
+        from services.agents.src.agents.research_agent import ResearchAgent
+        logger.debug("Imported ResearchAgent from installed package")
+    except (ImportError, AttributeError) as e:
         try:
-            from services.agents.src.agents.research_agent import ResearchAgent
-            logger.info(f"Imported ResearchAgent by adding project root to path: {project_root}")
-        except ImportError as e:
-            logger.error(f"Failed to import ResearchAgent: {e}")
-            logger.warning("ResearchAgent not available. Using demo responses.")
-            ResearchAgent = None
+            # Second try: Direct import (if running from workspace root)
+            from agents.src.agents.research_agent import ResearchAgent
+            logger.debug("Imported ResearchAgent via direct import")
+        except (ImportError, AttributeError):
+            # Third try: Add project root to path and import
+            project_root = Path(__file__).parent.parent.parent.parent.parent
+            if str(project_root) not in sys.path:
+                sys.path.insert(0, str(project_root))
+            try:
+                from services.agents.src.agents.research_agent import ResearchAgent
+                logger.info(f"Imported ResearchAgent by adding project root to path: {project_root}")
+            except (ImportError, AttributeError) as e:
+                logger.error(f"Failed to import ResearchAgent: {e}")
+                logger.warning("ResearchAgent not available. Using demo responses.")
+                ResearchAgent = None
+                _ResearchAgent_import_failed = True
+
+# Initialize as None - will be imported lazily when needed
+ResearchAgent = None
 
 
 async def process_research_message(message: ChatMessage, research_params: Optional[dict] = None, agent_id: Optional[str] = None) -> ChatResponse:
@@ -52,6 +70,9 @@ async def process_research_message(message: ChatMessage, research_params: Option
     logger.info(f"Processing research message for session {message.session_id}")
     
     try:
+        # Lazy import ResearchAgent only when needed
+        _lazy_import_research_agent()
+        
         if ResearchAgent is None:
             return _get_demo_response(message)
         
