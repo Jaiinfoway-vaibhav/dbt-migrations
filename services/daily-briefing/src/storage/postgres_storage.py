@@ -9,6 +9,13 @@ import asyncpg
 logger = logging.getLogger(__name__)
 
 
+def serialize_for_json(obj):
+    """Convert datetime/date objects to ISO format strings for JSON serialization."""
+    if isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
+
+
 class PostgresStorage:
     """PostgreSQL storage handler."""
 
@@ -106,8 +113,8 @@ class PostgresStorage:
                             activity["source"],
                             activity["activity_type"],
                             activity.get("category"),
-                            json.dumps(activity["data"]),
-                            json.dumps(activity.get("entities", {})),
+                            json.dumps(activity["data"], default=serialize_for_json),
+                            json.dumps(activity.get("entities", {}), default=serialize_for_json),
                             activity["timestamp"],
                             activity.get("priority", "normal"),
                             activity.get("sentiment", "neutral"),
@@ -251,9 +258,9 @@ class PostgresStorage:
                 briefing_date,
                 time_range_start,
                 time_range_end,
-                json.dumps(summary),
-                json.dumps(data_snapshot),
-                json.dumps(insights or {}),
+                json.dumps(summary, default=serialize_for_json),
+                json.dumps(data_snapshot, default=serialize_for_json),
+                json.dumps(insights or {}, default=serialize_for_json),
             )
 
         logger.info(f"Created/updated daily briefing {briefing_id} for {user_id} on {briefing_date}")
@@ -531,7 +538,7 @@ class PostgresStorage:
                 title,
                 description,
                 recommendation,
-                json.dumps(evidence),
+                json.dumps(evidence, default=serialize_for_json),
             )
 
         return str(db_insight_id)
