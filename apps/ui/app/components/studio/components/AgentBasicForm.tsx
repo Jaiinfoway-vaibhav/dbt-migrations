@@ -341,7 +341,7 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                             </div>
                             {allowedFileTypes.length === 0 && (
                                 <p className="text-xs text-amber-600 mt-2">
-                                    ⚠️ No file types selected. Users won't be able to upload any files.
+                                    ⚠️ No file types selected. Users won&apos;t be able to upload any files.
                                 </p>
                             )}
                         </div>
@@ -392,14 +392,31 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                             </p>
                             <div className="space-y-2">
                                 {[
+                                    // Database
                                     { value: "execute_sql_query", label: "Execute SQL Query", category: "Database" },
-                                    { value: "send_email", label: "Send Email", category: "Communication" },
-                                    { value: "send_gmail_message", label: "Send Gmail Message", category: "Communication" },
+                                    
+                                    // Gmail/Email Tools
+                                    { value: "send_email", label: "Send Email (Gmail)", category: "Email" },
+                                    { value: "list_messages", label: "List Gmail Messages", category: "Email" },
+                                    { value: "get_message", label: "Get Gmail Message", category: "Email" },
+                                    { value: "search_emails", label: "Search Emails", category: "Email" },
+                                    
+                                    // ClickUp Tools
+                                    { value: "create_task", label: "Create ClickUp Task", category: "ClickUp" },
+                                    { value: "update_task", label: "Update ClickUp Task", category: "ClickUp" },
+                                    { value: "delete_task", label: "Delete ClickUp Task", category: "ClickUp" },
+                                    { value: "list_workspaces", label: "List ClickUp Workspaces", category: "ClickUp" },
+                                    { value: "list_spaces", label: "List ClickUp Spaces", category: "ClickUp" },
+                                    
+                                    // GitHub Tools
+                                    { value: "list_repositories", label: "List GitHub Repositories", category: "GitHub" },
+                                    { value: "create_repository", label: "Create GitHub Repository", category: "GitHub" },
+                                    { value: "create_issue", label: "Create GitHub Issue", category: "GitHub" },
+                                    { value: "create_pull_request", label: "Create Pull Request", category: "GitHub" },
+                                    
+                                    // Filesystem
                                     { value: "delete_file", label: "Delete File", category: "Filesystem" },
                                     { value: "write_file", label: "Write File", category: "Filesystem" },
-                                    { value: "create_task", label: "Create Task", category: "Productivity" },
-                                    { value: "update_task", label: "Update Task", category: "Productivity" },
-                                    { value: "delete_task", label: "Delete Task", category: "Productivity" },
                                 ].map((tool) => (
                                     <label key={tool.value} className="flex items-center gap-2 cursor-pointer">
                                         <input
