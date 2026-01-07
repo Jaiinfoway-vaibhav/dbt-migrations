@@ -26,6 +26,7 @@ import {
   X,
   Database,
   BarChart3,
+  Network,
 } from "lucide-react";
 import { SmartActivityCard } from "./SmartActivityCard";
 import { EmailComposer } from "./EmailComposer";
@@ -36,6 +37,7 @@ import { SyntheticDataPanel } from "./SyntheticDataPanel";
 import { ShareDocumentModal } from "./ShareDocumentModal";
 import { MeetingSchedulerModal } from "./MeetingSchedulerModal";
 import { CalendarView } from "./CalendarView";
+import { KnowledgeGraph } from "./KnowledgeGraph";
 import { CheckSquare, LayoutDashboard, FileText as FileTextIcon, TrendingUp as TrendingUpIcon } from "lucide-react";
 import { DataChat } from "./DataChat";
 
@@ -57,6 +59,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
   const [showShareModal, setShowShareModal] = useState(false);
   const [showMeetingScheduler, setShowMeetingScheduler] = useState(false);
   const [showCalendarView, setShowCalendarView] = useState(false);
+  const [showKnowledgeGraph, setShowKnowledgeGraph] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<any>(null);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -956,7 +959,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
           </div>
 
           {/* Action Buttons */}
-          <div className="grid grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-6">
             <button
               onClick={handlePlanMyDay}
               disabled={planning || loading}
@@ -1001,6 +1004,13 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
             >
               <MessageSquare className="w-5 h-5" />
               {showChat ? 'Hide Chat' : 'Chat'}
+            </button>
+            <button
+              onClick={() => setShowKnowledgeGraph(true)}
+              className="px-4 py-3 bg-gradient-to-r from-purple-500 to-blue-600 text-white font-medium rounded-xl hover:from-purple-600 hover:to-blue-700 transition-all flex items-center justify-center gap-2 shadow-lg"
+            >
+              <Network className="w-5 h-5" />
+              Knowledge Graph
             </button>
           </div>
 
@@ -1709,6 +1719,14 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
         <CalendarView
           userId={userId}
           onClose={() => setShowCalendarView(false)}
+        />
+      )}
+
+      {/* Knowledge Graph Modal */}
+      {showKnowledgeGraph && (
+        <KnowledgeGraph
+          activities={activities}
+          onClose={() => setShowKnowledgeGraph(false)}
         />
       )}
     </div>

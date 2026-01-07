@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 import httpx
 import os
+import asyncio
 
 app = FastAPI(title="Email Sender Service")
 
@@ -23,6 +24,9 @@ app.add_middleware(
 
 # MCP Gateway URL
 MCP_GATEWAY_URL = os.getenv("MCP_GATEWAY_URL", "http://localhost:8003")
+
+# Mock mode for synthetic data testing (no actual MCP calls)
+MOCK_MODE = os.getenv("MOCK_MODE", "true").lower() == "true"
 
 # ============================================================================
 # Models
@@ -44,7 +48,30 @@ class SendEmailRequest(BaseModel):
 
 @app.post("/api/email/send")
 async def send_email(request: SendEmailRequest):
-    """Send email via Gmail or Zoho"""
+    """Send email via Gmail or Zoho (or mock for synthetic data testing)"""
+
+    # Mock mode - simulate successful email sending without actual MCP calls
+    if MOCK_MODE:
+        import time
+        import random
+
+        # Simulate network delay
+        await asyncio.sleep(random.uniform(0.3, 0.8))
+
+        return {
+            "success": True,
+            "message": f"✅ Email sent successfully via {request.source} (Mock Mode)",
+            "data": {
+                "message_id": f"mock_{int(time.time())}_{random.randint(1000, 9999)}",
+                "to": request.to,
+                "subject": request.subject,
+                "sent_at": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "mock": True,
+                "note": "Email simulated - MCP servers not required in mock mode"
+            }
+        }
+
+    # Real mode - call MCP Gateway
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             if request.source == "gmail":
