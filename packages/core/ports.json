@@ -11,7 +11,8 @@
     "email-sender": 8010,
     "message-sender": 8011,
     "task-updater": 8012,
-    "meeting-scheduler": 8013
+    "meeting-scheduler": 8013,
+    "knowledge-graph": 8020
   },
   "apps": {
     "ui": 3001,

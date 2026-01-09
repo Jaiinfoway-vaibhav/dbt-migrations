@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime, timedelta, date
 from typing import Optional
 import logging
+import httpx
 
 from .config import settings
 from .storage import PostgresStorage
@@ -35,6 +36,47 @@ app.add_middleware(
 
 # Initialize storage with config for knowledge graph
 storage = PostgresStorage(settings.database_url, config=settings)
+
+# Knowledge Graph Service URL
+KNOWLEDGE_GRAPH_URL = "http://localhost:8020"
+
+
+async def ingest_to_knowledge_graph(user_id: str, activities: list) -> dict:
+    """
+    Ingest activities into knowledge graph service.
+
+    This sends normalized activities to the Neo4j knowledge graph
+    to build relationships and enable intelligence queries.
+    """
+    if not activities:
+        logger.info("No activities to ingest into knowledge graph")
+        return {"success": False, "message": "No activities"}
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{KNOWLEDGE_GRAPH_URL}/api/graph/ingest",
+                json={
+                    "user_id": user_id,
+                    "activities": activities
+                }
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                logger.info(f"✓ Knowledge graph ingestion successful: {result.get('message')}")
+                logger.info(f"  Stats: {result.get('stats')}")
+                return result
+            else:
+                logger.error(f"Knowledge graph ingestion failed: {response.status_code} - {response.text}")
+                return {"success": False, "message": f"HTTP {response.status_code}"}
+
+    except httpx.ConnectError:
+        logger.warning("⚠ Knowledge graph service not available (connection refused)")
+        return {"success": False, "message": "Service unavailable"}
+    except Exception as e:
+        logger.error(f"Error ingesting to knowledge graph: {str(e)}")
+        return {"success": False, "message": str(e)}
 
 
 @app.on_event("startup")
@@ -122,6 +164,14 @@ async def generate_daily_briefing(
         if activities:
             count = await storage.store_activities(user_id, activities)
             logger.info(f"Stored {count} activities in database")
+
+            # Ingest into knowledge graph for intelligence queries
+            logger.info("📊 Ingesting activities into knowledge graph...")
+            graph_result = await ingest_to_knowledge_graph(user_id, activities)
+            if graph_result.get("success"):
+                logger.info("✓ Knowledge graph ingestion complete")
+            else:
+                logger.warning(f"⚠ Knowledge graph ingestion incomplete: {graph_result.get('message')}")
         else:
             count = 0
             logger.warning(f"No activities found for user {user_id}")
@@ -609,6 +659,14 @@ async def generate_synthetic_activities(
         if activities:
             count = await storage.store_activities(user_id, activities)
             logger.info(f"Generated and stored {count} synthetic activities")
+
+            # Ingest into knowledge graph
+            logger.info("📊 Ingesting synthetic activities into knowledge graph...")
+            graph_result = await ingest_to_knowledge_graph(user_id, activities)
+            if graph_result.get("success"):
+                logger.info("✓ Knowledge graph ingestion complete")
+            else:
+                logger.warning(f"⚠ Knowledge graph ingestion incomplete: {graph_result.get('message')}")
         else:
             count = 0
 
@@ -746,6 +804,158 @@ async def snooze_activity(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to snooze activity: {str(e)}"
+        )
+
+
+@app.post("/api/brief/ic")
+async def get_ic_brief(
+    user_id: str = Query(..., description="User ID from Clerk")
+):
+    """
+    Get daily intelligence brief for Individual Contributor.
+
+    Returns prioritized tasks, dependencies, and collaboration network
+    from the knowledge graph.
+
+    Args:
+        user_id: User ID (email) from Clerk authentication
+
+    Returns:
+        IC brief with priorities, dependencies, and collaborators
+    """
+    try:
+        logger.info(f"Fetching IC brief for user {user_id}")
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{KNOWLEDGE_GRAPH_URL}/api/brief/ic",
+                json={"user_id": user_id}
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                logger.info(f"Retrieved IC brief for {user_id}")
+                return result
+            else:
+                logger.error(f"Failed to fetch IC brief: {response.status_code}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Knowledge graph service error: {response.text}"
+                )
+
+    except httpx.ConnectError:
+        logger.warning("Knowledge graph service not available")
+        raise HTTPException(
+            status_code=503,
+            detail="Knowledge graph service unavailable"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching IC brief: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch IC brief: {str(e)}"
+        )
+
+
+@app.post("/api/brief/manager")
+async def get_manager_brief(
+    user_id: str = Query(..., description="User ID from Clerk"),
+    team_id: str = Query(..., description="Team ID")
+):
+    """
+    Get daily intelligence brief for Manager.
+
+    Returns team capacity issues, blocked work, and project health
+    from the knowledge graph.
+
+    Args:
+        user_id: User ID from Clerk authentication
+        team_id: Team identifier
+
+    Returns:
+        Manager brief with team insights
+    """
+    try:
+        logger.info(f"Fetching Manager brief for user {user_id}, team {team_id}")
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(
+                f"{KNOWLEDGE_GRAPH_URL}/api/brief/manager",
+                json={"user_id": user_id, "team_id": team_id}
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                logger.info(f"Retrieved Manager brief for {user_id}")
+                return result
+            else:
+                logger.error(f"Failed to fetch Manager brief: {response.status_code}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Knowledge graph service error: {response.text}"
+                )
+
+    except httpx.ConnectError:
+        logger.warning("Knowledge graph service not available")
+        raise HTTPException(
+            status_code=503,
+            detail="Knowledge graph service unavailable"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching Manager brief: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch Manager brief: {str(e)}"
+        )
+
+
+@app.get("/api/brief/leadership")
+async def get_leadership_brief():
+    """
+    Get daily intelligence brief for Leadership (CTO/CEO).
+
+    Returns portfolio health, cross-project dependencies, and bottlenecks
+    from the knowledge graph.
+
+    Returns:
+        Leadership brief with organizational insights
+    """
+    try:
+        logger.info("Fetching Leadership brief")
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                f"{KNOWLEDGE_GRAPH_URL}/api/brief/leadership"
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                logger.info("Retrieved Leadership brief")
+                return result
+            else:
+                logger.error(f"Failed to fetch Leadership brief: {response.status_code}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Knowledge graph service error: {response.text}"
+                )
+
+    except httpx.ConnectError:
+        logger.warning("Knowledge graph service not available")
+        raise HTTPException(
+            status_code=503,
+            detail="Knowledge graph service unavailable"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching Leadership brief: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to fetch Leadership brief: {str(e)}"
         )
 
 
