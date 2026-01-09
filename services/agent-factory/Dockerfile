@@ -2,6 +2,11 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# Copy packages, services, and mcp-servers folders
+COPY packages ./packages
+COPY services ./services
+
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

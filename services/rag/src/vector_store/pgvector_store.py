@@ -58,6 +58,7 @@ def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
 def get_pgvector_settings():
     """Get PostgreSQL pgvector settings from environment."""
     from dotenv import load_dotenv
+    from urllib.parse import urlparse
 
     # Try to load .env from project root
     project_root = Path(__file__).parent.parent.parent.parent.parent
@@ -65,9 +66,25 @@ def get_pgvector_settings():
     if env_path.exists():
         load_dotenv(env_path)
 
+    # Check DATABASE_URL first (highest priority)
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        # Parse DATABASE_URL: postgresql://user:password@host:port/database
+        parsed = urlparse(database_url)
+        return {
+            "host": parsed.hostname or "localhost",
+            "port": parsed.port or 5432,
+            "database": parsed.path.lstrip("/") or "intellibooks",
+            "user": parsed.username or "admin",
+            "password": parsed.password or "devpassword123",
+            "collection": os.getenv("PGVECTOR_COLLECTION", "intellibooks_knowledge"),
+            "embedding_dim": int(os.getenv("EMBEDDING_DIM", "384")),
+        }
+
+    # Fallback to individual environment variables
     return {
         "host": os.getenv("POSTGRES_HOST", "localhost"),
-        "port": int(os.getenv("POSTGRES_PORT", "5433")),
+        "port": int(os.getenv("POSTGRES_PORT", "5432")),
         "database": os.getenv("POSTGRES_DB", "intellibooks"),
         "user": os.getenv("POSTGRES_USER", "admin"),
         "password": os.getenv("POSTGRES_PASSWORD", "devpassword123"),

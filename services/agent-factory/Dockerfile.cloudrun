@@ -9,12 +9,24 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
-COPY requirements.txt .
+# Copy packages, services, and mcp-servers folders
+COPY packages ./packages
+COPY services ./services
+
+
+# Copy agents service (agent-factory imports from services.agents)
+COPY services/agents/src ./services/agents/src
+RUN touch ./services/__init__.py ./services/agents/__init__.py
+
+# Copy requirements.txt first (for better layer caching)
+COPY services/agent-factory/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy source code
-COPY src/ ./src/
+# Copy intellibooks_db module (shared database module)
+COPY services/intellibooks_db ./intellibooks_db
+
+# Copy source code (changes frequently, so copy last for better caching)
+COPY services/agent-factory/src/ ./src/
 
 # Set Python path
 ENV PYTHONPATH=/app
