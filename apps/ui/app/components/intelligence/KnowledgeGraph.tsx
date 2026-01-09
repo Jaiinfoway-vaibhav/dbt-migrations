@@ -2,7 +2,7 @@
 
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Users, Briefcase, FileText, Hash, TrendingUp, Network } from "lucide-react";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 
 interface KnowledgeGraphProps {
   activities: any[];
@@ -35,24 +35,42 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
   }, [activities]);
 
   const buildGraph = () => {
+    // Validate activities is an array
+    if (!Array.isArray(activities) || activities.length === 0) {
+      setNodes([]);
+      setConnections([]);
+      return;
+    }
+
     // Extract entities from activities
     const entityMap = new Map<string, EntityNode>();
     const connectionMap = new Map<string, EntityConnection>();
 
     activities.forEach((activity) => {
+      // Handle both nested and flat entity structures
       const entities = activity.entities || {};
-      const activityId = activity.activity_id;
+      const data = activity.data || {};
+      const activityId = activity.activity_id || activity.id;
 
-      // Process people
-      (entities.people || []).forEach((person: string) => {
-        if (!person || person.trim() === "") return;
+      // Debug: Log first activity to see structure
+      if (activities.indexOf(activity) === 0) {
+        console.log('Activity structure:', activity);
+        console.log('Entities:', entities);
+        console.log('Data:', data);
+      }
 
-        const personId = `person_${person}`;
+      // Process people (handle both string arrays and object arrays)
+      (entities.people || []).forEach((person: any) => {
+        // Handle both string and object formats
+        const personName = typeof person === 'string' ? person : (person?.name || person?.email || '');
+        if (!personName || personName.trim() === "") return;
+
+        const personId = `person_${personName}`;
         if (!entityMap.has(personId)) {
           entityMap.set(personId, {
             id: personId,
             type: "person",
-            label: person,
+            label: personName,
             connections: 0,
             activities: [],
           });
@@ -60,16 +78,17 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
         entityMap.get(personId)!.activities.push(activityId);
       });
 
-      // Process projects
-      (entities.projects || []).forEach((project: string) => {
-        if (!project || project.trim() === "") return;
+      // Process projects (handle both string arrays and object arrays)
+      (entities.projects || []).forEach((project: any) => {
+        const projectName = typeof project === 'string' ? project : (project?.name || '');
+        if (!projectName || projectName.trim() === "") return;
 
-        const projectId = `project_${project}`;
+        const projectId = `project_${projectName}`;
         if (!entityMap.has(projectId)) {
           entityMap.set(projectId, {
             id: projectId,
             type: "project",
-            label: project,
+            label: projectName,
             connections: 0,
             activities: [],
           });
@@ -77,16 +96,17 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
         entityMap.get(projectId)!.activities.push(activityId);
       });
 
-      // Process documents
-      (entities.documents || []).forEach((doc: string) => {
-        if (!doc || doc.trim() === "") return;
+      // Process documents (handle both string arrays and object arrays)
+      (entities.documents || []).forEach((doc: any) => {
+        const docName = typeof doc === 'string' ? doc : (doc?.name || doc?.id || '');
+        if (!docName || docName.trim() === "") return;
 
-        const docId = `document_${doc}`;
+        const docId = `document_${docName}`;
         if (!entityMap.has(docId)) {
           entityMap.set(docId, {
             id: docId,
             type: "document",
-            label: doc.length > 30 ? doc.substring(0, 30) + "..." : doc,
+            label: docName.length > 30 ? docName.substring(0, 30) + "..." : docName,
             connections: 0,
             activities: [],
           });
@@ -94,16 +114,17 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
         entityMap.get(docId)!.activities.push(activityId);
       });
 
-      // Process topics
-      (entities.topics || []).forEach((topic: string) => {
-        if (!topic || topic.trim() === "") return;
+      // Process topics (handle both string arrays and object arrays)
+      (entities.topics || []).forEach((topic: any) => {
+        const topicName = typeof topic === 'string' ? topic : (topic?.name || '');
+        if (!topicName || topicName.trim() === "") return;
 
-        const topicId = `topic_${topic}`;
+        const topicId = `topic_${topicName}`;
         if (!entityMap.has(topicId)) {
           entityMap.set(topicId, {
             id: topicId,
             type: "topic",
-            label: topic,
+            label: topicName,
             connections: 0,
             activities: [],
           });
@@ -113,10 +134,22 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
 
       // Create connections between entities in the same activity
       const activityEntities = [
-        ...(entities.people || []).map((p: string) => `person_${p}`),
-        ...(entities.projects || []).map((p: string) => `project_${p}`),
-        ...(entities.documents || []).map((d: string) => `document_${d}`),
-        ...(entities.topics || []).map((t: string) => `topic_${t}`),
+        ...(entities.people || []).map((p: any) => {
+          const name = typeof p === 'string' ? p : (p?.name || p?.email || '');
+          return `person_${name}`;
+        }),
+        ...(entities.projects || []).map((p: any) => {
+          const name = typeof p === 'string' ? p : (p?.name || '');
+          return `project_${name}`;
+        }),
+        ...(entities.documents || []).map((d: any) => {
+          const name = typeof d === 'string' ? d : (d?.name || d?.id || '');
+          return `document_${name}`;
+        }),
+        ...(entities.topics || []).map((t: any) => {
+          const name = typeof t === 'string' ? t : (t?.name || '');
+          return `topic_${name}`;
+        }),
       ].filter((e) => e.split("_")[1] && e.split("_")[1].trim() !== "");
 
       for (let i = 0; i < activityEntities.length; i++) {
@@ -266,16 +299,25 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
 
           {/* Graph Content */}
           <div className="p-6 overflow-y-auto max-h-[calc(90vh-300px)]">
-            <div className="mb-6">
-              <div className="flex items-center gap-2 mb-4">
-                <TrendingUp className="w-5 h-5 text-yellow-400" />
-                <h3 className="text-lg font-semibold text-white">
-                  Top Connected Entities
-                </h3>
+            {nodes.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center">
+                <Network className="w-16 h-16 text-gray-600 mb-4" />
+                <h3 className="text-xl font-semibold text-white mb-2">No Data Available</h3>
+                <p className="text-gray-400 max-w-md">
+                  Generate synthetic data from the "My Day" dashboard to populate the knowledge graph with entities and relationships.
+                </p>
               </div>
+            ) : (
+              <div className="mb-6">
+                <div className="flex items-center gap-2 mb-4">
+                  <TrendingUp className="w-5 h-5 text-yellow-400" />
+                  <h3 className="text-lg font-semibold text-white">
+                    Top Connected Entities
+                  </h3>
+                </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {topNodes.map((node) => (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {topNodes.map((node) => (
                   <motion.div
                     key={node.id}
                     whileHover={{ scale: 1.02 }}
@@ -336,12 +378,14 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
                       />
                     </div>
                   </motion.div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Insights */}
-            <div className="mt-6 p-4 bg-gradient-to-br from-blue-500/10 to-purple-500/10 border border-blue-500/20 rounded-xl">
+            {/* Insights - Only show when there's data */}
+            {nodes.length > 0 && (
+              <div className="mt-6 p-4 bg-gradient-to-br from-blue-500/10 to-purple-500/10 border border-blue-500/20 rounded-xl">
               <h3 className="text-lg font-semibold text-white mb-3">
                 Knowledge Graph Insights
               </h3>
@@ -368,7 +412,8 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
                   networks, and frequently referenced topics across your work.
                 </p>
               </div>
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Selected Node Detail */}

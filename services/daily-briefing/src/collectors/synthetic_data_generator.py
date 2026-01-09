@@ -294,7 +294,7 @@ Example format: ["Message 1", "Message 2", ...]"""
         return random.sample(reactions, k=random.randint(1, 3))
 
     async def generate_tasks(self, count: int, hours: int = 168) -> List[Dict]:
-        """Generate synthetic ClickUp/project management tasks using LLM."""
+        """Generate synthetic ClickUp/project management tasks using LLM with dependencies."""
         tasks = []
         now = datetime.now()
 
@@ -347,6 +347,9 @@ Example format: ["Task title 1", "Task title 2", ...]"""
             # Future due date
             due_date = (now + timedelta(days=random.randint(1, 30))).isoformat() if random.random() < 0.7 else None
 
+            # Estimated effort (hours)
+            estimated_effort = random.choice([2, 4, 8, 16, 24, 40])
+
             task = {
                 "id": f"TASK-{random.randint(1000, 9999)}",
                 "source": "clickup",
@@ -355,13 +358,31 @@ Example format: ["Task title 1", "Task title 2", ...]"""
                 "title": title,
                 "status": status,
                 "priority": priority,
-                "assignee": assignee["name"] if assignee else None,
+                "assignee": assignee if assignee else None,  # Store full dict
+                "assignee_email": assignee["email"] if assignee else None,
                 "project": project["name"],
                 "sprint": f"Sprint {random.randint(1, 10)}" if random.random() < 0.6 else None,
                 "due_date": due_date,
+                "estimated_effort": estimated_effort,
                 "description": f"Implement {title.lower()} as part of {project['name']}",
+                # Add dependencies (will be populated in post-processing)
+                "blocks": [],
+                "depends_on": [],
             }
             tasks.append(task)
+
+        # Create some blocking relationships (20% of tasks block others)
+        for i in range(len(tasks)):
+            if random.random() < 0.2 and i < len(tasks) - 1:
+                # This task blocks 1-2 future tasks
+                num_blocked = random.randint(1, min(2, len(tasks) - i - 1))
+                blocked_indices = random.sample(range(i + 1, len(tasks)), num_blocked)
+                for j in blocked_indices:
+                    tasks[i]["blocks"].append(tasks[j]["id"])
+                    tasks[j]["depends_on"].append(tasks[i]["id"])
+                    # If a task is blocked, set its status to blocked
+                    if tasks[i]["status"] in ["todo", "in_progress"] and random.random() < 0.5:
+                        tasks[j]["status"] = "blocked"
 
         return tasks
 
@@ -452,7 +473,7 @@ Example format: [{{"title": "Meeting title", "agenda": "Agenda text"}}, ...]"""
 
             participants = random.sample(self.team_members, k=random.randint(2, 5))
             if client:
-                participants.append({"name": client["contact"], "email": f"{client['contact'].lower().replace(' ', '.')}@{client['name'].lower().replace(' ', '')}.com"})
+                participants.append({"name": client["contact"], "email": f"{client['contact'].lower().replace(' ', '.')}@{client['name'].lower().replace(' ', '')}.com", "role": "Client"})
 
             meeting = {
                 "id": str(random.randint(10000000000, 99999999999)),
@@ -462,7 +483,8 @@ Example format: [{{"title": "Meeting title", "agenda": "Agenda text"}}, ...]"""
                 "start_time": start_time.isoformat(),
                 "end_time": end_time.isoformat(),
                 "duration_minutes": duration,
-                "participants": [p["name"] for p in participants],
+                "participants": participants,  # Store full participant dicts
+                "participant_names": [p["name"] for p in participants],  # Also store names for compatibility
                 "recording_url": f"https://zoom.us/rec/{uuid.uuid4()}" if random.random() < 0.3 else None,
                 "agenda": meeting_info.get("agenda", f"Discuss {project['name']} progress"),
                 "project": project["name"],  # Add project for grouping
