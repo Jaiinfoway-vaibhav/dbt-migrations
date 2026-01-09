@@ -94,7 +94,7 @@ export default function DashboardPage() {
                 <div className="min-w-0 flex-1 sm:flex-none">
                   <h1 className="text-base sm:text-lg md:text-3xl font-bold bg-gradient-to-r from-indigo-600 to-purple-600 bg-clip-text text-transparent truncate flex items-center gap-1.5 sm:gap-2">
                     <Brain className="w-5 h-5 sm:w-6 md:w-8 sm:h-6 md:h-8 text-indigo-600 shrink-0" />
-                    <span className="truncate">{activeView === 'analytics' ? 'Intelligence Dashboard</span>' : 'My Day'}</span>
+                    <span className="truncate">{activeView === 'analytics' ? 'Intelligence Dashboard' : 'My Day'}</span>
                   </h1>
                   <p className="text-[10px] sm:text-xs md:text-sm text-gray-600 mt-1 truncate hidden sm:block font-medium">
                     {activeView === 'analytics'
