@@ -40,6 +40,8 @@ import { CalendarView } from "./CalendarView";
 import { KnowledgeGraph } from "./KnowledgeGraph";
 import { CheckSquare, LayoutDashboard, FileText as FileTextIcon, TrendingUp as TrendingUpIcon } from "lucide-react";
 import { DataChat } from "./DataChat";
+import IntelligenceBrief from "./IntelligenceBrief";
+import RoleSelector, { UserRole } from "./RoleSelector";
 
 interface ActionableMyDayProps {
   userId: string;
@@ -60,6 +62,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
   const [showMeetingScheduler, setShowMeetingScheduler] = useState(false);
   const [showCalendarView, setShowCalendarView] = useState(false);
   const [showKnowledgeGraph, setShowKnowledgeGraph] = useState(false);
+  const [showIntelligenceBrief, setShowIntelligenceBrief] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<any>(null);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -68,6 +71,8 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
   const [prioritizing, setPrioritizing] = useState(false);
   const [groupByProject, setGroupByProject] = useState(false);
   const [projects, setProjects] = useState<Record<string, any[]>>({});
+  const [userRole, setUserRole] = useState<UserRole>('IC');
+  const [teamId, setTeamId] = useState<string>('team_engineering');
 
   useEffect(() => {
     fetchIntelligence();
@@ -1012,6 +1017,13 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
               <Network className="w-5 h-5" />
               Knowledge Graph
             </button>
+            <button
+              onClick={() => setShowIntelligenceBrief(true)}
+              className="px-4 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-medium rounded-xl hover:from-blue-700 hover:to-indigo-700 transition-all flex items-center justify-center gap-2 shadow-lg"
+            >
+              <Brain className="w-5 h-5" />
+              Intelligence
+            </button>
           </div>
 
           {/* Project Grouping Toggle */}
@@ -1725,9 +1737,47 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
       {/* Knowledge Graph Modal */}
       {showKnowledgeGraph && (
         <KnowledgeGraph
-          activities={activities}
+          activities={allActivities}
           onClose={() => setShowKnowledgeGraph(false)}
         />
+      )}
+
+      {/* Intelligence Brief Modal */}
+      {showIntelligenceBrief && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-6">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="sticky top-0 bg-gradient-to-r from-blue-600 to-indigo-600 text-white p-6 rounded-t-2xl flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Brain className="w-8 h-8" />
+                <div>
+                  <h2 className="text-2xl font-bold">Work Intelligence</h2>
+                  <p className="text-blue-100 text-sm">Graph-powered insights and priorities</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setShowIntelligenceBrief(false)}
+                className="p-2 hover:bg-white/20 rounded-lg transition-colors"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+
+            <div className="p-6">
+              <RoleSelector
+                currentRole={userRole}
+                onRoleChange={setUserRole}
+                teamId={teamId}
+                onTeamIdChange={setTeamId}
+              />
+
+              <IntelligenceBrief
+                userId={userId}
+                role={userRole}
+                teamId={teamId}
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -43,6 +43,11 @@ class EntityExtractor:
             # Build text content based on activity type
             text_content = self._build_text_for_extraction(activity)
 
+            # Skip if content is empty (return empty entities)
+            if not text_content or not text_content.strip():
+                logger.warning(f"Empty content for activity {activity.get('id')}, skipping entity extraction")
+                return self._empty_entities()
+
             # Call Claude to extract entities
             prompt = f"""Extract structured entities from this work communication:
 
@@ -143,30 +148,66 @@ Body Preview: {data.get('body_preview', '')[:500]}
 """
 
         elif activity_type == "message":
+            # Handle both nested and flat data structures
+            user_name = ""
+            if isinstance(data.get('user'), dict):
+                user_name = data.get('user', {}).get('name', '')
+            elif isinstance(data.get('sender'), str):
+                user_name = data.get('sender', '')
+
+            message_text = data.get('text', '') or data.get('content', '')
+            channel = data.get('channel', '')
+            mentions = data.get('mentions', [])
+
+            # Skip if message is empty
+            if not message_text.strip() and not user_name.strip():
+                return ""
+
             return f"""
 Type: Slack/Chat Message
-Channel: {data.get('channel', '')}
-User: {data.get('user', {}).get('name', '')}
-Message: {data.get('text', '')}
-Mentions: {', '.join(data.get('mentions', []))}
+Channel: {channel}
+User: {user_name}
+Message: {message_text}
+Mentions: {', '.join(mentions) if isinstance(mentions, list) else ''}
 """
 
         elif activity_type == "task":
+            # Handle both nested and flat data structures
+            project_name = ""
+            if isinstance(data.get('project'), dict):
+                project_name = data.get('project', {}).get('name', '')
+            elif isinstance(data.get('project'), str):
+                project_name = data.get('project', '')
+
+            assignee_name = ""
+            assignee_email = ""
+            if isinstance(data.get('assignee'), dict):
+                assignee_name = data.get('assignee', {}).get('name', '')
+                assignee_email = data.get('assignee', {}).get('email', '')
+            elif isinstance(data.get('assignee'), str):
+                assignee_name = data.get('assignee', '')
+
             return f"""
 Type: Task
 Title: {data.get('title', '')}
-Project: {data.get('project', {}).get('name', '')}
-Assignee: {data.get('assignee', {}).get('name', '')} <{data.get('assignee', {}).get('email', '')}>
+Project: {project_name}
+Assignee: {assignee_name} {f'<{assignee_email}>' if assignee_email else ''}
 Description: {data.get('description', '')[:500]}
 Status: {data.get('status', '')}
 Priority: {data.get('priority', '')}
 """
 
         elif activity_type == "meeting":
-            participants = ', '.join([
-                f"{p.get('name', '')} <{p.get('email', '')}>"
-                for p in data.get('participants', [])
-            ])
+            # Handle both list of dicts and list of strings for participants
+            participants_list = data.get('participants', [])
+            if participants_list and isinstance(participants_list[0], dict):
+                participants = ', '.join([
+                    f"{p.get('name', '')} <{p.get('email', '')}>"
+                    for p in participants_list
+                ])
+            else:
+                participants = ', '.join(participants_list) if isinstance(participants_list, list) else ''
+
             return f"""
 Type: Meeting
 Title: {data.get('title', '')}
