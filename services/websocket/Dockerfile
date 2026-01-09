@@ -10,6 +10,11 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Copy packages, services, and mcp-servers folders
+COPY packages ./packages
+COPY services ./services
+
+
 # Install Python dependencies from pyproject.toml
 COPY pyproject.toml .
 RUN pip install --no-cache-dir .
