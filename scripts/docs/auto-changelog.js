@@ -112,7 +112,7 @@ function analyzeChangedFiles(files) {
     if (file.includes('services/websocket/')) services.add('WebSocket');
     if (file.includes('services/mcp-gateway/')) services.add('MCP Gateway');
     if (file.includes('services/context-aggregator/')) services.add('Context Aggregator');
-    if (file.includes('services/agent-factory/')) services.add('Agent Factory');
+    if (file.includes('services/agent_factory/')) services.add('Agent Factory');
     if (file.includes('mcp-servers/')) services.add('MCP Servers');
     if (file.includes('docs/docusaurus/')) services.add('Documentation');
 

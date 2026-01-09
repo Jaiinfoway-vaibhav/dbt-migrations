@@ -16,7 +16,7 @@
     "dev:ws": "node scripts/run-python-service.js websocket",
     "dev:agents": "node scripts/run-python-service.js agents",
     "dev:rag": "node scripts/run-python-service.js rag",
-    "dev:agent-factory": "node scripts/run-python-service.js agent-factory",
+    "dev:agent_factory": "node scripts/run-python-service.js agent_factory",
     "dev:email-sender": "node scripts/run-python-service.js email-sender",
     "dev:message-sender": "node scripts/run-python-service.js message-sender",
     "dev:meeting-scheduler": "node scripts/run-python-service.js meeting-scheduler",

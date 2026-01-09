@@ -102,16 +102,16 @@ steps:
 
   # Build Agent Factory service
   - name: 'gcr.io/cloud-builders/docker'
-    id: 'build-agent-factory'
+    id: 'build-agent_factory'
     args:
       - 'build'
       - '-t'
-      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent-factory:${SHORT_SHA}'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent_factory:${SHORT_SHA}'
       - '-t'
-      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent-factory:latest'
+      - '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent_factory:latest'
       - '-f'
-      - 'services/agent-factory/Dockerfile.cloudrun'
-      - 'services/agent-factory'
+      - 'services/agent_factory/Dockerfile.cloudrun'
+      - 'services/agent_factory'
     waitFor: ['-']
 
   # Push all images to Artifact Registry
@@ -145,8 +145,8 @@ steps:
     waitFor: ['build-context-aggregator']
 
   - name: 'gcr.io/cloud-builders/docker'
-    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent-factory']
-    waitFor: ['build-agent-factory']
+    args: ['push', '--all-tags', '${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO_NAME}/agent_factory']
+    waitFor: ['build-agent_factory']
 
 # Substitutions
 substitutions:

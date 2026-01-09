@@ -10,6 +10,8 @@ interface Message {
   content: string;
   timestamp: Date;
   suggestedTools?: SelectedTool[];
+  clarificationQuestions?: string[];
+  needsClarification?: boolean;
 }
 
 interface AgentBuilderChatProps {
@@ -88,6 +90,19 @@ export default function AgentBuilderChat({
                   }`}
                 >
                   <p className="text-sm whitespace-pre-wrap">{message.content}</p>
+                  {message.needsClarification && message.clarificationQuestions && message.clarificationQuestions.length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-gray-200">
+                      <p className="text-xs font-medium text-indigo-700 mb-2">I need more information:</p>
+                      <div className="space-y-2">
+                        {message.clarificationQuestions.map((question, idx) => (
+                          <div key={idx} className="text-xs text-gray-700 bg-indigo-50 rounded-lg px-3 py-2 border border-indigo-100">
+                            {question}
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-xs text-gray-500 mt-2">Please provide more details so I can suggest the right tools for your agent.</p>
+                    </div>
+                  )}
                   {message.suggestedTools && message.suggestedTools.length > 0 && (
                     <div className="mt-3 pt-3 border-t border-gray-200">
                       <p className="text-xs font-medium text-gray-700 mb-2">Suggested Tools:</p>

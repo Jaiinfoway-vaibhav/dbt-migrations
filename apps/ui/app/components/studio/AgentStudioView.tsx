@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useAgents, useDeleteAgent } from "@/lib/hooks/use-agents";
 import { useUser } from "@clerk/nextjs";
-import type { AgentInfo } from "@/lib/api/agent-factory";
+import type { AgentInfo } from "@/lib/api/agent_factory";
 import EditAgentModal from "./EditAgentModal";
 import AgentFeaturesView from "./AgentFeaturesView";
 import { useAgentDocuments } from "@/lib/hooks/use-agent-documents";

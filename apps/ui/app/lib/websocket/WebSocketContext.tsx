@@ -4,6 +4,8 @@ import React, { createContext, useContext, useCallback, useState, useEffect } fr
 import { useWebSocket } from "./useWebSocket";
 import { WebSocketMessage, WebSocketStatus, WebSocketMessageType, WebSocketMessageRole } from "./types";
 import { Message } from "@/lib/chat/types";
+import ApprovalRequestModal from "@/components/studio/chat/ApprovalRequestModal";
+import { useUser } from "@clerk/nextjs";
 
 // Processing status for showing what the system is doing
 interface ProcessingStatus {
@@ -45,6 +47,17 @@ export function WebSocketProvider({
   const [sessionId, setSessionIdState] = useState<string | null>(initialSessionId || null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [processingStatus, setProcessingStatus] = useState<ProcessingStatus | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<{
+    approvalId: string;
+    agentId: string;
+    toolName: string;
+    toolArguments: Record<string, any>;
+    expiresAt: string;
+    timeoutSeconds: number;
+    metadata?: Record<string, any>;
+  } | null>(null);
+  const { user } = useUser();
+  const currentUserId = user?.id || userId || "";
 
   // Get WebSocket URL from environment or use default
   const getWebSocketUrl = useCallback((sessionId: string | null) => {
@@ -78,6 +91,25 @@ export function WebSocketProvider({
     // Notification messages are sent to all user connections, but should not trigger any session changes
     if (wsMessage.type === WebSocketMessageType.NOTIFICATION) {
       console.log(`[WebSocketContext] Ignoring notification message - should be handled by NotificationCenter only`);
+      return;
+    }
+    
+    // Handle approval requests immediately - they're sent to the user, not a specific session
+    if ((wsMessage.type as string) === "approval_request" && (wsMessage as any).approval_id) {
+      const approvalMsg = wsMessage as any;
+      console.log("[WebSocketContext] Received approval request:", approvalMsg);
+      
+      // Show modal with approval request (don't check session_id for approval requests)
+      setPendingApproval({
+        approvalId: approvalMsg.approval_id,
+        agentId: approvalMsg.agent_id,
+        toolName: approvalMsg.tool_name,
+        toolArguments: approvalMsg.tool_arguments || {},
+        expiresAt: approvalMsg.expires_at,
+        timeoutSeconds: approvalMsg.timeout_seconds || 300,
+        metadata: approvalMsg.metadata,
+      });
+      
       return;
     }
     
@@ -140,30 +172,6 @@ export function WebSocketProvider({
       return;
     }
 
-    // Handle approval request messages
-    if ((wsMessage.type as string) === "approval_request" && (wsMessage as any).approval_id) {
-      const approvalMsg = wsMessage as any;
-      setMessages((prev) => {
-        const approvalMessage: Message = {
-          id: `approval-${approvalMsg.approval_id}`,
-          role: "assistant",
-          content: `Action requires approval: ${approvalMsg.tool_name || "Unknown action"}`,
-          timestamp: approvalMsg.timestamp ? new Date(approvalMsg.timestamp) : new Date(),
-          metadata: { approval_request: true },
-          approvalRequest: {
-            approval_id: approvalMsg.approval_id,
-            agent_id: approvalMsg.agent_id,
-            tool_name: approvalMsg.tool_name,
-            tool_arguments: approvalMsg.tool_arguments || {},
-            expires_at: approvalMsg.expires_at,
-            timeout_seconds: approvalMsg.timeout_seconds || 300,
-            metadata: approvalMsg.metadata,
-          },
-        };
-        return [...prev, approvalMessage];
-      });
-      return;
-    }
 
     // Handle regular chat messages and research messages
     if ((wsMessage.type === WebSocketMessageType.MESSAGE || wsMessage.type === WebSocketMessageType.RESEARCH) && wsMessage.content) {
@@ -409,6 +417,53 @@ export function WebSocketProvider({
     }
   }, [sessionId, initialSessionId, setSessionId]);
 
+  // Handle approval/rejection
+  const handleApprove = useCallback(async (approvalId: string, reason?: string) => {
+    try {
+      const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+      const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+      const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/approve`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-User-Id": currentUserId,
+        },
+        body: JSON.stringify({ reason }),
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ detail: response.statusText }));
+        throw new Error(errorData.detail || `Failed to approve: ${response.statusText}`);
+      }
+      console.log(`[WebSocketContext] ✅ Approved action: ${approvalId}`);
+    } catch (error) {
+      console.error("[WebSocketContext] Failed to approve action:", error);
+      throw error;
+    }
+  }, [currentUserId]);
+
+  const handleReject = useCallback(async (approvalId: string, reason?: string) => {
+    try {
+      const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+      const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+      const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/reject`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-User-Id": currentUserId,
+        },
+        body: JSON.stringify({ reason }),
+      });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ detail: response.statusText }));
+        throw new Error(errorData.detail || `Failed to reject: ${response.statusText}`);
+      }
+      console.log(`[WebSocketContext] ❌ Rejected action: ${approvalId}`);
+    } catch (error) {
+      console.error("[WebSocketContext] Failed to reject action:", error);
+      throw error;
+    }
+  }, [currentUserId]);
+
   const value: WebSocketContextValue = {
     status,
     error,
@@ -422,7 +477,26 @@ export function WebSocketProvider({
     addMessage,
   };
 
-  return <WebSocketContext.Provider value={value}>{children}</WebSocketContext.Provider>;
+  return (
+    <WebSocketContext.Provider value={value}>
+      {children}
+      {/* Approval Request Modal */}
+      {pendingApproval && (
+        <ApprovalRequestModal
+          approvalId={pendingApproval.approvalId}
+          agentId={pendingApproval.agentId}
+          toolName={pendingApproval.toolName}
+          toolArguments={pendingApproval.toolArguments}
+          expiresAt={pendingApproval.expiresAt}
+          timeoutSeconds={pendingApproval.timeoutSeconds}
+          metadata={pendingApproval.metadata}
+          onApprove={handleApprove}
+          onReject={handleReject}
+          onClose={() => setPendingApproval(null)}
+        />
+      )}
+    </WebSocketContext.Provider>
+  );
 }
 
 export function useWebSocketContext() {

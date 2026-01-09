@@ -395,6 +395,13 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                                     // Database
                                     { value: "execute_sql_query", label: "Execute SQL Query", category: "Database" },
                                     
+                                    // Insurance Claim Tools (Custom)
+                                    { value: "process_claim", label: "Process Claim", category: "Insurance" },
+                                    { value: "record_claim_decision", label: "Record Claim Decision", category: "Insurance" },
+                                    { value: "query_pending_claims", label: "Query Pending Claims", category: "Insurance" },
+                                    { value: "search_snowflake_policy", label: "Search Snowflake Policy", category: "Insurance" },
+                                    { value: "extract_text_from_document", label: "Extract Text from Document", category: "Insurance" },
+                                    
                                     // Gmail/Email Tools
                                     { value: "send_email", label: "Send Email (Gmail)", category: "Email" },
                                     { value: "list_messages", label: "List Gmail Messages", category: "Email" },

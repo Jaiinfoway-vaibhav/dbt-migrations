@@ -32,7 +32,7 @@ SERVICES=(
     "mcp-gateway:8005:1:512Mi"
     "context-aggregator:8006:1:512Mi"
     "rag-service:8002:2:2Gi"
-    "agent-factory:8007:1:512Mi"
+    "agent_factory:8007:1:512Mi"
     "daily-briefing:8008:2:1Gi"
     "agents-service:8001:2:1Gi"
     "websocket-service:8004:2:512Mi"
@@ -219,12 +219,12 @@ build_and_push_images() {
     
     # Build Agent Factory service
     log_info "Building Agent Factory service..."
-    docker build -t ${REGISTRY}/agent-factory:${SHORT_SHA} \
-        -t ${REGISTRY}/agent-factory:latest \
-        -f services/agent-factory/Dockerfile.cloudrun \
-        services/agent-factory
-    docker push ${REGISTRY}/agent-factory:${SHORT_SHA}
-    docker push ${REGISTRY}/agent-factory:latest
+    docker build -t ${REGISTRY}/agent_factory:${SHORT_SHA} \
+        -t ${REGISTRY}/agent_factory:latest \
+        -f services/agent_factory/Dockerfile.cloudrun \
+        services/agent_factory
+    docker push ${REGISTRY}/agent_factory:${SHORT_SHA}
+    docker push ${REGISTRY}/agent_factory:latest
     
     log_success "All images built and pushed"
 }

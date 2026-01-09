@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useUser } from '@clerk/nextjs';
 import { useAppSelector, useAppDispatch } from '@/lib/store/hooks';
 import {
   selectCurrentSessionId,
@@ -12,6 +13,7 @@ import {
 import { Message } from '@/lib/store/slices/studioSessionSlice';
 
 export const useStudioSession = () => {
+  const { user } = useUser();
   const dispatch = useAppDispatch();
   const currentSessionId = useAppSelector(selectCurrentSessionId);
   const conversationMessages = useAppSelector(selectConversationMessages);
@@ -40,7 +42,16 @@ export const useStudioSession = () => {
       dispatch(setConversationMessages([]));
 
       try {
-        const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`);
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (user?.id) {
+          headers["X-User-Id"] = user.id;
+        }
+        
+        const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
+          headers,
+        });
 
         console.log(`[loadSession] API response status: ${res.status}`);
 

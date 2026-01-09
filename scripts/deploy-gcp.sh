@@ -75,10 +75,10 @@ docker build -t ${REGISTRY}/context-aggregator:latest .
 docker push ${REGISTRY}/context-aggregator:latest
 
 # Agent Factory
-echo "  Building agent-factory..."
-cd "../agent-factory"
-docker build -t ${REGISTRY}/agent-factory:latest .
-docker push ${REGISTRY}/agent-factory:latest
+echo "  Building agent_factory..."
+cd "../agent_factory"
+docker build -t ${REGISTRY}/agent_factory:latest .
+docker push ${REGISTRY}/agent_factory:latest
 
 # UI
 echo "  Building ui..."

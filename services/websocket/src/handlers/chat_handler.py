@@ -12,52 +12,272 @@ from uuid import uuid4, UUID
 from pathlib import Path
 
 from ..models.messages import ChatMessage, ChatResponse
-from ..connection_manager import manager
 from ..models.db import SessionLocal, Conversation, Message
+from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
+from services.agents.src.agents.chat_agent import ChatAgent
 
 logger = logging.getLogger(__name__)
 
 # Agent Factory service URL
 AGENT_FACTORY_URL = os.getenv("AGENT_FACTORY_URL", "http://localhost:8007")
 
-# Lazy import function for ChatAgent to avoid dependency issues at module load time
-def _lazy_import_chat_agents():
-    """Lazy import ChatAgent classes - only import when needed."""
-    global MCPChatAgent, ChatAgent
+# Agent instance cache: {(agent_id, user_id): {"deep_agent": ..., "checkpointer": ..., "created_at": ...}}
+# This ensures the same agent instance handles the full lifecycle (invoke → interrupt → approval → resume)
+_agent_cache: dict = {}
+_agent_cache_lock = asyncio.Lock()
+
+
+async def _get_or_create_agent(agent_id: str, user_id: str, agent_config: dict = None) -> Optional[dict]:
+    """
+    Get agent instance from cache or create new one.
     
-    if MCPChatAgent is not None or ChatAgent is not None:
-        return  # Already imported
+    Args:
+        agent_id: Agent ID
+        user_id: User ID
+        agent_config: Agent configuration (required if creating new agent)
+    
+    Returns:
+        Dict with "deep_agent" and "checkpointer" keys, or None if failed
+    """
+    cache_key = (agent_id, user_id or "unknown")
+    
+    async with _agent_cache_lock:
+        # Check cache first
+        if cache_key in _agent_cache:
+            cached = _agent_cache[cache_key]
+            logger.info(f"♻️ Reusing cached agent instance for {agent_id} (user: {user_id})")
+            return {
+                "deep_agent": cached["deep_agent"],
+                "checkpointer": cached.get("checkpointer"),
+            }
+        
+        # Not in cache - need to create (but only if config provided)
+        if not agent_config:
+            logger.error(f"❌ Agent {agent_id} not in cache and no config provided. Cannot create.")
+            return None
+        
+        logger.info(f"✅ Creating new agent instance for {agent_id} (user: {user_id})")
+        
+        # Import factory (same logic as in process_chat_message)
+        project_root = Path(__file__).parent.parent.parent.parent.parent
+        services_path = project_root / "services"
+        agent_factory_dir = services_path / "agent_factory"
+        agent_factory_src = agent_factory_dir / "src"
+        
+        # Add paths
+        if str(services_path) not in sys.path:
+            sys.path.insert(0, str(services_path))
+        if str(agent_factory_dir) not in sys.path:
+            sys.path.insert(0, str(agent_factory_dir))
+        if str(agent_factory_src) not in sys.path:
+            sys.path.insert(0, str(agent_factory_src))
+        
+        # Import factory module
+        import importlib.util
+        import types
+        import importlib.machinery
+        
+        if "src" not in sys.modules:
+            src_package = types.ModuleType("src")
+            src_package.__path__ = [str(agent_factory_src)]
+            src_package.__file__ = str(agent_factory_src / "__init__.py")
+            sys.modules["src"] = src_package
+        
+        # Create custom finder for src.* imports
+        class SrcPackageFinder:
+            """Custom finder for src.* modules."""
+            def find_spec(self, name, path, target=None):
+                if name.startswith("src."):
+                    module_name = name.split(".", 1)[1]
+                    module_path = agent_factory_src / f"{module_name}.py"
+                    if module_path.exists():
+                        loader = importlib.machinery.SourceFileLoader(name, str(module_path))
+                        spec = importlib.util.spec_from_loader(name, loader)
+                        return spec
+                return None
+        
+        # Install custom finder if not already installed
+        if not any(isinstance(finder, SrcPackageFinder) for finder in sys.meta_path):
+            sys.meta_path.insert(0, SrcPackageFinder())
+        
+        # Load factory module
+        factory_path = agent_factory_src / "factory.py"
+        spec = importlib.util.spec_from_file_location("src.factory", factory_path)
+        factory_module = importlib.util.module_from_spec(spec)
+        factory_module.__package__ = "src"
+        factory_module.__name__ = "src.factory"
+        factory_module.__file__ = str(factory_path)
+        sys.modules["src.factory"] = factory_module
+        spec.loader.exec_module(factory_module)
+        
+        # Create agent
+        factory_instance = factory_module.DeepAgentFactory()
+        creation_result = await factory_instance.create_agent(agent_config, user_id or "unknown")
+        
+        deep_agent = creation_result["deep_agent"]
+        checkpointer = creation_result.get("checkpointer")
+        
+        # Cache the agent instance
+        _agent_cache[cache_key] = {
+            "deep_agent": deep_agent,
+            "checkpointer": checkpointer,
+            "created_at": time.time(),
+        }
+        
+        logger.info(f"✅ Created and cached agent instance for {agent_id}")
+        logger.info(f"📦 Checkpointer type: {type(checkpointer).__name__ if checkpointer else 'None'}")
+        
+        return {
+            "deep_agent": deep_agent,
+            "checkpointer": checkpointer,
+        }
+
+
+async def _resume_agent_execution(
+    session_id: str,
+    agent_id: str,
+    decisions: list,
+    thread_id: str,
+    user_id: str,
+) -> Optional[dict]:
+    """
+    Resume agent execution after HIL approval/rejection using LangChain Command.
+    
+    Args:
+        session_id: Session ID
+        agent_id: Agent ID
+        decisions: List of decisions matching action_requests order
+        thread_id: Thread ID (same as session_id for checkpointer)
+        user_id: User ID
+    
+    Returns:
+        Agent result dict or None if failed
+    """
+    logger.info(f"🔄 Resuming agent {agent_id} execution for session {session_id} with {len(decisions)} decisions")
     
     try:
-        # First try: If services are installed as editable packages
-        from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
-        from services.agents.src.agents.chat_agent import ChatAgent
-        logger.debug("Imported MCPChatAgent from installed package")
-    except (ImportError, AttributeError) as e:
-        try:
-            # Second try: Direct import (if running from workspace root)
-            from agents.src.agents.mcp_chat_agent import MCPChatAgent
-            from agents.src.agents.chat_agent import ChatAgent
-            logger.debug("Imported MCPChatAgent via direct import")
-        except (ImportError, AttributeError):
-            # Third try: Add project root to path and import
-            project_root = Path(__file__).parent.parent.parent.parent.parent
-            if str(project_root) not in sys.path:
-                sys.path.insert(0, str(project_root))
+        # Import Command from langgraph.types (correct import path)
+        from langgraph.types import Command
+        
+        # CRITICAL: Use cached agent instance instead of recreating
+        # Same agent instance must handle: invoke → interrupt → approval → resume
+        agent_data = await _get_or_create_agent(agent_id, user_id)
+        
+        if not agent_data:
+            logger.error(f"❌ Failed to get agent {agent_id} from cache. Cannot resume.")
+            return None
+        
+        deep_agent = agent_data["deep_agent"]
+        checkpointer = agent_data.get("checkpointer")
+        
+        logger.info(f"♻️ Using cached agent instance for resume {agent_id}")
+        
+        logger.info(f"🔍 Checkpointer status for agent {agent_id}: {'✅ Present' if checkpointer else '❌ Missing'}")
+        if checkpointer:
+            logger.info(f"📦 Checkpointer type: {type(checkpointer).__name__}")
+        else:
+            logger.error(f"❌ No checkpointer found for agent {agent_id}. Cannot resume without checkpointer.")
+            logger.error(f"❌ This may indicate HIL is not enabled for this agent or checkpointer was not created.")
+            return None
+        
+        # Use same thread_id config
+        config = {"configurable": {"thread_id": thread_id}}
+        
+        # Decisions should already be in format: {"type": "approve"/"reject"/"edit"}
+        # But handle both formats for safety
+        formatted_decisions = []
+        logger.info(f"🔄 Decisions: {decisions}")
+        for decision in decisions:
+            if isinstance(decision, dict):
+                # If already has "type", use it
+                if "type" in decision:
+                    formatted_decisions.append({"type": decision["type"]})
+                # If has "action", convert to "type"
+                elif "action" in decision:
+                    formatted_decisions.append({"type": decision["action"]})
+                else:
+                    # Default to reject if format is unclear
+                    formatted_decisions.append({"type": "reject"})
+            else:
+                formatted_decisions.append({"type": "reject"})
+        
+        logger.info(f"🔄 Formatted {len(formatted_decisions)} decisions for resume")
+        logger.info(f"🔄 Decision details: {formatted_decisions}")
+        logger.info(f"🔄 Using thread_id: {thread_id} (must match original execution)")
+        logger.info(f"🔄 Config: {config}")
+        
+        # Verify checkpoint state exists before resuming
+        # This helps debug if state was saved during the interrupt
+        checkpoint_state_found = False
+        if checkpointer:
             try:
-                from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
-                from services.agents.src.agents.chat_agent import ChatAgent
-                logger.info(f"Imported MCPChatAgent by adding project root to path: {project_root}")
-            except (ImportError, AttributeError) as e:
-                logger.error(f"Failed to import MCPChatAgent: {e}")
-                logger.warning("MCPChatAgent not available. Using demo responses.")
-                MCPChatAgent = None
-                ChatAgent = None
-
-# Initialize as None - will be imported lazily when needed
-MCPChatAgent = None
-ChatAgent = None
-
+                # MemorySaver has a list() method to get checkpoints for a thread
+                # Format: list(config) returns list of CheckpointTuple
+                if hasattr(checkpointer, 'list'):
+                    # Build config for list() - same format as invoke
+                    list_config = {"configurable": {"thread_id": thread_id}}
+                    if asyncio.iscoroutinefunction(checkpointer.list):
+                        checkpoint_list = await checkpointer.list(list_config)
+                    else:
+                        checkpoint_list = checkpointer.list(list_config)
+                    
+                    # Convert generator to list if needed
+                    if hasattr(checkpoint_list, '__iter__') and not isinstance(checkpoint_list, (list, tuple)):
+                        checkpoint_list = list(checkpoint_list)
+                    
+                    if checkpoint_list and len(checkpoint_list) > 0:
+                        checkpoint_state_found = True
+                        latest_checkpoint = checkpoint_list[-1]  # Get most recent
+                        logger.info(f"✅ Found {len(checkpoint_list)} checkpoint(s) for thread_id={thread_id}")
+                        logger.info(f"📦 Latest checkpoint: {latest_checkpoint}")
+                        
+                        # Try to extract messages from checkpoint
+                        if hasattr(latest_checkpoint, 'checkpoint'):
+                            cp = latest_checkpoint.checkpoint
+                            if hasattr(cp, 'channel_values') or (isinstance(cp, dict) and 'channel_values' in cp):
+                                channel_values = cp.get('channel_values') if isinstance(cp, dict) else getattr(cp, 'channel_values', {})
+                                if isinstance(channel_values, dict) and 'messages' in channel_values:
+                                    messages = channel_values['messages']
+                                    logger.info(f"📦 Checkpoint has {len(messages)} messages")
+                                    if messages:
+                                        first_msg = messages[0] if isinstance(messages[0], dict) else getattr(messages[0], 'content', str(messages[0]))
+                                        logger.info(f"📦 First message in checkpoint: {str(first_msg)[:150]}...")
+                    else:
+                        logger.warning(f"⚠️ No checkpoint state found for thread_id={thread_id} - state may not have been saved during interrupt!")
+                        logger.warning(f"⚠️ This could mean the interrupt happened before state was saved, or checkpointer isn't working")
+                else:
+                    logger.warning(f"⚠️ Checkpointer doesn't have list() method, cannot verify state")
+            except Exception as e:
+                logger.warning(f"⚠️ Could not verify checkpoint state: {e} (this is OK, will try resume anyway)", exc_info=True)
+        
+        # Resume with Command
+        # IMPORTANT: Command(resume=...) should automatically load state from checkpointer
+        # But if no state exists, the agent will start fresh (which is the problem we're seeing)
+        resume_command = Command(resume={"decisions": formatted_decisions})
+        logger.info(f"🔄 Invoking agent with Command(resume={{'decisions': {len(formatted_decisions)} decisions}})")
+        logger.info(f"🔄 Note: LangGraph should automatically load state from checkpointer using thread_id={thread_id}")
+        if not checkpoint_state_found:
+            logger.error(f"❌ WARNING: No checkpoint state found! Agent will start fresh instead of resuming!")
+        
+        try:
+            agent_result_dict = await deep_agent.ainvoke(resume_command, config=config)
+            logger.info(f"✅ Agent execution resumed successfully for session {session_id}")
+            logger.info(f"📦 Agent result type: {type(agent_result_dict)}")
+            if isinstance(agent_result_dict, dict):
+                logger.info(f"📦 Agent result keys: {list(agent_result_dict.keys())}")
+                if "messages" in agent_result_dict:
+                    logger.info(f"📦 Messages count: {len(agent_result_dict.get('messages', []))}")
+            return agent_result_dict
+        except Exception as invoke_error:
+            logger.error(f"❌ Failed to invoke agent with resume command: {invoke_error}", exc_info=True)
+            raise
+        
+    except ImportError as e:
+        logger.error(f"❌ LangGraph Command not available: {e}")
+        return None
+    except Exception as e:
+        logger.error(f"❌ Failed to resume agent execution: {e}", exc_info=True)
+        return None
 
 
 async def process_chat_message(message: ChatMessage) -> ChatResponse:
@@ -79,14 +299,15 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
             logger.info(f"Using custom agent: {agent_id}")
 
     try:
+        agent_result = None
         # If agent_id is provided, load and use that specific agent
         if agent_id:
             try:
-                logger.info(f"Loading agent {agent_id} from agent-factory service")
+                logger.info(f"Loading agent {agent_id} from agent_factory service")
                 
-                # Load agent config from agent-factory service
+                # Load agent config from agent_factory service
                 async with httpx.AsyncClient(timeout=30.0) as client:
-                    # Agent-factory endpoint expects user_id as query parameter
+                    # agent_factory endpoint expects user_id as query parameter
                     agent_factory_url = f"{AGENT_FACTORY_URL}/api/agents/{agent_id}"
                     params = {}
                     if message.user_id:
@@ -103,6 +324,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                         agent_config = response.json()
                         logger.info(f"Successfully loaded agent config for {agent_id}: {agent_config.get('name', 'Unknown')}")
                         logger.info(f"Agent config has {len(agent_config.get('tools', []))} tools configured")
+                        logger.info(f"Agent config has {len(agent_config.get('sub_agents', []))} sub-agents configured: {[sa.get('name') for sa in agent_config.get('sub_agents', [])]}")
                         
                         # Check if citations are enabled for this agent
                         metadata = agent_config.get("metadata", {})
@@ -119,28 +341,89 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                         
                         # Create Deep Agent instance using factory
                         try:
-                            # Import factory
+                            # Import factory as a package to support relative imports
                             project_root = Path(__file__).parent.parent.parent.parent.parent
                             if str(project_root) not in sys.path:
                                 sys.path.insert(0, str(project_root))
                             
-                            # Import with proper path handling
+                            # Import with proper path handling - need to import as package
                             services_path = Path(__file__).parent.parent.parent.parent
-                            agent_factory_path = services_path / "agent-factory" / "src"
-                            if str(agent_factory_path) not in sys.path:
-                                sys.path.insert(0, str(agent_factory_path))
+                            if str(services_path) not in sys.path:
+                                sys.path.insert(0, str(services_path))
                             
-                            from factory import DeepAgentFactory
-                            factory = DeepAgentFactory()
-                            logger.info(f"Creating Deep Agent instance for {agent_id} with user_id: {message.user_id or 'unknown'}")
-                            creation_result = await factory.create_agent(
-                                agent_config, 
-                                message.user_id or "unknown"
+                            # For relative imports to work, we need to import factory as part of the src package
+                            # Since the directory is "agent_factory" (with hyphen), we can't use normal imports
+                            # We'll use importlib to load it with proper package context
+                            agent_factory_dir = services_path / "agent_factory"
+                            agent_factory_src = agent_factory_dir / "src"
+                            
+                            # Add both directories to path
+                            if str(agent_factory_dir) not in sys.path:
+                                sys.path.insert(0, str(agent_factory_dir))
+                            if str(agent_factory_src) not in sys.path:
+                                sys.path.insert(0, str(agent_factory_src))
+                            
+                            # Create src package in sys.modules so relative imports work
+                            import types
+                            import importlib.util
+                            import importlib.machinery
+                            
+                            if "src" not in sys.modules:
+                                src_package = types.ModuleType("src")
+                                src_package.__path__ = [str(agent_factory_src)]
+                                src_package.__file__ = str(agent_factory_src / "__init__.py")
+                                sys.modules["src"] = src_package
+                            
+                            # Create a custom finder to handle src.* imports
+                            class SrcPackageFinder:
+                                """Custom finder for src.* modules."""
+                                def find_spec(self, name, path, target=None):
+                                    if name.startswith("src."):
+                                        module_name = name.split(".", 1)[1]  # Get part after "src."
+                                        module_path = agent_factory_src / f"{module_name}.py"
+                                        if module_path.exists():
+                                            loader = importlib.machinery.SourceFileLoader(name, str(module_path))
+                                            spec = importlib.util.spec_from_loader(name, loader)
+                                            return spec
+                                    return None
+                            
+                            # Install the custom finder
+                            if not any(isinstance(finder, SrcPackageFinder) for finder in sys.meta_path):
+                                sys.meta_path.insert(0, SrcPackageFinder())
+                            
+                            # Load factory module with package context
+                            factory_path = agent_factory_src / "factory.py"
+                            spec = importlib.util.spec_from_file_location("src.factory", factory_path)
+                            factory_module = importlib.util.module_from_spec(spec)
+                            
+                            # Set package attributes so relative imports work
+                            factory_module.__package__ = "src"
+                            factory_module.__name__ = "src.factory"
+                            factory_module.__file__ = str(factory_path)
+                            
+                            # Register in sys.modules before execution so sub-imports can find it
+                            sys.modules["src.factory"] = factory_module
+                            
+                            # Execute the module - this will trigger relative imports
+                            # The custom finder will handle imports like "from .tool_manager import"
+                            spec.loader.exec_module(factory_module)
+                            
+                            # Use cache to get or create agent instance
+                            # Same agent instance will be reused for resume
+                            agent_data = await _get_or_create_agent(
+                                agent_id,
+                                message.user_id or "unknown",
+                                agent_config
                             )
-                            deep_agent = creation_result["deep_agent"]
                             
-                            logger.info(f"✅ Created Deep Agent instance for {agent_id}")
-                            logger.info(f"Agent has {len(creation_result.get('tools', []))} tools available")
+                            if not agent_data:
+                                logger.error(f"❌ Failed to create agent {agent_id}")
+                                raise Exception(f"Failed to create agent {agent_id}")
+                            
+                            deep_agent = agent_data["deep_agent"]
+                            checkpointer = agent_data.get("checkpointer")
+                            
+                            logger.info(f"✅ Using agent instance for {agent_id} (cached or newly created)")
                             
                             # Execute with Deep Agent (uses LangGraph format)
                             # Pass session_id in context for HIL tool wrappers
@@ -148,23 +431,300 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             session_id_var = contextvars.ContextVar('session_id', default=None)
                             session_id_var.set(message.session_id)
                             
+                            # Use session_id as thread_id for checkpointer (required for HIL)
+                            config = {"configurable": {"thread_id": message.session_id}}
+                            
+                            # Log before invocation
+                            logger.info(f"🚀 HIL: Invoking agent {agent_id} with HIL enabled")
+                            logger.info(f"🚀 HIL: Thread ID: {message.session_id}")
+                            logger.info(f"🚀 HIL: Checkpointer present: {checkpointer is not None}")
+                            logger.info(f"🚀 HIL: HIL config: {agent_config.get('hil_config', {}).get('enable_hil', False)}")
+                            logger.info(f"🚀 HIL: Critical tools: {agent_config.get('hil_config', {}).get('critical_tools', [])}")
+                            
                             agent_result_dict = await deep_agent.ainvoke({
                                 "messages": [{"role": "user", "content": message.content}],
                                 "session_id": message.session_id,  # Also pass in input for tool access
-                            })
+                            }, config=config)
                             
-                            # Log the full agent result structure for debugging
-                            logger.info(f"Agent result type: {type(agent_result_dict)}")
+                            # Log agent result structure
+                            logger.info(f"📥 HIL: Agent invocation completed")
+                            logger.info(f"📥 HIL: Result type: {type(agent_result_dict)}")
                             if isinstance(agent_result_dict, dict):
-                                logger.info(f"Agent result keys: {list(agent_result_dict.keys())}")
+                                logger.info(f"📥 HIL: Result keys: {list(agent_result_dict.keys())}")
+                                # Check for interrupt immediately
+                                has_interrupt = "__interrupt__" in agent_result_dict
+                                logger.info(f"📥 HIL: Has __interrupt__ key: {has_interrupt}")
+                                
+                                if has_interrupt:
+                                    interrupt_data = agent_result_dict.get("__interrupt__")
+                                    logger.info(f"📥 HIL: Interrupt data type: {type(interrupt_data)}")
+                                    logger.info(f"📥 HIL: Interrupt data: {interrupt_data}")
+                                else:
+                                    logger.info(f"📥 HIL: NO INTERRUPT DETECTED - Agent completed without HIL interrupt")
+                                    logger.info(f"📥 HIL: This means either:")
+                                    logger.info(f"📥 HIL:   1. No critical tools were called")
+                                    logger.info(f"📥 HIL:   2. Middleware didn't trigger interrupt")
+                                    logger.info(f"📥 HIL:   3. Tools executed without needing approval")
+                                
                                 if "messages" in agent_result_dict:
-                                    logger.info(f"Number of messages: {len(agent_result_dict.get('messages', []))}")
+                                    logger.info(f"📥 HIL: Number of messages: {len(agent_result_dict.get('messages', []))}")
                                     # Log each message structure
                                     for i, msg in enumerate(agent_result_dict.get("messages", [])):
                                         if isinstance(msg, dict):
-                                            logger.info(f"Message {i} keys: {list(msg.keys())}")
+                                            logger.info(f"📥 HIL: Message {i} keys: {list(msg.keys())}")
                                             if "tool_calls" in msg:
-                                                logger.info(f"Message {i} has tool_calls: {msg.get('tool_calls')}")
+                                                tool_calls = msg.get('tool_calls', [])
+                                                logger.info(f"📥 HIL: Message {i} has {len(tool_calls)} tool_calls: {[tc.get('name') if isinstance(tc, dict) else str(tc) for tc in tool_calls]}")
+                            
+                            # Check for HIL interrupt from LangChain's HumanInTheLoopMiddleware
+                            # LangChain structure: result["__interrupt__"][0].value contains:
+                            #   - action_requests: List of {name, args} for each tool call needing approval
+                            #   - review_configs: List of {action_name, allowed_decisions} configs
+                            if isinstance(agent_result_dict, dict) and "__interrupt__" in agent_result_dict:
+                                logger.info(f"🔔 HIL: ✅ INTERRUPT DETECTED - Processing HIL flow")
+                                interrupt_list = agent_result_dict.get("__interrupt__")
+                                logger.info(f"🔔 HIL: Detected LangChain interrupt: {type(interrupt_list)}")
+                                
+                                if interrupt_list and len(interrupt_list) > 0:
+                                    try:
+                                        # Extract interrupt value (LangChain wraps it)
+                                        # interrupt_list[0] is typically a Checkpoint object with .value attribute
+                                        if hasattr(interrupt_list[0], 'value'):
+                                            interrupt_value = interrupt_list[0].value
+                                        elif isinstance(interrupt_list[0], dict):
+                                            interrupt_value = interrupt_list[0]
+                                        else:
+                                            # Try to access as dict
+                                            interrupt_value = dict(interrupt_list[0]) if hasattr(interrupt_list[0], '__dict__') else {}
+                                        
+                                        logger.info(f"🔔 HIL: Interrupt value type: {type(interrupt_value)}")
+                                        logger.info(f"🔔 HIL: Interrupt value keys: {list(interrupt_value.keys()) if isinstance(interrupt_value, dict) else 'not a dict'}")
+                                        logger.info(f"🔔 HIL: Interrupt value: {interrupt_value}")
+                                        
+                                        # Extract action_requests and review_configs
+                                        action_requests = interrupt_value.get("action_requests", [])
+                                        review_configs = interrupt_value.get("review_configs", [])
+                                        
+                                        logger.info(f"🔔 HIL: Found {len(action_requests)} action requests")
+                                        
+                                        # Create a lookup map from tool name to review config
+                                        config_map = {cfg.get("action_name"): cfg for cfg in review_configs}
+                                        
+                                        if action_requests:
+                                            # Import decision handler and approval handler
+                                            from .approval_handler import handle_approval_request
+                                            
+                                            # Add services path for imports
+                                            project_root = Path(__file__).parent.parent.parent.parent.parent
+                                            services_path = project_root / "services"
+                                            if str(services_path) not in sys.path:
+                                                sys.path.insert(0, str(services_path))
+                                            
+                                            agent_factory_dir = services_path / "agent_factory"
+                                            agent_factory_src = agent_factory_dir / "src"
+                                            if str(agent_factory_dir) not in sys.path:
+                                                sys.path.insert(0, str(agent_factory_dir))
+                                            if str(agent_factory_src) not in sys.path:
+                                                sys.path.insert(0, str(agent_factory_src))
+                                            
+                                            # Import decision handler and approval store
+                                            from src.hil_decision_handler import evaluate_hil_decision
+                                            from src.hil_store import create_approval
+                                            
+                                            # Get HIL config from agent metadata (same parsing logic as above)
+                                            metadata = agent_config.get("metadata", {})
+                                            if isinstance(metadata, str):
+                                                import json
+                                                try:
+                                                    metadata = json.loads(metadata)
+                                                except:
+                                                    metadata = {}
+                                            elif not isinstance(metadata, dict):
+                                                metadata = {}
+                                            
+                                            # Extract HIL config from metadata
+                                            # HIL config can be either:
+                                            # 1. Direct in metadata as hil_config dict
+                                            # 2. Individual fields in metadata (enable_hil, critical_tools, etc.)
+                                            hil_config = metadata.get("hil_config", {})
+                                            if not hil_config or not isinstance(hil_config, dict):
+                                                # Build hil_config from individual metadata fields
+                                                hil_config = {
+                                                    "enable_hil": metadata.get("enable_hil", False),
+                                                    "critical_tools": metadata.get("critical_tools", []),
+                                                    "hil_approval_mode": metadata.get("hil_approval_mode", "smart"),
+                                                    "hil_custom_rules": metadata.get("hil_custom_rules", []),
+                                                    "hil_timeout_seconds": metadata.get("hil_timeout_seconds", 300),
+                                                    "hil_smart_approval_enabled": metadata.get("hil_smart_approval_enabled", False),
+                                                    "hil_smart_approval_confidence_threshold": metadata.get("hil_smart_approval_confidence_threshold", 0.8),
+                                                }
+                                            
+                                            # Fallback: try direct access from agent_config (for backward compatibility)
+                                            if not hil_config.get("enable_hil"):
+                                                hil_config["enable_hil"] = agent_config.get("hil_config", {}).get("enable_hil", False)
+                                            
+                                            custom_rules = hil_config.get("hil_custom_rules")
+                                            timeout_seconds = hil_config.get("hil_timeout_seconds", 300)
+                                            
+                                            logger.info(f"🔍 HIL: Extracted HIL config - enable_hil: {hil_config.get('enable_hil')}, critical_tools: {hil_config.get('critical_tools', [])}")
+                                            logger.info(f"🔍 HIL: Full hil_config: {hil_config}")
+                                            
+                                            # Store interrupt info in session for resume
+                                            import json
+                                            interrupt_data = {
+                                                "action_requests": action_requests,
+                                                "review_configs": review_configs,
+                                                "thread_id": message.session_id,  # Use session_id as thread_id
+                                            }
+                                            
+                                            # Evaluate decisions for each action using decision handler
+                                            auto_approved_decisions = []
+                                            auto_approved_indices = []  # Track which action indices were auto-approved
+                                            actions_needing_human = []
+                                            
+                                            for i, action in enumerate(action_requests):
+                                                tool_name = action.get("name", "unknown")
+                                                tool_arguments = action.get("args", {})
+                                                review_config = config_map.get(tool_name, {})
+                                                allowed_decisions = review_config.get("allowed_decisions", ["approve", "reject"])
+                                                
+                                                logger.info(f"🔔 HIL: Action {i+1}/{len(action_requests)}: {tool_name}, args: {tool_arguments}, allowed: {allowed_decisions}")
+                                                
+                                                # Evaluate decision using decision handler
+                                                logger.info(f"🤖 HIL Decision Handler: Evaluating {tool_name} (action {i+1}/{len(action_requests)})")
+                                                logger.info(f"🤖 HIL Decision Handler: Arguments: {tool_arguments}")
+                                                
+                                                decision = await evaluate_hil_decision(
+                                                    tool_name=tool_name,
+                                                    tool_arguments=tool_arguments,
+                                                    hil_config=hil_config,
+                                                    custom_rules=custom_rules,
+                                                )
+                                                
+                                                logger.info(f"🤖 HIL Decision Handler: Decision result: {decision}")
+                                                
+                                                if decision and decision.get("type") == "approve":
+                                                    # Auto-approved - add to decisions list and track index
+                                                    auto_approved_decisions.append(decision)
+                                                    auto_approved_indices.append(i)  # Track that action i was auto-approved
+                                                    logger.info(f"✅ HIL AUTO-APPROVE: {tool_name} auto-approved based on rules (action {i+1}, index {i})")
+                                                    logger.info(f"✅ HIL AUTO-APPROVE: Total auto-approved so far: {len(auto_approved_decisions)}/{len(action_requests)}")
+                                                else:
+                                                    # Needs human approval - add to list for approval requests
+                                                    actions_needing_human.append({
+                                                        "index": i,
+                                                        "action": action,
+                                                        "tool_name": tool_name,
+                                                        "tool_arguments": tool_arguments,
+                                                        "review_config": review_config,
+                                                        "allowed_decisions": allowed_decisions,
+                                                    })
+                                                    logger.info(f"🔔 HIL HUMAN-APPROVAL: {tool_name} requires human approval (action {i+1}, index {i})")
+                                                    logger.info(f"🔔 HIL HUMAN-APPROVAL: Total needing human: {len(actions_needing_human)}/{len(action_requests)}")
+                                            
+                                            # If all actions auto-approved, immediately resume
+                                            if len(auto_approved_decisions) == len(action_requests):
+                                                logger.info(f"✅ HIL AUTO-APPROVE: All {len(action_requests)} actions auto-approved, resuming immediately")
+                                                logger.info(f"✅ HIL AUTO-APPROVE: Auto-approved decisions: {auto_approved_decisions}")
+                                                
+                                                # Resume with auto-approved decisions
+                                                from langgraph.types import Command
+                                                resume_command = Command(resume={"decisions": auto_approved_decisions})
+                                                
+                                                logger.info(f"🔄 HIL AUTO-APPROVE: Resuming agent with Command(resume={{'decisions': {len(auto_approved_decisions)} decisions}})")
+                                                logger.info(f"🔄 HIL AUTO-APPROVE: Thread ID: {message.session_id}")
+                                                
+                                                resume_result = await deep_agent.ainvoke(resume_command, config=config)
+                                                logger.info(f"✅ HIL AUTO-APPROVE: Resume completed successfully")
+                                                
+                                                # Process the resume result as normal response
+                                                # (continue with normal response handling below)
+                                                agent_result_dict = resume_result
+                                            
+                                            # If some actions need human approval, create approval requests
+                                            elif actions_needing_human:
+                                                logger.info(f"🔔 HIL: {len(actions_needing_human)} actions need human approval, {len(auto_approved_decisions)} auto-approved")
+                                                
+                                                approval_ids = []
+                                                for action_info in actions_needing_human:
+                                                    tool_name = action_info["tool_name"]
+                                                    tool_arguments = action_info["tool_arguments"]
+                                                    allowed_decisions = action_info["allowed_decisions"]
+                                                    i = action_info["index"]
+                                                    
+                                                    # Create approval request in database
+                                                    approval_id = await create_approval(
+                                                        agent_id=agent_id,
+                                                        user_id=message.user_id,
+                                                        session_id=message.session_id,
+                                                        tool_name=tool_name,
+                                                        tool_arguments=tool_arguments,
+                                                        timeout_seconds=timeout_seconds,
+                                                        metadata={
+                                                            "source": "langchain_interrupt",
+                                                            "action_index": i,  # Store index for decision ordering
+                                                            "total_actions": len(action_requests),
+                                                            "allowed_decisions": allowed_decisions,
+                                                        },
+                                                    )
+                                                    
+                                                    approval_ids.append(approval_id)
+                                                    logger.info(f"🔔 HIL: Created approval {approval_id} for tool {tool_name}")
+                                                    
+                                                    # Send approval request to UI via WebSocket
+                                                    logger.info(f"📡 HIL BROADCAST: Broadcasting approval request {approval_id} for {tool_name}")
+                                                    logger.info(f"📡 HIL BROADCAST: User: {message.user_id}, Session: {message.session_id}")
+                                                    
+                                                    await handle_approval_request(
+                                                        approval_id=approval_id,
+                                                        agent_id=agent_id,
+                                                        user_id=message.user_id,
+                                                        session_id=message.session_id,
+                                                        tool_name=tool_name,
+                                                        tool_arguments=tool_arguments,
+                                                        timeout_seconds=timeout_seconds,
+                                                    )
+                                                    
+                                                    logger.info(f"📡 HIL BROADCAST: ✅ Approval request {approval_id} broadcasted successfully")
+                                                
+                                                # Store interrupt metadata in session for resume
+                                                # Include auto-approved decisions and their indices so they can be combined with human decisions
+                                                try:
+                                                    from ..utils.redis_client import save_interrupt_data
+                                                    await save_interrupt_data(
+                                                        session_id=message.session_id,
+                                                        agent_id=agent_id,
+                                                        interrupt_data=interrupt_data,
+                                                        approval_ids=approval_ids,
+                                                        auto_approved_decisions=auto_approved_decisions,  # Store for resume
+                                                        auto_approved_indices=auto_approved_indices,  # Store which action indices were auto-approved
+                                                    )
+                                                    logger.info(f"🔔 HIL: Stored interrupt data for session {message.session_id}")
+                                                    logger.info(f"🔔 HIL: Thread ID for resume: {message.session_id} (checkpointer will preserve conversation state)")
+                                                except Exception as e:
+                                                    logger.warning(f"⚠️ HIL: Failed to store interrupt data: {e}. Will try to resume without stored data.")
+                                                
+                                                logger.info(f"🔔 HIL: Created {len(approval_ids)} approval requests. Waiting for user decisions...")
+                                                logger.info(f"🔔 HIL: Thread ID (for resume): {message.session_id}")
+                                                
+                                                # Return early - don't process response, wait for approval
+                                                # The UI will receive the approval_request messages via WebSocket
+                                                # and display them using the ApprovalRequest component
+                                                # When user approves/rejects, the approval handler will resume execution
+                                                return
+                                        
+                                    except Exception as e:
+                                        logger.error(f"❌ HIL: Failed to process interrupt: {e}", exc_info=True)
+                                        import traceback
+                                        logger.error(f"❌ HIL: Traceback: {traceback.format_exc()}")
+                                        # Continue with normal response if interrupt processing fails
+                            else:
+                                # No interrupt detected - agent completed normally
+                                logger.info(f"✅ HIL: NO INTERRUPT - Agent completed normally without HIL")
+                                logger.info(f"✅ HIL: This is expected if:")
+                                logger.info(f"✅ HIL:   - No critical tools were called")
+                                logger.info(f"✅ HIL:   - Tools executed successfully without needing approval")
+                                logger.info(f"✅ HIL:   - Agent completed the task")
                             
                             # Extract response from Deep Agent result
                             if isinstance(agent_result_dict, dict):
@@ -216,19 +776,32 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                         if tool_name == "knowledge_search":
                                                             # Try to get sources from cache
                                                             try:
-                                                                import sys
-                                                                from pathlib import Path
+                                                                # sys and Path are already imported at module level
                                                                 project_root = Path(__file__).parent.parent.parent.parent.parent
                                                                 if str(project_root) not in sys.path:
                                                                     sys.path.insert(0, str(project_root))
                                                                 
                                                                 services_path = Path(__file__).parent.parent.parent.parent
-                                                                agent_factory_path = services_path / "agent-factory" / "src"
-                                                                if str(agent_factory_path) not in sys.path:
-                                                                    sys.path.insert(0, str(agent_factory_path))
+                                                                # Import as package to support relative imports
+                                                                if str(services_path) not in sys.path:
+                                                                    sys.path.insert(0, str(services_path))
                                                                 
-                                                                from factory import _knowledge_search_sources_cache
-                                                                cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                                                # Use the same import pattern as above
+                                                                agent_factory_dir = services_path / "agent_factory"
+                                                                if str(agent_factory_dir) not in sys.path:
+                                                                    sys.path.insert(0, str(agent_factory_dir))
+                                                                
+                                                                # Import factory module (should already be in sys.modules from earlier)
+                                                                try:
+                                                                    from src.factory import _knowledge_search_sources_cache
+                                                                    cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                                                except ImportError:
+                                                                    # Fallback: try sys.modules
+                                                                    if "src.factory" in sys.modules:
+                                                                        factory_module = sys.modules["src.factory"]
+                                                                        cached_sources = factory_module._knowledge_search_sources_cache.get(agent_id, [])
+                                                                    else:
+                                                                        cached_sources = []
                                                                 if cached_sources:
                                                                     knowledge_sources.extend(cached_sources)
                                                                     logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache")
@@ -334,19 +907,32 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 else:
                                     # Fallback: try to get sources from cache if no citations built
                                     try:
-                                        import sys
-                                        from pathlib import Path
+                                        # sys and Path are already imported at module level
                                         project_root = Path(__file__).parent.parent.parent.parent.parent
                                         if str(project_root) not in sys.path:
                                             sys.path.insert(0, str(project_root))
                                         
                                         services_path = Path(__file__).parent.parent.parent.parent
-                                        agent_factory_path = services_path / "agent-factory" / "src"
-                                        if str(agent_factory_path) not in sys.path:
-                                            sys.path.insert(0, str(agent_factory_path))
+                                        # Import as package to support relative imports
+                                        if str(services_path) not in sys.path:
+                                            sys.path.insert(0, str(services_path))
                                         
-                                        from factory import _knowledge_search_sources_cache
-                                        cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                        # Use the same import pattern as above
+                                        agent_factory_dir = services_path / "agent_factory"
+                                        if str(agent_factory_dir) not in sys.path:
+                                            sys.path.insert(0, str(agent_factory_dir))
+                                        
+                                        # Import factory module (should already be in sys.modules from earlier)
+                                        try:
+                                            from src.factory import _knowledge_search_sources_cache
+                                            cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                        except ImportError:
+                                            # Fallback: try sys.modules
+                                            if "src.factory" in sys.modules:
+                                                factory_module = sys.modules["src.factory"]
+                                                cached_sources = factory_module._knowledge_search_sources_cache.get(agent_id, [])
+                                            else:
+                                                cached_sources = []
                                         if cached_sources:
                                             response_metadata["sources"] = cached_sources
                                             logger.info(f"📚 Including {len(cached_sources)} sources from cache (fallback)")
@@ -381,8 +967,6 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
         
         # Use default MCP-enabled agent if no custom agent or if agent loading failed
         if not agent_id:
-            # Lazy import agents only when needed
-            _lazy_import_chat_agents()
             
             if MCPChatAgent is not None:
                 chat_agent = MCPChatAgent()
@@ -400,7 +984,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                 "user_id": message.user_id or "unknown",  # For MCP tool authentication
             })
         
-        if agent_result.success and agent_result.data:
+        if agent_result and agent_result.success and agent_result.data:
             response_content = agent_result.data.get("response", "I apologize, I couldn't generate a response.")
             result_metadata = agent_result.metadata or {}
 

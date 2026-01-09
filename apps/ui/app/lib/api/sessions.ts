@@ -119,9 +119,17 @@ export async function createSession(
 /**
  * Get session details with messages and documents
  */
-export async function getSession(sessionId: string, includeMessages: boolean = true): Promise<Session> {
+export async function getSession(sessionId: string, includeMessages: boolean = true, userId?: string): Promise<Session> {
+    const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+    };
+    if (userId) {
+        headers["X-User-Id"] = userId;
+    }
+    
     const response = await fetch(
-        `${WS_API_URL}/api/sessions/${sessionId}?include_messages=${includeMessages}`
+        `${WS_API_URL}/api/sessions/${sessionId}?include_messages=${includeMessages}`,
+        { headers }
     );
     if (!response.ok) {
         if (response.status === 404) {

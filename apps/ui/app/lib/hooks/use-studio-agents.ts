@@ -15,7 +15,7 @@ import {
   setSelectedSubagents,
 } from '@/lib/store/slices/studioAgentsSlice';
 import { SelectedTool, SelectedSubagent } from '@/components/studio/AgentBuilderExplorer';
-import { suggestTools } from '@/lib/api/agent-factory';
+import { suggestTools } from '@/lib/api/agent_factory';
 import { useMCPServers } from '@/lib/hooks/use-mcp';
 import { useNangoConnections, getNangoProviderKey } from '@/lib/hooks/use-nango-connections';
 
@@ -67,6 +67,21 @@ export const useStudioAgents = (userId: string) => {
         },
         userId
       );
+
+      // Check if this is a clarification request
+      if (response.needs_clarification && response.questions && response.questions.length > 0) {
+        // Add assistant message with clarification questions
+        dispatch(addChatMessage({
+          id: (Date.now() + 1).toString(),
+          role: "assistant",
+          content: response.message || "I need more information to suggest the right tools for your agent.",
+          timestamp: new Date(),
+          needsClarification: true,
+          clarificationQuestions: response.questions,
+        }));
+        dispatch(setIsProcessingChat(false));
+        return; // Exit early, don't process tools
+      }
 
       // Convert suggested tools to SelectedTool format
       const suggestedToolsList: SelectedTool[] = response.suggested_tools.map(tool => {

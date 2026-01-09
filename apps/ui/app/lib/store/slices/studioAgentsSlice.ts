@@ -7,6 +7,8 @@ export interface ChatMessage {
   content: string;
   timestamp: Date;
   suggestedTools?: SelectedTool[];
+  clarificationQuestions?: string[];
+  needsClarification?: boolean;
 }
 
 export interface SuggestedAgentConfig {

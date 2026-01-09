@@ -9,7 +9,7 @@ import {
     PanelRight,
     FileText,
 } from "lucide-react";
-import { SelectedTool } from "./AgentBuilderExplorer";
+import { SelectedTool, SelectedSubagent } from "./AgentBuilderExplorer";
 import { GeneratingItem } from "./components/GeneratingItem";
 import { StudioItem } from "./components/StudioItem";
 import { NoteItem } from "./components/NoteItem";
@@ -27,13 +27,8 @@ interface StudioPanelProps {
     sidebarMode?: "sources" | "create-agent" | "agents" | "conversations";
     selectedTool?: SelectedTool | null;
     selectedTools?: SelectedTool[];
-    selectedSubagents?: Array<{
-        id: string;
-        name: string;
-        description: string;
-        system_prompt: string;
-        tools: SelectedTool[];
-    }>;
+    selectedSubagents?: SelectedSubagent[];
+    onSubagentsChange?: (subagents: SelectedSubagent[]) => void;
     onToolSelect?: (tool: SelectedTool | null) => void;
     onAgentCreated?: (agentId: string) => void;
     suggestedAgentConfig?: {
@@ -96,6 +91,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
     selectedTool,
     selectedTools = [],
     selectedSubagents = [],
+    onSubagentsChange,
     onAgentCreated,
     onToolSelect,
     suggestedAgentConfig,
@@ -185,6 +181,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
                 selectedTool={selectedTool}
                 selectedTools={selectedTools}
                 selectedSubagents={selectedSubagents}
+                onSubagentsChange={onSubagentsChange}
                 onAgentCreated={onAgentCreated}
                 onToolSelect={onToolSelect}
                 suggestedAgentConfig={suggestedAgentConfig}

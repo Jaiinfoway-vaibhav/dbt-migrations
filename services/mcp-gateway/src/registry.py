@@ -207,19 +207,23 @@ class MCPRegistry:
             {
                 "name": "database-mcp",
                 "version": "1.0.0",
-                "description": "Database operations MCP server",
+                "description": "Database operations MCP server - execute queries and generate SQL from natural language",
                 "endpoint": os.getenv("DATABASE_MCP_URL", "http://localhost:8010"),
                 "transport": "http",
                 "tools": [
-                    {"name": "query_transcripts", "description": "Query transcripts from database"},
-                    {"name": "get_transcript", "description": "Get a specific transcript by ID"},
-                    {"name": "execute_sql", "description": "Execute read-only SQL query"},
-                    {"name": "list_audio_files", "description": "List audio files"},
+                    {
+                        "name": "execute_query",
+                        "description": "Execute a SQL query against the database. Supports all query types (SELECT, INSERT, UPDATE, DELETE, DROP, CREATE, ALTER, etc.). Returns query results or execution status. Parameters: query (required), schema_name (optional, default: public), timeout (optional, default: 60 seconds)."
+                    },
+                    {
+                        "name": "create_sql_query",
+                        "description": "Generate a SQL query from natural language description using LLM with automatic schema context retrieval. First retrieves database schema information, then uses LLM to generate appropriate SQL based on the description and schema. Parameters: query_description (required), schema_name (optional, default: public), table_names (optional array of specific tables), query_type (optional: SELECT, INSERT, UPDATE, DELETE, default: SELECT)."
+                    },
                 ],
                 "resources": [
                     {"uri": "db://schemas", "name": "Database Schemas"},
                 ],
-                "metadata": {"category": "infrastructure"},
+                "metadata": {"category": "infrastructure", "requires_auth": False},
             },
             {
                 "name": "github-mcp",

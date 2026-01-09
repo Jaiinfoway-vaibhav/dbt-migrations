@@ -76,6 +76,7 @@ import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import { SelectedTool } from "@/components/studio/AgentBuilderExplorer";
 import { useMCPServers } from "@/lib/hooks/use-mcp";
 import { getNangoProviderKey, useNangoConnections } from "@/lib/hooks/use-nango-connections";
+import { useAvailableTools } from "@/lib/hooks/use-available-tools";
 import {
     listSessions,
     updateSessionTitle,
@@ -111,6 +112,9 @@ function KnowledgePageContent({
     const router = useRouter();
     const { data: mcpServers = [] } = useMCPServers();
     const { data: nangoConnections = [] } = useNangoConnections();
+
+    // Fetch and cache available tools (MCP, custom, filesystem) in Redux
+    useAvailableTools();
 
     // Redux state - layout
     const isMobile = useAppSelector(selectIsMobile);
@@ -164,7 +168,7 @@ function KnowledgePageContent({
             }
 
             try {
-                const { getAgentDetails } = await import('@/lib/api/agent-factory');
+                const { getAgentDetails } = await import('@/lib/api/agent_factory');
                 const agentInfo = await getAgentDetails(selectedAgentId);
                 const metadata = agentInfo.metadata || {};
                 setAgentFileUploadConfig({
@@ -472,8 +476,12 @@ function KnowledgePageContent({
                     if (userId) {
                         try {
                             console.log(`[Studio] 🔍 Verifying access for conversation: ${conversationId}, userId: ${userId}`);
+                            const accessCheckHeaders: Record<string, string> = {};
+                            if (userId) {
+                                accessCheckHeaders["X-User-Id"] = userId;
+                            }
                             const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
-                                headers: { "X-User-Id": userId }
+                                headers: accessCheckHeaders
                             });
 
                             console.log(`[Studio] Access check response status: ${accessCheck.status}`);
@@ -598,23 +606,24 @@ function KnowledgePageContent({
                                         dispatch(setChatMessages([...chatMessages, userMessage]));
                                         dispatch(setIsProcessingChat(true));
                                         
-                                        // Get current chat messages for conversation history
-                                        const currentChatMessages = [...chatMessages, userMessage];
-
                                         try {
                                             // Call backend API to get suggestions
-                                            const { suggestTools } = await import('@/lib/api/agent-factory');
+                                            // Backend will fetch conversation history from DB using session_id
+                                            const { suggestTools } = await import('@/lib/api/agent_factory');
                                             const response = await suggestTools(
                                                 {
                                                     description: message,
-                                                    conversation_history: currentChatMessages.map(m => ({
-                                                        role: m.role,
-                                                        content: m.content,
-                                                    })),
+                                                    session_id: currentSessionId || undefined,
                                                 },
                                                 userId || "user-123"
                                             );
 
+                                            // Check if this is a clarification request
+                                            // Use type assertion since TypeScript might not have the latest type
+                                            const responseAny = response as any;
+                                            const needsClarification = responseAny.needs_clarification;
+                                            const questions = responseAny.questions;
+                                            
                                             // Log the response structure
                                             console.log("🔧 [AgentBuilder] API Response Structure:", {
                                                 response: response,
@@ -622,7 +631,33 @@ function KnowledgePageContent({
                                                 suggested_tools: response.suggested_tools,
                                                 agent_name: response.agent_name,
                                                 agent_description: response.agent_description,
+                                                needs_clarification: needsClarification,
+                                                questions: questions,
                                             });
+
+                                            if (needsClarification && questions && questions.length > 0) {
+                                                console.log("🔍 [AgentBuilder] Detected clarification request:", {
+                                                    needs_clarification: needsClarification,
+                                                    questions: questions,
+                                                    message: response.message,
+                                                });
+                                                
+                                                // Add assistant message with clarification questions
+                                                // Include the user message we just added
+                                                const clarificationMessage = {
+                                                    id: (Date.now() + 1).toString(),
+                                                    role: "assistant" as const,
+                                                    content: response.message || "I need more information to suggest the right tools for your agent.",
+                                                    timestamp: new Date(),
+                                                    needsClarification: true,
+                                                    clarificationQuestions: questions,
+                                                };
+                                                
+                                                // Update chat messages: include user message + clarification message
+                                                dispatch(setChatMessages([...chatMessages, userMessage, clarificationMessage]));
+                                                dispatch(setIsProcessingChat(false));
+                                                return; // Exit early, don't process tools
+                                            }
 
                                             // Convert suggested tools to SelectedTool format
                                             // Enrich with OAuth requirement from server metadata
@@ -740,7 +775,8 @@ function KnowledgePageContent({
                                                 timestamp: new Date(),
                                                 suggestedTools: suggestedToolsList,
                                             };
-                                            dispatch(setChatMessages([...currentChatMessages, assistantMessage]));
+                                            // Include the user message we just added
+                                            dispatch(setChatMessages([...chatMessages, userMessage, assistantMessage]));
                                         } catch (error) {
                                             console.error("Failed to get suggestions:", error);
                                             const errorMessage = {
@@ -749,7 +785,8 @@ function KnowledgePageContent({
                                                 content: "Sorry, I couldn't generate suggestions. Please try again.",
                                                 timestamp: new Date(),
                                             };
-                                            dispatch(setChatMessages([...currentChatMessages, errorMessage]));
+                                            // Include the user message we just added
+                                            dispatch(setChatMessages([...chatMessages, userMessage, errorMessage]));
                                         } finally {
                                             dispatch(setIsProcessingChat(false));
                                         }
@@ -759,8 +796,12 @@ function KnowledgePageContent({
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (userId) {
                                             try {
+                                                const accessCheckHeaders: Record<string, string> = {};
+                                                if (userId) {
+                                                    accessCheckHeaders["X-User-Id"] = userId;
+                                                }
                                                 const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
-                                                    headers: { "X-User-Id": userId }
+                                                    headers: accessCheckHeaders
                                                 });
                                                 if (accessCheck.ok) {
                                                     dispatch(setConversationMessages([]));
@@ -841,8 +882,12 @@ function KnowledgePageContent({
 
                                         if (userId) {
                                             try {
+                                                const accessCheckHeaders: Record<string, string> = {};
+                                                if (userId) {
+                                                    accessCheckHeaders["X-User-Id"] = userId;
+                                                }
                                                 const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
-                                                    headers: { "X-User-Id": userId }
+                                                    headers: accessCheckHeaders
                                                 });
                                                 if (accessCheck.ok) {
                                                     // Update session ID and reset chat state
@@ -1063,6 +1108,7 @@ function KnowledgePageContent({
                             selectedTool={selectedTool}
                             selectedTools={selectedTools}
                             selectedSubagents={selectedSubagents}
+                            onSubagentsChange={setSelectedSubagents}
                             onToolSelect={setSelectedTool}
                             suggestedAgentConfig={suggestedAgentConfig}
                             onAgentCreated={(agentId) => {
@@ -1111,8 +1157,12 @@ function KnowledgePageContent({
                         console.log("[Studio] Session updated, reloading messages and documents");
                         // Reload session messages
                         try {
+                            const headers: Record<string, string> = {};
+                            if (userId) {
+                                headers["X-User-Id"] = userId;
+                            }
                             const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
-                                headers: { "X-User-Id": userId || "" }
+                                headers
                             });
                             if (res.ok) {
                                 const data = await res.json();

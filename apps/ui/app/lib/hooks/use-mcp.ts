@@ -51,8 +51,8 @@ export function useMCPTools() {
   return useQuery<MCPTool[]>({
     queryKey: ["mcp", "tools"],
     queryFn: listAllTools,
-    staleTime: 30000,
-    refetchInterval: 60000,
+    // staleTime: 30000,
+    // refetchInterval: 60000,
   });
 }
 

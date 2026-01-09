@@ -137,6 +137,33 @@ class ConnectionManager:
     def is_user_online(self, user_id: str) -> bool:
         """Check if a user has any active WebSocket connections."""
         return user_id in self.user_connections and len(self.user_connections[user_id]) > 0
+    
+    async def broadcast_to_all(self, message: dict, exclude: WebSocket = None):
+        """Broadcast a message to all active WebSocket connections."""
+        disconnected = set()
+        sent_count = 0
+        
+        # Get all unique connections (from all sessions)
+        all_connections = set()
+        for connections in self.active_connections.values():
+            all_connections.update(connections)
+        
+        for connection in all_connections:
+            if connection == exclude:
+                continue
+            try:
+                await connection.send_json(message)
+                sent_count += 1
+            except Exception as e:
+                logger.error(f"Error broadcasting to connection: {e}")
+                disconnected.add(connection)
+        
+        # Clean up disconnected connections
+        for conn in disconnected:
+            self.disconnect(conn)
+        
+        logger.info(f"Broadcasted message to {sent_count} connections")
+        return sent_count
 
 
 # Global connection manager instance

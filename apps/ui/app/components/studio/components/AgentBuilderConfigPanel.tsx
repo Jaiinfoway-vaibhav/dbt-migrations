@@ -1,15 +1,19 @@
-import { PanelRight, PanelRightClose, Settings, Shield } from "lucide-react";
-import { FC, useState, useEffect } from "react";
+import { PanelRight, PanelRightClose, Settings, Shield, Database, RefreshCw, Trash2, Loader2, Plus } from "lucide-react";
+import { FC, useState, useEffect, useRef } from "react";
 import { SelectedTool } from "../AgentBuilderExplorer";
 import { useUser } from "@clerk/nextjs";
 import ToolConfigurationView from "./ToolConfigurationView";
 import AgentBasicForm from "./AgentBasicForm";
 import SelectedToolsSummary from "./SelectedToolsSummary";
 import SelectedSubagentsSummary from "./SelectedSubagentsSummary";
+import SubagentConfigurationModal from "./SubagentConfigurationModal";
 import OAuthConnectionsSection from "./OAuthConnectionsSection";
 import KnowledgeBaseSection from "./KnowledgeBaseSection";
 import CreateAgentButton from "./CreateAgentButton";
 import PolicyConfiguration, { PolicyConfig } from "./PolicyConfiguration";
+import { seedClaims, clearSeededClaims, getSeededClaimsStats } from "@/lib/api/agent_factory";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SelectedSubagent } from "../AgentBuilderExplorer";
 
 // Agent Builder Configuration Panel
 interface AgentBuilderConfigPanelProps {
@@ -17,13 +21,8 @@ interface AgentBuilderConfigPanelProps {
     onToggle: () => void;
     selectedTool?: SelectedTool | null;
     selectedTools?: SelectedTool[];
-    selectedSubagents?: Array<{
-        id: string;
-        name: string;
-        description: string;
-        system_prompt: string;
-        tools: SelectedTool[];
-    }>;
+    selectedSubagents?: SelectedSubagent[];
+    onSubagentsChange?: (subagents: SelectedSubagent[]) => void;
     onAgentCreated?: (agentId: string) => void;
     onToolSelect?: (tool: SelectedTool | null) => void;
     suggestedAgentConfig?: {
@@ -65,10 +64,13 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     selectedTool,
     selectedTools = [],
     selectedSubagents = [],
+    onSubagentsChange,
     onAgentCreated,
     onToolSelect,
     suggestedAgentConfig,
 }) => {
+    const [showSubagentModal, setShowSubagentModal] = useState(false);
+    const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
     const { user } = useUser();
     const [agentName, setAgentName] = useState("");
     const [agentDescription, setAgentDescription] = useState("");
@@ -120,13 +122,42 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     
     // Pending files to upload after agent creation
     const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+    
+    // Claims seeding
+    const queryClient = useQueryClient();
+    const [showClaimsSeeder, setShowClaimsSeeder] = useState(true);
+    const userIdForClaims = user?.id || "user-123";
+    const seedClaimsMutation = useMutation({
+        mutationFn: ({ count, clearExisting }: { count: number; clearExisting: boolean }) => 
+            seedClaims(count, clearExisting, userIdForClaims),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["seededClaimsStats"] });
+        },
+    });
+    const clearClaimsMutation = useMutation({
+        mutationFn: () => clearSeededClaims(userIdForClaims),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["seededClaimsStats"] });
+        },
+    });
+    const { data: claimsStats } = useQuery({
+        queryKey: ["seededClaimsStats", userIdForClaims],
+        queryFn: () => getSeededClaimsStats(userIdForClaims),
+        enabled: showClaimsSeeder,
+    });
 
     // Clear knowledge base state when toggle is turned off
+    const prevEnableKnowledgeBase = useRef(enableKnowledgeBase);
     useEffect(() => {
-        if (!enableKnowledgeBase) {
-            setPendingFiles([]);
-            setSelectedKnowledgeSourceTools([]);
+        if (prevEnableKnowledgeBase.current && !enableKnowledgeBase) {
+            // Only clear when transitioning from enabled to disabled
+            // This is intentional - we want to clear state when the toggle is turned off
+            queueMicrotask(() => {
+                setPendingFiles([]);
+                setSelectedKnowledgeSourceTools([]);
+            });
         }
+        prevEnableKnowledgeBase.current = enableKnowledgeBase;
     }, [enableKnowledgeBase]);
 
     // Update model when provider changes
@@ -297,7 +328,29 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
 
                         <SelectedToolsSummary selectedTools={selectedTools} />
 
-                        <SelectedSubagentsSummary selectedSubagents={selectedSubagents} />
+                        <div>
+                            <div className="flex items-center justify-between mb-2">
+                                <label className="block text-sm font-medium text-gray-700">
+                                    Subagents
+                                </label>
+                                {onSubagentsChange && (
+                                    <button
+                                        onClick={() => {
+                                            setEditingSubagent(null);
+                                            setShowSubagentModal(true);
+                                        }}
+                                        className="flex items-center gap-1 px-3 py-1.5 text-sm bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors"
+                                    >
+                                        <Plus size={14} />
+                                        Create
+                                    </button>
+                                )}
+                            </div>
+                            <SelectedSubagentsSummary 
+                                selectedSubagents={selectedSubagents || []} 
+                                onSubagentsChange={onSubagentsChange}
+                            />
+                        </div>
 
                         <OAuthConnectionsSection
                             selectedTools={selectedTools}
@@ -315,6 +368,86 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                                 onPendingFilesChange={setPendingFiles}
                             />
                         )}
+
+                        {/* Claims Seeder - Always visible for test data seeding */}
+                        <div className="p-4 bg-gradient-to-r from-amber-50 to-orange-50 rounded-xl border border-amber-200">
+                            <div className="flex items-center justify-between mb-3">
+                                <div className="flex items-center gap-2">
+                                    <Database size={18} className="text-amber-600" />
+                                    <h4 className="text-sm font-semibold text-gray-900">Test Data Seeding</h4>
+                                </div>
+                                <button
+                                    onClick={() => setShowClaimsSeeder(!showClaimsSeeder)}
+                                    className="text-xs text-amber-600 hover:text-amber-700 font-medium"
+                                >
+                                    {showClaimsSeeder ? "Hide" : "Show"}
+                                </button>
+                            </div>
+                            
+                            {showClaimsSeeder && (
+                                <div className="space-y-3">
+                                    {claimsStats && (
+                                        <div className="text-xs text-gray-600 bg-white p-2 rounded border border-amber-100">
+                                            <div className="flex justify-between mb-1">
+                                                <span>Total Seeded Claims:</span>
+                                                <span className="font-semibold">{claimsStats.total_seeded}</span>
+                                            </div>
+                                            <div className="flex justify-between mb-1">
+                                                <span>Total Amount:</span>
+                                                <span className="font-semibold">${claimsStats.total_amount.toFixed(2)}</span>
+                                            </div>
+                                            <div className="text-xs text-gray-500 mt-1">
+                                                By Status: {Object.entries(claimsStats.by_status).map(([status, count]) => `${status}: ${count}`).join(", ")}
+                                            </div>
+                                        </div>
+                                    )}
+                                    
+                                    <div className="flex gap-2">
+                                        <button
+                                            onClick={() => seedClaimsMutation.mutate({ count: 20, clearExisting: true })}
+                                            disabled={seedClaimsMutation.isPending}
+                                            className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                            {seedClaimsMutation.isPending ? (
+                                                <>
+                                                    <Loader2 size={14} className="animate-spin" />
+                                                    <span>Seeding...</span>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <RefreshCw size={14} />
+                                                    <span>Seed Claims (20)</span>
+                                                </>
+                                            )}
+                                        </button>
+                                        <button
+                                            onClick={() => clearClaimsMutation.mutate()}
+                                            disabled={clearClaimsMutation.isPending}
+                                            className="flex items-center justify-center gap-2 px-3 py-2 bg-red-600 text-white rounded-lg text-sm font-medium hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                            {clearClaimsMutation.isPending ? (
+                                                <Loader2 size={14} className="animate-spin" />
+                                            ) : (
+                                                <Trash2 size={14} />
+                                            )}
+                                        </button>
+                                    </div>
+                                    
+                                    {(seedClaimsMutation.isSuccess || clearClaimsMutation.isSuccess) && (
+                                        <div className="text-xs text-green-600 bg-green-50 p-2 rounded border border-green-200">
+                                            {seedClaimsMutation.isSuccess && `✅ Seeded ${seedClaimsMutation.data?.inserted} claims`}
+                                            {clearClaimsMutation.isSuccess && `✅ Cleared ${clearClaimsMutation.data?.deleted} claims`}
+                                        </div>
+                                    )}
+                                    
+                                    {(seedClaimsMutation.isError || clearClaimsMutation.isError) && (
+                                        <div className="text-xs text-red-600 bg-red-50 p-2 rounded border border-red-200">
+                                            Error: {seedClaimsMutation.error?.message || clearClaimsMutation.error?.message}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
 
                         <CreateAgentButton
                             agentName={agentName}
@@ -357,6 +490,33 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                     <PolicyConfiguration
                         policyConfig={policyConfig}
                         onPolicyConfigChange={setPolicyConfig}
+                    />
+                )}
+
+                {/* Subagent Configuration Modal */}
+                {showSubagentModal && onSubagentsChange && (
+                    <SubagentConfigurationModal
+                        isOpen={showSubagentModal}
+                        onClose={() => {
+                            setShowSubagentModal(false);
+                            setEditingSubagent(null);
+                        }}
+                        subagent={editingSubagent}
+                        onSave={(subagent) => {
+                            if (editingSubagent) {
+                                const index = (selectedSubagents || []).findIndex(sa => sa.id === editingSubagent.id);
+                                if (index !== -1) {
+                                    const updated = [...(selectedSubagents || [])];
+                                    updated[index] = subagent;
+                                    onSubagentsChange(updated);
+                                }
+                            } else {
+                                onSubagentsChange([...(selectedSubagents || []), subagent]);
+                            }
+                            setShowSubagentModal(false);
+                            setEditingSubagent(null);
+                        }}
+                        existingSubagents={selectedSubagents || []}
                     />
                 )}
             </div>

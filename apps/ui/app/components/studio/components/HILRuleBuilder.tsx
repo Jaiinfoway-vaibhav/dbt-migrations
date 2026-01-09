@@ -27,6 +27,11 @@ const CONDITION_OPTIONS: Array<{ value: HILCustomRule["condition"]; label: strin
 
 const TOOL_OPTIONS = [
     { value: "execute_sql_query", label: "Execute SQL Query", category: "Database" },
+    { value: "process_claim", label: "Process Claim", category: "Insurance" },
+    { value: "record_claim_decision", label: "Record Claim Decision", category: "Insurance" },
+    { value: "query_pending_claims", label: "Query Pending Claims", category: "Insurance" },
+    { value: "search_snowflake_policy", label: "Search Snowflake Policy", category: "Insurance" },
+    { value: "extract_text_from_document", label: "Extract Text from Document", category: "Insurance" },
     { value: "send_email", label: "Send Email", category: "Communication" },
     { value: "send_gmail_message", label: "Send Gmail Message", category: "Communication" },
     { value: "delete_file", label: "Delete File", category: "Filesystem" },

@@ -42,7 +42,6 @@ from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
 from .models.routes import transcription, meetings, conversations, notifications, users, sessions_sharing
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -301,10 +300,18 @@ async def create_session(request: CreateSessionRequest):
 
 
 @app.get("/api/sessions/{session_id}")
-async def get_session(session_id: str, include_messages: bool = False):
+async def get_session(
+    session_id: str,
+    include_messages: bool = False,
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
     """Get session details with optional message history."""
     if not session_repo:
         raise HTTPException(status_code=503, detail="Session persistence not enabled")
+    
+    # Require user_id for security
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
 
     session = await session_repo.get_by_session_id(session_id)
     if not session:

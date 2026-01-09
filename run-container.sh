@@ -41,7 +41,7 @@ SERVICE_CONFIG[agents]="services/agents:services/agents/Dockerfile.cloudrun:8001
 SERVICE_CONFIG[daily-briefing]="services/daily-briefing:services/daily-briefing/Dockerfile.cloudrun:8008"
 SERVICE_CONFIG[mcp-gateway]="services/mcp-gateway:services/mcp-gateway/Dockerfile.cloudrun:8005"
 SERVICE_CONFIG[context-aggregator]="services/context-aggregator:services/context-aggregator/Dockerfile.cloudrun:8006"
-SERVICE_CONFIG[agent-factory]="services/agent-factory:services/agent-factory/Dockerfile.cloudrun:8007"
+SERVICE_CONFIG[agent_factory]="services/agent_factory:services/agent_factory/Dockerfile.cloudrun:8007"
 
 # Get service name from argument
 SERVICE_NAME="${1:-}"

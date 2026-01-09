@@ -288,8 +288,8 @@ These services handle the core application logic.
 #### 11. Agent Factory
 | Property | Value |
 |----------|-------|
-| Image | Built from `services/agent-factory/Dockerfile` |
-| Container | `intellibooks-agent-factory` |
+| Image | Built from `services/agent_factory/Dockerfile` |
+| Container | `intellibooks-agent_factory` |
 | Port | `8007:8007` |
 
 **Purpose:** AI agent management:
@@ -370,7 +370,7 @@ All services communicate over a shared Docker network: `intellibooks-network`
 │  └──────────┬─────────────────────────┬──────────────┘         │
 │             │                         │                         │
 │  ┌──────────┴──────────┐   ┌──────────┴──────────┐             │
-│  │ context-aggregator  │   │   agent-factory     │             │
+│  │ context-aggregator  │   │   agent_factory     │             │
 │  └─────────────────────┘   └─────────────────────┘             │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -424,7 +424,7 @@ Services must start in this order due to dependencies:
    ├── websocket-service (depends: postgres, redis)
    ├── mcp-gateway (depends: redis)
    ├── context-aggregator (depends: mcp-gateway)
-   ├── agent-factory (depends: mcp-gateway)
+   ├── agent_factory (depends: mcp-gateway)
    └── ui (no dependencies)
 
 4. Batch Processing (separate stack)

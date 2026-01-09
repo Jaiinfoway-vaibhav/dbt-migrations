@@ -503,19 +503,74 @@ export const MessageList: FC<MessageListProps> = ({
                                     </div>
                                 )}
 
-                                <div className={contentClassName}>
-                                    <MarkdownRenderer content={message.content} isUserMessage={message.role === "user"} />
-                                </div>
+                                {/* Render ApprovalRequest if present */}
+                                {message.approvalRequest ? (
+                                    <ApprovalRequest
+                                        approvalId={message.approvalRequest.approval_id}
+                                        agentId={message.approvalRequest.agent_id}
+                                        toolName={message.approvalRequest.tool_name}
+                                        toolArguments={message.approvalRequest.tool_arguments}
+                                        expiresAt={message.approvalRequest.expires_at}
+                                        timeoutSeconds={message.approvalRequest.timeout_seconds}
+                                        metadata={message.approvalRequest.metadata}
+                                        onApprove={async (approvalId, reason) => {
+                                            try {
+                                                const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+                                                const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+                                                const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/approve`, {
+                                                    method: "POST",
+                                                    headers: {
+                                                        "Content-Type": "application/json",
+                                                        "X-User-Id": currentUserId,
+                                                    },
+                                                    body: JSON.stringify({ reason }),
+                                                });
+                                                if (!response.ok) {
+                                                    throw new Error(`Failed to approve: ${response.statusText}`);
+                                                }
+                                                console.log(`[MessageList] Approved action: ${approvalId}`);
+                                            } catch (error) {
+                                                console.error("[MessageList] Failed to approve action:", error);
+                                                alert(`Failed to approve action: ${error instanceof Error ? error.message : 'Unknown error'}`);
+                                            }
+                                        }}
+                                        onReject={async (approvalId, reason) => {
+                                            try {
+                                                const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
+                                                const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+                                                const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/reject`, {
+                                                    method: "POST",
+                                                    headers: {
+                                                        "Content-Type": "application/json",
+                                                        "X-User-Id": currentUserId,
+                                                    },
+                                                    body: JSON.stringify({ reason }),
+                                                });
+                                                if (!response.ok) {
+                                                    throw new Error(`Failed to reject: ${response.statusText}`);
+                                                }
+                                                console.log(`[MessageList] Rejected action: ${approvalId}`);
+                                            } catch (error) {
+                                                console.error("[MessageList] Failed to reject action:", error);
+                                                alert(`Failed to reject action: ${error instanceof Error ? error.message : 'Unknown error'}`);
+                                            }
+                                        }}
+                                    />
+                                ) : (
+                                    <>
+                                        <div className={contentClassName}>
+                                            <MarkdownRenderer content={message.content} isUserMessage={message.role === "user"} />
+                                        </div>
 
-                                {message.metadata?.sql ? (
-                                    <SQLQueryDisplay sql={String(message.metadata.sql)} />
-                                ) : null}
+                                        {message.metadata?.sql ? (
+                                            <SQLQueryDisplay sql={String(message.metadata.sql)} />
+                                        ) : null}
 
-                                {message.metadata?.results ? (
-                                    <QueryResultsDisplay results={message.metadata.results as Record<string, unknown>} />
-                                ) : null}
+                                        {message.metadata?.results ? (
+                                            <QueryResultsDisplay results={message.metadata.results as Record<string, unknown>} />
+                                        ) : null}
 
-                                {((message.sources && Array.isArray(message.sources) && message.sources.length > 0) ||
+                                        {((message.sources && Array.isArray(message.sources) && message.sources.length > 0) ||
                                   (message.metadata?.sources && Array.isArray(message.metadata.sources) && message.metadata.sources.length > 0) ||
                                   (message.metadata?.citations && Array.isArray(message.metadata.citations) && message.metadata.citations.length > 0)) && (
                                     <div className="mt-3 pt-3 border-t border-gray-200">
@@ -606,10 +661,12 @@ export const MessageList: FC<MessageListProps> = ({
                                             </div>
                                         )}
                                     </div>
+                                        )}
+                                    </>
                                 )}
 
                                 {/* Action buttons for assistant messages */}
-                                {message.role === "assistant" && (
+                                {message.role === "assistant" && !message.approvalRequest && (
                                     <div className="flex items-center gap-2 md:gap-4 pt-3 mt-3 border-t border-gray-100 flex-wrap">
                                         <button
                                             onClick={() => handleCopy(message.id, message.content)}

@@ -213,7 +213,7 @@ CREATE TABLE hil_approvals (
 
 ```
 services/
-├── agent-factory/
+├── agent_factory/
 │   └── src/
 │       ├── hil_store.py          # Approval CRUD operations
 │       ├── factory.py            # Tool wrapper implementation

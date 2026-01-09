@@ -20,7 +20,7 @@ import {
     deleteAgent,
     type CredentialsRequest,
     type CreateDirectAgentRequest,
-} from "@/lib/api/agent-factory";
+} from "@/lib/api/agent_factory";
 
 // Query Keys
 export const agentKeys = {
@@ -95,8 +95,8 @@ export function useCreateWorkflow() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: ({ prompt, userId }: { prompt: string; userId?: string }) =>
-            createWorkflow(prompt, userId),
+        mutationFn: ({ prompt, userId, sessionId }: { prompt: string; userId?: string; sessionId?: string }) =>
+            createWorkflow(prompt, userId, sessionId),
         onSuccess: (data) => {
             // Invalidate workflow queries
             if (data.workflow_id) {

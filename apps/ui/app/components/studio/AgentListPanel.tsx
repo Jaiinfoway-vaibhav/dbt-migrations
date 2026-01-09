@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useAgents, useExecuteAgent, useUpdateAgent, useDeleteAgent, useAgent } from "@/lib/hooks/use-agents";
 import { useUser } from "@clerk/nextjs";
-import type { AgentInfo } from "@/lib/api/agent-factory";
+import type { AgentInfo } from "@/lib/api/agent_factory";
 import { useAgentConnections, useSetAgentConnection } from "@/lib/hooks/use-agent-connections";
 import { useNangoConnections } from "@/lib/hooks/use-nango-connections";
 import { Link2 } from "lucide-react";

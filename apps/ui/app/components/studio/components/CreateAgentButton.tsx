@@ -1,6 +1,6 @@
 import { FC } from "react";
 import { CheckCircle2, RotateCw, FileText } from "lucide-react";
-import { createAgentDirect } from "@/lib/api/agent-factory";
+import { createAgentDirect } from "@/lib/api/agent_factory";
 import { getNangoProviderKey } from "@/lib/hooks/use-nango-connections";
 import { SelectedTool } from "../AgentBuilderExplorer";
 import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";

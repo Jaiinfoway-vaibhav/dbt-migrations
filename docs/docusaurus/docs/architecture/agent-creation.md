@@ -149,7 +149,7 @@ The system automatically detects similar existing agents to avoid duplicates:
 ## File Structure
 
 ```
-services/agent-factory/
+services/agent_factory/
 ├── src/
 │   ├── main.py                 # FastAPI app with workflow endpoints
 │   ├── factory.py              # DeepAgentFactory class

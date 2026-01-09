@@ -1,14 +1,15 @@
 "use client";
 
 import { FC, useState, useEffect, useRef } from "react";
-import { X, Loader2, Wrench, Plus, Trash2, FileText, LinkIcon } from "lucide-react";
+import { X, Loader2, Wrench, Plus, Trash2, FileText, LinkIcon, Bot, Edit2 } from "lucide-react";
 import { useAgent, useUpdateAgent } from "@/lib/hooks/use-agents";
 import { useAgentDocuments } from "@/lib/hooks/use-agent-documents";
 import { useUser } from "@clerk/nextjs";
-import type { CreateDirectAgentRequest } from "@/lib/api/agent-factory";
+import type { CreateDirectAgentRequest } from "@/lib/api/agent_factory";
 import AgentBuilderConfigPanel from "./components/AgentBuilderConfigPanel";
 import MCPServerBrowser from "./MCPServerBrowser";
-import type { SelectedTool } from "./AgentBuilderExplorer";
+import type { SelectedTool, SelectedSubagent } from "./AgentBuilderExplorer";
+import SubagentConfigurationModal from "./components/SubagentConfigurationModal";
 import { useMCPTools } from "@/lib/hooks/use-mcp";
 import { useNangoConnections, getNangoProviderKey } from "@/lib/hooks/use-nango-connections";
 
@@ -29,16 +30,12 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
     
     const [selectedTools, setSelectedTools] = useState<SelectedTool[]>([]);
     const [selectedKnowledgeSourceTools, setSelectedKnowledgeSourceTools] = useState<SelectedTool[]>([]);
-    const [selectedSubagents, setSelectedSubagents] = useState<Array<{
-        id: string;
-        name: string;
-        description: string;
-        system_prompt: string;
-        tools: SelectedTool[];
-    }>>([]);
+    const [selectedSubagents, setSelectedSubagents] = useState<SelectedSubagent[]>([]);
     const [showToolBrowser, setShowToolBrowser] = useState(false);
     const [showKnowledgeSourceBrowser, setShowKnowledgeSourceBrowser] = useState(false);
-    const [activeTab, setActiveTab] = useState<"config" | "tools" | "knowledge">("config");
+    const [showSubagentModal, setShowSubagentModal] = useState(false);
+    const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
+    const [activeTab, setActiveTab] = useState<"config" | "tools" | "knowledge" | "subagents">("config");
 
     // Track if we've initialized to prevent infinite loops
     const prevAgentIdRef = useRef<string | null>(null);
@@ -89,19 +86,44 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
             const regularTools = tools.filter(t => !knowledgeTools.includes(t));
 
             // Convert sub-agents
-            const subagents = ((agent.sub_agents || []) as any[]).map((sa: any, index: number) => ({
-                id: `subagent-${index}`,
-                name: sa.name || "",
-                description: sa.description || "",
-                system_prompt: sa.system_prompt || "",
-                tools: (sa.tools || []).map((toolName: string) => ({
-                    toolName,
-                    server: "system",
-                    description: "",
-                    inputSchema: {},
-                    requiresOAuth: false,
-                })),
-            }));
+            const subagents: SelectedSubagent[] = ((agent.sub_agents || []) as any[]).map((sa: any, index: number) => {
+                // Convert tool names to SelectedTool format
+                const tools: SelectedTool[] = (sa.tools || []).map((toolName: string) => {
+                    // Try to find the tool in allTools to get full details
+                    const mcpTool = allTools.find((t: any) => t.name === toolName);
+                    if (mcpTool) {
+                        const providerKey = mcpTool.server ? getNangoProviderKey(mcpTool.server) : undefined;
+                        const connection = providerKey ? connections.find((c: any) => 
+                            c.provider === providerKey || c.provider_config_key === providerKey
+                        ) : undefined;
+                        return {
+                            toolName: mcpTool.name,
+                            server: mcpTool.server || "system",
+                            description: mcpTool.description || "",
+                            inputSchema: mcpTool.inputSchema || {},
+                            requiresOAuth: (mcpTool as any)?.requiresOAuth || false,
+                            oauthProvider: providerKey || undefined,
+                            connected: !!connection,
+                        };
+                    }
+                    // Fallback for tools not found (custom/system tools)
+                    return {
+                        toolName,
+                        server: "system",
+                        description: "",
+                        inputSchema: {},
+                        requiresOAuth: false,
+                    };
+                });
+                
+                return {
+                    id: sa.id || `subagent-${index}`,
+                    name: sa.name || "",
+                    description: sa.description || "",
+                    system_prompt: sa.system_prompt || "",
+                    tools,
+                };
+            });
 
             setSelectedTools(regularTools);
             setSelectedKnowledgeSourceTools(knowledgeTools);
@@ -243,6 +265,16 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
                         Tools ({selectedTools.length})
                     </button>
                     <button
+                        onClick={() => setActiveTab("subagents")}
+                        className={`px-6 py-3 text-sm font-medium transition-colors ${
+                            activeTab === "subagents"
+                                ? "text-indigo-600 border-b-2 border-indigo-600"
+                                : "text-gray-500 hover:text-gray-700"
+                        }`}
+                    >
+                        Subagents ({selectedSubagents.length})
+                    </button>
+                    <button
                         onClick={() => setActiveTab("knowledge")}
                         className={`px-6 py-3 text-sm font-medium transition-colors ${
                             activeTab === "knowledge"
@@ -327,6 +359,97 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
                                             >
                                                 <Trash2 size={16} />
                                             </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {activeTab === "subagents" && (
+                        <div className="space-y-6">
+                            <div className="flex items-center justify-between">
+                                <div>
+                                    <h3 className="text-lg font-semibold text-gray-900">Subagents</h3>
+                                    <p className="text-sm text-gray-500 mt-1">
+                                        Manage specialized subagents for your agent
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => {
+                                        setEditingSubagent(null);
+                                        setShowSubagentModal(true);
+                                    }}
+                                    className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
+                                >
+                                    <Plus size={16} />
+                                    Create Subagent
+                                </button>
+                            </div>
+
+                            {selectedSubagents.length === 0 ? (
+                                <div className="text-center py-12 border-2 border-dashed border-gray-300 rounded-lg">
+                                    <Bot className="mx-auto h-12 w-12 text-gray-400" />
+                                    <h3 className="mt-2 text-sm font-medium text-gray-900">No subagents</h3>
+                                    <p className="mt-1 text-sm text-gray-500">
+                                        Create specialized subagents to handle specific tasks.
+                                    </p>
+                                    <button
+                                        onClick={() => {
+                                            setEditingSubagent(null);
+                                            setShowSubagentModal(true);
+                                        }}
+                                        className="mt-4 inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
+                                    >
+                                        <Plus size={16} />
+                                        Create Subagent
+                                    </button>
+                                </div>
+                            ) : (
+                                <div className="space-y-3">
+                                    {selectedSubagents.map((subagent) => (
+                                        <div
+                                            key={subagent.id}
+                                            className="flex items-start justify-between p-4 bg-purple-50 border border-purple-200 rounded-lg"
+                                        >
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex items-center gap-2 mb-1">
+                                                    <Bot size={16} className="text-purple-600 shrink-0" />
+                                                    <h4 className="font-medium text-purple-900">{subagent.name}</h4>
+                                                </div>
+                                                {subagent.description && (
+                                                    <p className="text-sm text-purple-700 mt-1 mb-2">{subagent.description}</p>
+                                                )}
+                                                <div className="text-xs text-purple-600 mt-2">
+                                                    {subagent.tools.length} tool{subagent.tools.length !== 1 ? 's' : ''}
+                                                    {subagent.tools.length > 0 && (
+                                                        <span className="ml-2">
+                                                            ({subagent.tools.map(t => t.toolName).join(", ")})
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="flex items-center gap-2 ml-4 shrink-0">
+                                                <button
+                                                    onClick={() => {
+                                                        setEditingSubagent(subagent);
+                                                        setShowSubagentModal(true);
+                                                    }}
+                                                    className="p-2 text-purple-600 hover:bg-purple-100 rounded-lg transition-colors"
+                                                    title="Edit subagent"
+                                                >
+                                                    <Edit2 size={16} />
+                                                </button>
+                                                <button
+                                                    onClick={() => {
+                                                        setSelectedSubagents(prev => prev.filter(sa => sa.id !== subagent.id));
+                                                    }}
+                                                    className="p-2 text-red-600 hover:bg-red-100 rounded-lg transition-colors"
+                                                    title="Delete subagent"
+                                                >
+                                                    <Trash2 size={16} />
+                                                </button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -492,6 +615,35 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
                             setSelectedKnowledgeSourceTools(newTools);
                             setShowKnowledgeSourceBrowser(false);
                         }}
+                    />
+                )}
+
+                {/* Subagent Configuration Modal */}
+                {showSubagentModal && (
+                    <SubagentConfigurationModal
+                        isOpen={showSubagentModal}
+                        onClose={() => {
+                            setShowSubagentModal(false);
+                            setEditingSubagent(null);
+                        }}
+                        subagent={editingSubagent}
+                        onSave={(subagent) => {
+                            if (editingSubagent) {
+                                // Update existing
+                                const index = selectedSubagents.findIndex(sa => sa.id === editingSubagent.id);
+                                if (index !== -1) {
+                                    const updated = [...selectedSubagents];
+                                    updated[index] = subagent;
+                                    setSelectedSubagents(updated);
+                                }
+                            } else {
+                                // Create new
+                                setSelectedSubagents([...selectedSubagents, subagent]);
+                            }
+                            setShowSubagentModal(false);
+                            setEditingSubagent(null);
+                        }}
+                        existingSubagents={selectedSubagents}
                     />
                 )}
             </div>

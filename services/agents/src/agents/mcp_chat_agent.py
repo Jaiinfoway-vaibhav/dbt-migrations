@@ -92,7 +92,7 @@ Guidelines:
 
 If you need to call an MCP tool, respond with a JSON block like this:
 ```json
-{{"action": "mcp_call", "tool": "tool_name", "server": "server_name", "arguments": {{"key": "value"}}}}
+{{{{"action": "mcp_call", "tool": "tool_name", "server": "server_name", "arguments": {{{{"key": "value"}}}}}}}}
 ```
 
 After receiving tool results, summarize them naturally for the user."""

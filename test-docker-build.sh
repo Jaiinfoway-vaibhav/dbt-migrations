@@ -35,7 +35,7 @@ SERVICES=(
     "services/daily-briefing:services/daily-briefing/Dockerfile.cloudrun:8008"
     "services/mcp-gateway:services/mcp-gateway/Dockerfile.cloudrun:8005"
     "services/context-aggregator:services/context-aggregator/Dockerfile.cloudrun:8006"
-    "services/agent-factory:services/agent-factory/Dockerfile.cloudrun:8007"
+    "services/agent_factory:services/agent_factory/Dockerfile.cloudrun:8007"
 )
 
 echo ""
@@ -170,10 +170,10 @@ if [ ${#failed_builds[@]} -eq 0 ]; then
     echo "   View WS logs:     docker logs -f websocket-test"
     echo ""
     echo "🛑 To Stop All Containers:"
-    echo "   docker stop ui-test rag-test websocket-test agents-test daily-briefing-test mcp-gateway-test context-aggregator-test agent-factory-test"
+    echo "   docker stop ui-test rag-test websocket-test agents-test daily-briefing-test mcp-gateway-test context-aggregator-test agent_factory-test"
     echo ""
     echo "🗑️  To Remove All Containers:"
-    echo "   docker rm ui-test rag-test websocket-test agents-test daily-briefing-test mcp-gateway-test context-aggregator-test agent-factory-test"
+    echo "   docker rm ui-test rag-test websocket-test agents-test daily-briefing-test mcp-gateway-test context-aggregator-test agent_factory-test"
     echo ""
     echo "✅ All services are running! Open http://localhost:3000 in your browser."
     echo ""

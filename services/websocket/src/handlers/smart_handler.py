@@ -38,103 +38,37 @@ project_root = services_path.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-# Lazy import agents to avoid dependency issues at module load time
-ChatAgent = None
-ResearchAgent = None
-AnalyticsAgent = None
-IntelligenceQueryAgent = None
+try:
+    from services.agents.src.agents.chat_agent import ChatAgent
+    CHAT_AGENT_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"ChatAgent not available: {e}")
+    ChatAgent = None
+    CHAT_AGENT_AVAILABLE = False
 
-CHAT_AGENT_AVAILABLE = False
-RESEARCH_AGENT_AVAILABLE = False
-ANALYTICS_AGENT_AVAILABLE = False
-INTELLIGENCE_AGENT_AVAILABLE = False
+try:
+    from services.agents.src.agents.research_agent import ResearchAgent
+    RESEARCH_AGENT_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"ResearchAgent not available: {e}")
+    ResearchAgent = None
+    RESEARCH_AGENT_AVAILABLE = False
 
-# Track import failures to avoid repeated attempts
-_agents_import_failed = False
+try:
+    from services.agents.src.agents.analytics_agent import AnalyticsAgent
+    ANALYTICS_AGENT_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"AnalyticsAgent not available: {e}")
+    AnalyticsAgent = None
+    ANALYTICS_AGENT_AVAILABLE = False
 
-def _lazy_import_agents():
-    """Lazy import all agents - only import when needed."""
-    global ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent
-    global CHAT_AGENT_AVAILABLE, RESEARCH_AGENT_AVAILABLE, ANALYTICS_AGENT_AVAILABLE, INTELLIGENCE_AGENT_AVAILABLE
-    global _agents_import_failed
-    
-    # If we've already tried and failed, don't try again
-    if _agents_import_failed:
-        return
-    
-    # If all agents are already imported, return early
-    if all([ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent]):
-        return
-    
-    try:
-        # Import directly from module files to avoid triggering __init__.py imports
-        import importlib.util
-        import os
-        
-        # Get the agents directory path
-        agents_dir = project_root / "services" / "agents" / "src" / "agents"
-        logger.info(f"Agents directory: {agents_dir} {project_root} {os.getcwd()}")
-        # Try to import ChatAgent directly
-        chat_agent_path = agents_dir / "chat_agent.py"
-        if chat_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("chat_agent", chat_agent_path)
-            chat_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(chat_module)
-            ChatAgent = getattr(chat_module, "ChatAgent", None)
-            if ChatAgent:
-                CHAT_AGENT_AVAILABLE = True
-                logger.debug("Imported ChatAgent directly from file")
-    except Exception as e:
-        logger.warning(f"ChatAgent not available: {e}")
-        ChatAgent = None
-        CHAT_AGENT_AVAILABLE = False
-
-    try:
-        # Import ResearchAgent directly from file to avoid __init__.py
-        research_agent_path = agents_dir / "research_agent.py"
-        if research_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("research_agent", research_agent_path)
-            research_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(research_module)
-            ResearchAgent = getattr(research_module, "ResearchAgent", None)
-            if ResearchAgent:
-                RESEARCH_AGENT_AVAILABLE = True
-                logger.debug("Imported ResearchAgent directly from file")
-    except Exception as e:
-        logger.warning(f"ResearchAgent not available: {e}")
-        ResearchAgent = None
-        RESEARCH_AGENT_AVAILABLE = False
-
-    try:
-        analytics_agent_path = agents_dir / "analytics_agent.py"
-        if analytics_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("analytics_agent", analytics_agent_path)
-            analytics_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(analytics_module)
-            AnalyticsAgent = getattr(analytics_module, "AnalyticsAgent", None)
-            if AnalyticsAgent:
-                ANALYTICS_AGENT_AVAILABLE = True
-                logger.debug("Imported AnalyticsAgent directly from file")
-    except Exception as e:
-        logger.warning(f"AnalyticsAgent not available: {e}")
-        AnalyticsAgent = None
-        ANALYTICS_AGENT_AVAILABLE = False
-
-    try:
-        intelligence_agent_path = agents_dir / "intelligence_query_agent.py"
-        if intelligence_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("intelligence_query_agent", intelligence_agent_path)
-            intelligence_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(intelligence_module)
-            IntelligenceQueryAgent = getattr(intelligence_module, "IntelligenceQueryAgent", None)
-            if IntelligenceQueryAgent:
-                INTELLIGENCE_AGENT_AVAILABLE = True
-                logger.debug("Imported IntelligenceQueryAgent directly from file")
-    except Exception as e:
-        logger.warning(f"IntelligenceQueryAgent not available: {e}")
-        IntelligenceQueryAgent = None
-        INTELLIGENCE_AGENT_AVAILABLE = False
-        _agents_import_failed = True  # Mark as failed if critical agent fails
+try:
+    from services.agents.src.agents.intelligence_query_agent import IntelligenceQueryAgent
+    INTELLIGENCE_AGENT_AVAILABLE = True
+except ImportError as e:
+    logger.warning(f"IntelligenceQueryAgent not available: {e}")
+    IntelligenceQueryAgent = None
+    INTELLIGENCE_AGENT_AVAILABLE = False
 
 
 class MessageIntent(Enum):
@@ -335,9 +269,6 @@ async def send_status_update(
 
 async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
     """Process message with chat agent (no RAG)."""
-    # Lazy import agents only when needed
-    _lazy_import_agents()
-    
     if not CHAT_AGENT_AVAILABLE or ChatAgent is None:
         return ChatResponse(
             type="message",
@@ -471,9 +402,6 @@ async def process_with_analytics_agent(message: ChatMessage, db_config: Optional
 
 async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
     """Process message with intelligence query agent (uses stored Daily Briefing data - FAST)."""
-    # Lazy import agents only when needed
-    _lazy_import_agents()
-    
     if not INTELLIGENCE_AGENT_AVAILABLE or IntelligenceQueryAgent is None:
         logger.warning("Intelligence agent not available, falling back to research agent")
         return await process_with_research_agent(message)
@@ -526,9 +454,6 @@ async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
 
 async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
     """Process message with research agent (RAG + live MCP calls)."""
-    # Lazy import agents only when needed
-    _lazy_import_agents()
-    
     if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
         return ChatResponse(
             type="message",
