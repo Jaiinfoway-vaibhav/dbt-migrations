@@ -180,16 +180,23 @@ export default function IntelligenceBrief({ userId, role, teamId }: Intelligence
 
     try {
       let url = '';
-      let options: RequestInit = { method: 'GET' };
+      let options: RequestInit = {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      };
 
       if (role === 'IC') {
-        url = `http://localhost:8008/api/brief/ic?user_id=${encodeURIComponent(userId)}`;
+        url = `http://localhost:8020/api/brief/ic`;
         options.method = 'POST';
+        options.body = JSON.stringify({ user_id: userId });
       } else if (role === 'Manager' && teamId) {
-        url = `http://localhost:8008/api/brief/manager?user_id=${encodeURIComponent(userId)}&team_id=${encodeURIComponent(teamId)}`;
+        url = `http://localhost:8020/api/brief/manager`;
         options.method = 'POST';
+        options.body = JSON.stringify({ user_id: userId, team_id: teamId });
       } else if (role === 'Leadership') {
-        url = `http://localhost:8008/api/brief/leadership`;
+        url = `http://localhost:8020/api/brief/leadership`;
         options.method = 'GET';
       }
 

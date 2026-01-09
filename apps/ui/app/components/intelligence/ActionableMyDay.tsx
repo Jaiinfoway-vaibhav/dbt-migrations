@@ -42,12 +42,17 @@ import { CheckSquare, LayoutDashboard, FileText as FileTextIcon, TrendingUp as T
 import { DataChat } from "./DataChat";
 import IntelligenceBrief from "./IntelligenceBrief";
 import RoleSelector, { UserRole } from "./RoleSelector";
+import RoleDisplay from "./RoleDisplay";
+import { useUserRole } from "@/lib/hooks/use-user-role";
 
 interface ActionableMyDayProps {
   userId: string;
 }
 
 export function ActionableMyDay({ userId }: ActionableMyDayProps) {
+  // Get user role from Clerk automatically
+  const { role: userRole, teamId: clerkTeamId } = useUserRole();
+
   const [analysis, setAnalysis] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"focus" | "all" | "planned">("focus");
@@ -71,8 +76,9 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
   const [prioritizing, setPrioritizing] = useState(false);
   const [groupByProject, setGroupByProject] = useState(false);
   const [projects, setProjects] = useState<Record<string, any[]>>({});
-  const [userRole, setUserRole] = useState<UserRole>('IC');
-  const [teamId, setTeamId] = useState<string>('team_engineering');
+
+  // Use teamId from Clerk or fallback to default
+  const teamId = clerkTeamId || 'team_engineering';
 
   useEffect(() => {
     fetchIntelligence();
@@ -1763,13 +1769,14 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
             </div>
 
             <div className="p-6">
-              <RoleSelector
+              {/* Role Display - Read-only, managed by Clerk */}
+              <RoleDisplay
                 currentRole={userRole}
-                onRoleChange={setUserRole}
                 teamId={teamId}
-                onTeamIdChange={setTeamId}
+                source="clerk"
               />
 
+              {/* Intelligence Brief - Automatically adapts to Clerk role */}
               <IntelligenceBrief
                 userId={userId}
                 role={userRole}

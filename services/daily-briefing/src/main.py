@@ -3,9 +3,10 @@
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime, timedelta, date
-from typing import Optional
+from typing import Optional, Any
 import logging
 import httpx
+import json
 
 from .config import settings
 from .storage import PostgresStorage
@@ -41,6 +42,22 @@ storage = PostgresStorage(settings.database_url, config=settings)
 KNOWLEDGE_GRAPH_URL = "http://localhost:8020"
 
 
+def serialize_for_json(obj: Any) -> Any:
+    """
+    Recursively serialize objects for JSON, converting datetime to ISO strings.
+    """
+    if isinstance(obj, datetime):
+        return obj.isoformat()
+    elif isinstance(obj, date):
+        return obj.isoformat()
+    elif isinstance(obj, dict):
+        return {k: serialize_for_json(v) for k, v in obj.items()}
+    elif isinstance(obj, (list, tuple)):
+        return [serialize_for_json(item) for item in obj]
+    else:
+        return obj
+
+
 async def ingest_to_knowledge_graph(user_id: str, activities: list) -> dict:
     """
     Ingest activities into knowledge graph service.
@@ -53,12 +70,15 @@ async def ingest_to_knowledge_graph(user_id: str, activities: list) -> dict:
         return {"success": False, "message": "No activities"}
 
     try:
+        # Serialize activities to handle datetime objects
+        serialized_activities = serialize_for_json(activities)
+
         async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.post(
                 f"{KNOWLEDGE_GRAPH_URL}/api/graph/ingest",
                 json={
                     "user_id": user_id,
-                    "activities": activities
+                    "activities": serialized_activities
                 }
             )
 
@@ -956,6 +976,127 @@ async def get_leadership_brief():
         raise HTTPException(
             status_code=500,
             detail=f"Failed to fetch Leadership brief: {str(e)}"
+        )
+
+
+@app.post("/api/data/generate-realistic")
+async def generate_realistic_work_data(
+    user_email: str = Query(..., description="User email address")
+):
+    """
+    Generate realistic work graph data for testing the intelligence system.
+
+    This endpoint:
+    1. Generates a realistic work scenario with 3 projects, 8 people, 30 tasks
+    2. Creates meaningful blocking chains and dependencies
+    3. Ingests data into Neo4j knowledge graph via knowledge-graph service
+
+    The scenario includes:
+    - Intentional capacity issues (overloaded tech lead)
+    - 4-level deep blocker chain
+    - Cross-project dependencies
+    - Real team collaboration patterns
+
+    Args:
+        user_email: User email address for association
+
+    Returns:
+        Generation and ingestion statistics
+    """
+    try:
+        logger.info(f"Generating realistic work data for {user_email}")
+
+        # Import generator
+        from .collectors.synthetic_data_generator import SyntheticDataGenerator
+
+        # Create generator instance
+        generator = SyntheticDataGenerator()
+
+        # Generate realistic work graph
+        logger.info("📊 Generating realistic work scenario...")
+        work_graph = await generator.generate_realistic_work_graph(user_email)
+
+        logger.info(f"✓ Generated work graph: {work_graph['metadata']['total_people']} people, "
+                   f"{work_graph['metadata']['total_projects']} projects, "
+                   f"{work_graph['metadata']['total_tasks']} tasks")
+
+        # Send to knowledge graph service for ingestion
+        logger.info("📤 Sending to knowledge graph service...")
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(
+                f"{KNOWLEDGE_GRAPH_URL}/api/graph/ingest-realistic",
+                json={
+                    "user_email": user_email,
+                    "work_graph": work_graph
+                }
+            )
+
+            if response.status_code == 200:
+                result = response.json()
+                logger.info(f"✓ Knowledge graph ingestion complete: {result.get('stats')}")
+
+                # Also generate synthetic activities for the My Day dashboard
+                logger.info("📧 Generating synthetic activities for My Day...")
+                activities_count = 0
+                try:
+                    # Use the same approach as the original /api/activities/generate endpoint
+                    async with ContextAggregatorCollector(
+                        nango_secret_key=settings.nango_secret_key,
+                        context_aggregator_url=settings.context_aggregator_url,
+                        mcp_gateway_url=settings.mcp_gateway_url,
+                        rag_service_url=settings.rag_service_url,
+                        attachment_storage_path=settings.attachment_storage_path,
+                        anthropic_api_key=settings.anthropic_api_key,
+                        openrouter_api_key=settings.openrouter_api_key,
+                        openrouter_model=settings.openrouter_model,
+                        use_synthetic_data=True  # Force synthetic data
+                    ) as collector:
+                        activities_result = await collector.collect_and_process(user_email, 168)
+
+                    activities = activities_result["activities"]
+
+                    # Store activities
+                    if activities:
+                        activities_count = await storage.store_activities(user_email, activities)
+                        logger.info(f"✓ Generated and stored {activities_count} synthetic activities for My Day")
+
+                        # Ingest into knowledge graph
+                        try:
+                            graph_result = await ingest_to_knowledge_graph(user_email, activities)
+                            if graph_result.get("success"):
+                                logger.info("✓ Activities knowledge graph ingestion complete")
+                        except Exception as kg_error:
+                            logger.warning(f"Activities knowledge graph ingestion failed (non-critical): {kg_error}")
+                except Exception as act_error:
+                    logger.warning(f"Failed to generate activities (non-critical): {act_error}", exc_info=True)
+                    activities_count = 0
+
+                return {
+                    "success": True,
+                    "message": "Realistic work data generated and ingested successfully",
+                    "metadata": work_graph["metadata"],
+                    "ingestion_stats": result.get("stats"),
+                    "activities_generated": activities_count,
+                    "details": result
+                }
+            else:
+                logger.error(f"Knowledge graph ingestion failed: {response.status_code} - {response.text}")
+                raise HTTPException(
+                    status_code=response.status_code,
+                    detail=f"Knowledge graph service error: {response.text}"
+                )
+
+    except httpx.ConnectError:
+        logger.error("⚠ Knowledge graph service not available (connection refused)")
+        raise HTTPException(
+            status_code=503,
+            detail="Knowledge graph service unavailable - please ensure it's running on port 8020"
+        )
+    except Exception as e:
+        logger.error(f"Error generating realistic work data: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to generate realistic work data: {str(e)}"
         )
 
 
