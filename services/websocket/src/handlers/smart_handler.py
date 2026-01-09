@@ -73,7 +73,7 @@ def _lazy_import_agents():
         
         # Get the agents directory path
         agents_dir = project_root / "services" / "agents" / "src" / "agents"
-        
+        logger.info(f"Agents directory: {agents_dir} {project_root} {os.getcwd()}")
         # Try to import ChatAgent directly
         chat_agent_path = agents_dir / "chat_agent.py"
         if chat_agent_path.exists():

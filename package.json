@@ -6,7 +6,7 @@
   "scripts": {
     "build": "turbo build",
     "dev": "turbo dev",
-    "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag,agent-factory,docs,ctx,mcp-gw,briefing,intel,email,msg,meet,task -c blue,cyan,green,yellow,magenta,white,gray,red,brightCyan,brightMagenta,brightBlue,brightGreen,brightYellow,brightRed \"pnpm dev:ui\" \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent-factory\" \"pnpm dev:docs\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:daily-briefing\" \"pnpm dev:intelligence\" \"pnpm dev:email-sender\" \"pnpm dev:message-sender\" \"pnpm dev:meeting-scheduler\" \"pnpm dev:task-updater\"",
+    "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag,agent-factory,docs,ctx,mcp-gw,briefing,intel,email,msg,meet,task,kg -c blue,cyan,green,yellow,magenta,white,gray,red,brightCyan,brightMagenta,brightBlue,brightGreen,brightYellow,brightRed,brightWhite \"pnpm dev:ui\" \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent-factory\" \"pnpm dev:docs\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:daily-briefing\" \"pnpm dev:intelligence\" \"pnpm dev:email-sender\" \"pnpm dev:message-sender\" \"pnpm dev:meeting-scheduler\" \"pnpm dev:task-updater\" \"pnpm dev:knowledge-graph\"",
     "dev:docs": "pnpm --filter @intellibooks/docs start",
     "dev:context": "node scripts/run-python-service.js context-aggregator",
     "dev:mcp-gateway": "node scripts/run-python-service.js mcp-gateway",
@@ -21,6 +21,7 @@
     "dev:message-sender": "node scripts/run-python-service.js message-sender",
     "dev:meeting-scheduler": "node scripts/run-python-service.js meeting-scheduler",
     "dev:task-updater": "node scripts/run-python-service.js task-updater",
+    "dev:knowledge-graph": "node scripts/run-python-service.js knowledge-graph",
     "dev:gmail-mcp": "node scripts/run-python-service.js gmail-mcp",
     "dev:github-mcp": "node scripts/run-python-service.js github-mcp",
     "mcp": "node scripts/run-mcp-services.js",

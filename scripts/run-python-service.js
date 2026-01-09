@@ -34,6 +34,7 @@ const serviceMap = {
   'context-aggregator': 'services.context-aggregator.src.main:app',
   'daily-briefing': 'services.daily-briefing.src.main:app',
   'intelligence-engine': 'services.intelligence-engine.src.main:app',
+  'knowledge-graph': 'services.knowledge-graph.main:app',
   'email-sender': 'services.email-sender.main:app',
   'message-sender': 'services.message-sender.main:app',
   'meeting-scheduler': 'services.meeting-scheduler.main:app',
@@ -97,6 +98,7 @@ const serviceDirMap = {
   'context-aggregator': 'services/context-aggregator',
   'daily-briefing': 'services/daily-briefing',
   'intelligence-engine': 'services/intelligence-engine',
+  'knowledge-graph': 'services/knowledge-graph',
   'email-sender': 'services/email-sender',
   'message-sender': 'services/message-sender',
   'meeting-scheduler': 'services/meeting-scheduler',
@@ -117,7 +119,7 @@ const serviceDir = serviceDirMap[serviceName] || 'services';
 
 // Services that should skip hot reload (to avoid issues)
 // On Windows, glob patterns in --reload-exclude get expanded by shell, causing issues
-const skipReloadServices = ['rag', 'websocket', 'agents', 'agent-factory', 'mcp-gateway', 'context-aggregator', 'daily-briefing', 'intelligence-engine', 'email-sender', 'message-sender', 'meeting-scheduler', 'task-updater', 'gmail-mcp', 'github-mcp', 'slack-mcp', 'teams-mcp', 'zoom-mcp', 'clickup-mcp', 'notion-mcp', 'jira-mcp', 'drive-mcp', 'azure-devops-mcp'];
+const skipReloadServices = ['rag', 'websocket', 'agents', 'agent-factory', 'mcp-gateway', 'context-aggregator', 'daily-briefing', 'intelligence-engine', 'knowledge-graph', 'email-sender', 'message-sender', 'meeting-scheduler', 'task-updater', 'gmail-mcp', 'github-mcp', 'slack-mcp', 'teams-mcp', 'zoom-mcp', 'clickup-mcp', 'notion-mcp', 'jira-mcp', 'drive-mcp', 'azure-devops-mcp'];
 
 // Build uvicorn command arguments
 const args = [

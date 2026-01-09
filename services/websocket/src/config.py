@@ -29,7 +29,7 @@ def get_ports_config():
             "infrastructure": {"redis": 6379},
         }
     
-    with open(core_path, "r") as f:
+    with open(core_path, "r", encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -63,16 +63,12 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:3001", "http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:3001"]
 
     # Database - Use PostgreSQL
+    # Check DATABASE_URL first, then fall back to individual components
     postgres_host: str = "localhost"
     postgres_port: int = 5432
     postgres_db: str = "intellibooks"
     postgres_user: str = "admin"
     postgres_password: str = "devpassword123"
-
-    @property
-    def database_url(self) -> str:
-        """Get PostgreSQL connection URL."""
-        return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
 
     # Clerk
     clerk_secret_key: str = ""
@@ -85,10 +81,25 @@ class Settings(BaseSettings):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        # Handle DATABASE_URL environment variable (check after pydantic loads env vars)
+        import os
+        database_url_env = os.getenv("DATABASE_URL", "")
+        if database_url_env:
+            # Store it for the property to use
+            self._database_url = database_url_env
         # Override port from ports.json
         ports_config = get_ports_config()
         if "services" in ports_config and "websocket" in ports_config["services"]:
             self.port = ports_config["services"]["websocket"]
+
+    @property
+    def database_url(self) -> str:
+        """Get PostgreSQL connection URL."""
+        # If DATABASE_URL is explicitly set, use it
+        if hasattr(self, '_database_url') and self._database_url:
+            return self._database_url
+        # Otherwise build from components
+        return f"postgresql://{self.postgres_user}:{self.postgres_password}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
 
 
 @lru_cache()
