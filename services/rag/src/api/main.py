@@ -44,21 +44,35 @@ pipeline = None
 db_pool = None
 document_repo = None
 session_repo = None
+kg_repo = None
+extraction_repo = None
+query_repo = None
 
 
 async def init_database():
     """Initialize database connection and repositories."""
-    global db_pool, document_repo, session_repo
+    global db_pool, document_repo, session_repo, kg_repo, extraction_repo, query_repo
 
     try:
-        from intellibooks_db.database import get_db_pool, ensure_schema, DocumentRepository, SessionRepository
+        from intellibooks_db.database import (
+            get_db_pool,
+            ensure_schema,
+            DocumentRepository,
+            SessionRepository,
+            KnowledgeGraphRepository,
+            EntityExtractionRepository,
+            RAGQueryRepository
+        )
 
         db_pool = await get_db_pool()
         if db_pool:
             await ensure_schema()
             document_repo = DocumentRepository(db_pool)
             session_repo = SessionRepository(db_pool)
-            logger.info("✅ PostgreSQL persistence enabled")
+            kg_repo = KnowledgeGraphRepository(db_pool)
+            extraction_repo = EntityExtractionRepository(db_pool)
+            query_repo = RAGQueryRepository(db_pool)
+            logger.info("✅ PostgreSQL persistence enabled with history tracking")
         else:
             logger.warning("⚠️ Running without PostgreSQL persistence")
     except ImportError as e:
@@ -1751,6 +1765,157 @@ async def execute_neo4j_query(request: Neo4jQueryRequest):
         raise
     except Exception as e:
         logger.exception(f"Neo4j query failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== Knowledge Graph History Endpoints ====================
+
+@app.get("/api/rag/knowledge-graph/snapshots")
+async def list_knowledge_graph_snapshots(
+    session_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+):
+    """List all knowledge graph snapshots for a session."""
+    if not kg_repo:
+        raise HTTPException(status_code=503, detail="Knowledge graph history not enabled")
+
+    try:
+        if session_id:
+            snapshots = await kg_repo.list_session_snapshots(session_id, limit, offset)
+        else:
+            # TODO: Add user-level listing if needed
+            snapshots = []
+
+        return {
+            "success": True,
+            "snapshots": snapshots,
+            "count": len(snapshots),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to list snapshots: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/knowledge-graph/snapshots/{snapshot_id}")
+async def get_knowledge_graph_snapshot(snapshot_id: str):
+    """Get a specific knowledge graph snapshot by ID."""
+    if not kg_repo:
+        raise HTTPException(status_code=503, detail="Knowledge graph history not enabled")
+
+    try:
+        snapshot = await kg_repo.get_snapshot(snapshot_id)
+        if not snapshot:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+
+        return {
+            "success": True,
+            "snapshot": snapshot,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to get snapshot: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/rag/knowledge-graph/snapshots/{snapshot_id}")
+async def delete_knowledge_graph_snapshot(snapshot_id: str):
+    """Delete a knowledge graph snapshot."""
+    if not kg_repo:
+        raise HTTPException(status_code=503, detail="Knowledge graph history not enabled")
+
+    try:
+        success = await kg_repo.delete_snapshot(snapshot_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+
+        return {
+            "success": True,
+            "message": "Snapshot deleted successfully",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to delete snapshot: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/extractions")
+async def list_entity_extractions(
+    document_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    limit: int = 50,
+):
+    """List entity extraction history."""
+    if not extraction_repo:
+        raise HTTPException(status_code=503, detail="Extraction history not enabled")
+
+    try:
+        if document_id:
+            extractions = await extraction_repo.get_document_extractions(document_id, limit)
+        elif session_id:
+            extractions = await extraction_repo.get_session_extractions(session_id, limit)
+        else:
+            extractions = []
+
+        return {
+            "success": True,
+            "extractions": extractions,
+            "count": len(extractions),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to list extractions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/queries/history")
+async def list_rag_queries(
+    session_id: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    """List RAG query history for a session."""
+    if not query_repo:
+        raise HTTPException(status_code=503, detail="Query history not enabled")
+
+    try:
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id is required")
+
+        queries = await query_repo.get_session_queries(session_id, limit, offset)
+
+        return {
+            "success": True,
+            "queries": queries,
+            "count": len(queries),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to list queries: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/queries/analytics")
+async def get_query_analytics(
+    user_id: str,
+    days: int = 30,
+):
+    """Get RAG query analytics for a user."""
+    if not query_repo:
+        raise HTTPException(status_code=503, detail="Query history not enabled")
+
+    try:
+        analytics = await query_repo.get_user_analytics(user_id, days)
+
+        return {
+            "success": True,
+            "analytics": analytics,
+        }
+    except Exception as e:
+        logger.exception(f"Failed to get analytics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

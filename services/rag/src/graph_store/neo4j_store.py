@@ -145,6 +145,7 @@ class Neo4jStore:
             e.description = $description,
             e.confidence = $confidence,
             e.metadata = $metadata,
+            e.source = 'rag',
             e.updated_at = datetime()
         WITH e
         OPTIONAL MATCH (c:Chunk {id: $chunk_id})
@@ -184,6 +185,7 @@ class Neo4jStore:
             e.type = entity.type,
             e.description = entity.description,
             e.confidence = entity.confidence,
+            e.source = 'rag',
             e.updated_at = datetime()
         WITH e, entity
         OPTIONAL MATCH (c:Chunk {id: $chunk_id})
@@ -320,6 +322,7 @@ class Neo4jStore:
         MERGE (d:Document {id: $id})
         SET d.filename = $filename,
             d.session_id = $session_id,
+            d.source = 'rag',
             d.created_at = datetime()
         RETURN d
         """
@@ -346,7 +349,8 @@ class Neo4jStore:
         query = """
         MERGE (c:Chunk {id: $chunk_id})
         SET c.content = $content,
-            c.position = $position
+            c.position = $position,
+            c.source = 'rag'
         WITH c
         MATCH (d:Document {id: $document_id})
         MERGE (c)-[:PART_OF]->(d)
@@ -644,12 +648,18 @@ class Neo4jStore:
             logger.error(f"Failed to get stats: {e}")
         return {"entities": 0, "relationships": 0, "documents": 0, "chunks": 0}
 
-    async def clear(self, user_id: Optional[str] = None) -> bool:
-        """Clear all nodes and relationships from Neo4j.
+    async def clear(self, user_id: Optional[str] = None, source: str = "rag") -> bool:
+        """Clear RAG nodes and relationships from Neo4j.
+
+        This only clears nodes with source='rag' to avoid deleting
+        Daily Briefing knowledge graph data.
 
         Args:
             user_id: Optional user_id to clear only specific user's data.
-                    If None, clears everything.
+                    If None, clears all RAG data.
+            source: Data source to clear (default: 'rag').
+                   Use 'rag' for document-based entities.
+                   Daily Briefing uses 'daily_briefing' or other sources.
 
         Returns:
             True if successful, False otherwise.
@@ -661,19 +671,23 @@ class Neo4jStore:
         try:
             async with self.session() as session:
                 if user_id:
-                    # Clear only specific user's data
+                    # Clear only specific user's RAG data
                     query = """
                     MATCH (n)
-                    WHERE n.user_id = $user_id
+                    WHERE n.source = $source AND n.user_id = $user_id
                     DETACH DELETE n
                     """
-                    await session.run(query, user_id=user_id)
-                    logger.info(f"Cleared Neo4j data for user_id: {user_id}")
+                    await session.run(query, source=source, user_id=user_id)
+                    logger.info(f"Cleared Neo4j {source} data for user_id: {user_id}")
                 else:
-                    # Clear everything
-                    query = "MATCH (n) DETACH DELETE n"
-                    await session.run(query)
-                    logger.info("Cleared all Neo4j data")
+                    # Clear all RAG data (but not Daily Briefing or other sources)
+                    query = """
+                    MATCH (n)
+                    WHERE n.source = $source
+                    DETACH DELETE n
+                    """
+                    await session.run(query, source=source)
+                    logger.info(f"Cleared all Neo4j {source} data")
 
                 return True
         except Exception as e:
