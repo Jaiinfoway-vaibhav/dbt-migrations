@@ -3,6 +3,7 @@ import { useAppSelector, useAppDispatch } from '@/lib/store/hooks';
 import { selectCurrentSessionId, selectIsInitialized } from '@/lib/store/selectors/studioSelectors';
 import { setCurrentSessionId, setIsInitialized } from '@/lib/store/slices/studioSessionSlice';
 import { listSessions, createSession, generateSessionId } from '@/lib/api/sessions';
+import ports from '@/../../../packages/core/ports.json';
 
 export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, isSignedIn: boolean) => {
   const dispatch = useAppDispatch();
@@ -25,7 +26,7 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
         const loadFromUrl = async () => {
           try {
             console.log(`[Studio] 🔍 Checking access for session from URL: ${sessionId}, userId: ${userId}`);
-            const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
+            const accessCheck = await fetch(`http://localhost:${ports.services.websocket}/api/sessions/${sessionId}`, {
               headers: { "X-User-Id": userId }
             });
             if (accessCheck.ok) {
@@ -84,7 +85,7 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
         if (sessionId) {
           try {
             console.log(`[Studio] 🔍 Checking access for session: ${sessionId}, userId: ${userId}`);
-            const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
+            const accessCheck = await fetch(`http://localhost:${ports.services.websocket}/api/sessions/${sessionId}`, {
               headers: { "X-User-Id": userId }
             });
             if (accessCheck.ok) {

@@ -16,13 +16,15 @@ class SyntheticDataGenerator:
         self,
         user_email: str = "vaibhav.srivastava@jaiinfoway.com",
         openrouter_api_key: Optional[str] = None,
-        openrouter_model: str = "anthropic/claude-sonnet-4"
+        openrouter_model: str = "anthropic/claude-sonnet-4",
+        use_llm: bool = False  # FAST MODE: Set to False to skip LLM calls and use templates only
     ):
         """Initialize with user context and OpenRouter configuration."""
         self.user_email = user_email
         self.user_name = "Vaibhav Srivastava"
         self.openrouter_api_key = openrouter_api_key
         self.openrouter_model = openrouter_model
+        self.use_llm = use_llm and openrouter_api_key is not None  # Only use LLM if enabled AND key provided
 
         # Realistic company/project context
         self.team_members = [
@@ -98,8 +100,8 @@ class SyntheticDataGenerator:
         emails = []
         now = datetime.now()
 
-        # Generate all email subjects in bulk using LLM
-        if self.openrouter_api_key:
+        # Generate all email subjects in bulk using LLM (only if enabled)
+        if self.use_llm:
             projects_list = ", ".join([p["name"] for p in self.projects])
             team_list = ", ".join([f"{m['name']} ({m['role']})" for m in self.team_members])
 
@@ -168,7 +170,7 @@ Example format: ["Subject 1", "Subject 2", ...]"""
 
     async def _generate_email_body_snippet_llm(self, subject: str, project: Dict, sender: Dict) -> str:
         """Generate realistic email body snippet using LLM."""
-        if self.openrouter_api_key:
+        if self.use_llm:
             prompt = f"""Write a realistic 1-2 sentence email preview/snippet for this email.
 
 Subject: {subject}
@@ -572,7 +574,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
 
         return documents
 
-    async def generate_realistic_work_graph(self, user_email: str) -> Dict:
+    async def generate_realistic_work_graph(self, user_email: str, user_id: str = None) -> Dict:
         """
         Generate realistic work scenario with meaningful relationships.
 
@@ -588,20 +590,32 @@ Example format: ["Document name 1", "Document name 2", ...]"""
         - Person DEPENDS_ON Person relationships
         - Project DEPENDS_ON Project relationships
         - Realistic capacity issues and bottlenecks
+
+        Args:
+            user_email: User's email address
+            user_id: User's Clerk ID (if provided, will be assigned to first team member)
         """
         now = datetime.now()
 
         # Define our 8 team members with roles, capacity, and team assignments
+        # If user_id is provided, assign it to the first person (YOU - Tech Lead)
+        # Store original IDs for task assignment lookups
+        current_user_id = user_id or "rahul_sharma"
+
         team = [
-            {"id": "rahul_sharma", "name": "Rahul Sharma", "email": "rahul.sharma@jaiinfoway.com", "role": "Tech Lead", "capacity": 40, "team_id": "team_product"},
-            {"id": "vishal_kumar", "name": "Vishal Kumar", "email": "vishal.kumar2@jaiinfoway.com", "role": "Senior Developer", "capacity": 40, "team_id": "team_product"},
-            {"id": "vaibhav_srivastava", "name": "Vaibhav Srivastava", "email": "vaibhav.srivastava@jaiinfoway.com", "role": "Frontend Developer", "capacity": 40, "team_id": "team_product"},
-            {"id": "abhishek_kumar", "name": "Abhishek Kumar", "email": "abhishek.kumar@jaiinfoway.com", "role": "Backend Developer", "capacity": 40, "team_id": "team_product"},
-            {"id": "priya_singh", "name": "Priya Singh", "email": "priya.singh@jaiinfoway.com", "role": "Product Manager", "capacity": 40, "team_id": "team_product"},
-            {"id": "anita_desai", "name": "Anita Desai", "email": "anita.desai@jaiinfoway.com", "role": "UX Designer", "capacity": 40, "team_id": "team_product"},
-            {"id": "amit_patel", "name": "Amit Patel", "email": "amit.patel@jaiinfoway.com", "role": "DevOps Engineer", "capacity": 40, "team_id": "team_infrastructure"},
-            {"id": "raguvendra_pandey", "name": "Raguvendra Pandey", "email": "raghvendra.pandey@jaiinfoway.com", "role": "CTO", "capacity": 20, "team_id": "team_leadership"},  # Leadership has less IC work
+            {"id": current_user_id, "original_id": "rahul_sharma", "name": "Rahul Sharma", "email": user_email or "rahul.sharma@jaiinfoway.com", "role": "Tech Lead", "capacity": 40, "team_id": "team_product"},
+            {"id": "vishal_kumar", "original_id": "vishal_kumar", "name": "Vishal Kumar", "email": "vishal.kumar2@jaiinfoway.com", "role": "Senior Developer", "capacity": 40, "team_id": "team_product"},
+            {"id": "vaibhav_srivastava", "original_id": "vaibhav_srivastava", "name": "Vaibhav Srivastava", "email": "vaibhav.srivastava@jaiinfoway.com", "role": "Frontend Developer", "capacity": 40, "team_id": "team_product"},
+            {"id": "abhishek_kumar", "original_id": "abhishek_kumar", "name": "Abhishek Kumar", "email": "abhishek.kumar@jaiinfoway.com", "role": "Backend Developer", "capacity": 40, "team_id": "team_product"},
+            {"id": "priya_singh", "original_id": "priya_singh", "name": "Priya Singh", "email": "priya.singh@jaiinfoway.com", "role": "Product Manager", "capacity": 40, "team_id": "team_product"},
+            {"id": "anita_desai", "original_id": "anita_desai", "name": "Anita Desai", "email": "anita.desai@jaiinfoway.com", "role": "UX Designer", "capacity": 40, "team_id": "team_product"},
+            {"id": "amit_patel", "original_id": "amit_patel", "name": "Amit Patel", "email": "amit.patel@jaiinfoway.com", "role": "DevOps Engineer", "capacity": 40, "team_id": "team_infrastructure"},
+            {"id": "raguvendra_pandey", "original_id": "raguvendra_pandey", "name": "Raguvendra Pandey", "email": "raghvendra.pandey@jaiinfoway.com", "role": "CTO", "capacity": 20, "team_id": "team_leadership"},  # Leadership has less IC work
         ]
+
+        # Helper function to get team member by original_id (handles both original and user_id)
+        def get_person(original_id: str):
+            return next((m for m in team if m["original_id"] == original_id), team[0])
 
         # Define 3 projects with health and deadlines
         projects = [
@@ -651,7 +665,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
             "status": "in_progress",
             "priority": "urgent",
             "assignee_id": "amit_patel",
-            "assignee": next(m for m in team if m["id"] == "amit_patel"),
+            "assignee": get_person("amit_patel"),
             "project_id": "proj_intellibooks_v2",
             "project": "Intellibooks Platform v2.0",
             "due_date": (now + timedelta(days=3)).strftime("%Y-%m-%d"),
@@ -670,7 +684,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
             "status": "blocked",
             "priority": "urgent",
             "assignee_id": "abhishek_kumar",
-            "assignee": next(m for m in team if m["id"] == "abhishek_kumar"),
+            "assignee": get_person("abhishek_kumar"),
             "project_id": "proj_intellibooks_v2",
             "project": "Intellibooks Platform v2.0",
             "due_date": (now + timedelta(days=7)).strftime("%Y-%m-%d"),
@@ -689,7 +703,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
             "status": "blocked",
             "priority": "high",
             "assignee_id": "vishal_kumar",
-            "assignee": next(m for m in team if m["id"] == "vishal_kumar"),
+            "assignee": get_person("vishal_kumar"),
             "project_id": "proj_intellibooks_v2",
             "project": "Intellibooks Platform v2.0",
             "due_date": (now + timedelta(days=10)).strftime("%Y-%m-%d"),
@@ -709,7 +723,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
             "status": "blocked",
             "priority": "high",
             "assignee_id": "vaibhav_srivastava",
-            "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+            "assignee": get_person("vaibhav_srivastava"),
             "project_id": "proj_intellibooks_v2",
             "project": "Intellibooks Platform v2.0",
             "due_date": (now + timedelta(days=14)).strftime("%Y-%m-%d"),
@@ -730,7 +744,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "normal",
                 "assignee_id": "anita_desai",
-                "assignee": next(m for m in team if m["id"] == "anita_desai"),
+                "assignee": get_person("anita_desai"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=5)).strftime("%Y-%m-%d"),
@@ -745,7 +759,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "blocked",
                 "priority": "normal",
                 "assignee_id": "vishal_kumar",
-                "assignee": next(m for m in team if m["id"] == "vishal_kumar"),
+                "assignee": get_person("vishal_kumar"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=20)).strftime("%Y-%m-%d"),
@@ -761,7 +775,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "normal",
                 "assignee_id": "abhishek_kumar",
-                "assignee": next(m for m in team if m["id"] == "abhishek_kumar"),
+                "assignee": get_person("abhishek_kumar"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=12)).strftime("%Y-%m-%d"),
@@ -776,7 +790,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "blocked",
                 "priority": "high",
                 "assignee_id": "priya_singh",
-                "assignee": next(m for m in team if m["id"] == "priya_singh"),
+                "assignee": get_person("priya_singh"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=18)).strftime("%Y-%m-%d"),
@@ -792,7 +806,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "todo",
                 "priority": "normal",
                 "assignee_id": "rahul_sharma",
-                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "assignee": get_person("rahul_sharma"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=25)).strftime("%Y-%m-%d"),
@@ -807,7 +821,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "low",
                 "assignee_id": "vaibhav_srivastava",
-                "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+                "assignee": get_person("vaibhav_srivastava"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=30)).strftime("%Y-%m-%d"),
@@ -827,7 +841,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
             "status": "blocked",
             "priority": "urgent",
             "assignee_id": "vaibhav_srivastava",
-            "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+            "assignee": get_person("vaibhav_srivastava"),
             "project_id": "proj_client_portal",
             "project": "Client Portal Integration",
             "due_date": (now + timedelta(days=5)).strftime("%Y-%m-%d"),
@@ -846,7 +860,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
             "status": "blocked",
             "priority": "urgent",
             "assignee_id": "vaibhav_srivastava",
-            "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+            "assignee": get_person("vaibhav_srivastava"),
             "project_id": "proj_client_portal",
             "project": "Client Portal Integration",
             "due_date": (now + timedelta(days=8)).strftime("%Y-%m-%d"),
@@ -867,7 +881,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "blocked",
                 "priority": "high",
                 "assignee_id": "abhishek_kumar",
-                "assignee": next(m for m in team if m["id"] == "abhishek_kumar"),
+                "assignee": get_person("abhishek_kumar"),
                 "project_id": "proj_client_portal",
                 "project": "Client Portal Integration",
                 "due_date": (now + timedelta(days=7)).strftime("%Y-%m-%d"),
@@ -883,7 +897,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "high",
                 "assignee_id": "anita_desai",
-                "assignee": next(m for m in team if m["id"] == "anita_desai"),
+                "assignee": get_person("anita_desai"),
                 "project_id": "proj_client_portal",
                 "project": "Client Portal Integration",
                 "due_date": (now + timedelta(days=4)).strftime("%Y-%m-%d"),
@@ -898,7 +912,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "blocked",
                 "priority": "urgent",
                 "assignee_id": "priya_singh",
-                "assignee": next(m for m in team if m["id"] == "priya_singh"),
+                "assignee": get_person("priya_singh"),
                 "project_id": "proj_client_portal",
                 "project": "Client Portal Integration",
                 "due_date": (now + timedelta(days=9)).strftime("%Y-%m-%d"),
@@ -920,7 +934,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "critical",
                 "assignee_id": "amit_patel",
-                "assignee": next(m for m in team if m["id"] == "amit_patel"),
+                "assignee": get_person("amit_patel"),
                 "project_id": "proj_devops_automation",
                 "project": "Internal DevOps Automation",
                 "due_date": (now + timedelta(days=6)).strftime("%Y-%m-%d"),
@@ -936,7 +950,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "blocked",
                 "priority": "high",
                 "assignee_id": "amit_patel",
-                "assignee": next(m for m in team if m["id"] == "amit_patel"),
+                "assignee": get_person("amit_patel"),
                 "project_id": "proj_devops_automation",
                 "project": "Internal DevOps Automation",
                 "due_date": (now + timedelta(days=12)).strftime("%Y-%m-%d"),
@@ -952,7 +966,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "todo",
                 "priority": "normal",
                 "assignee_id": "amit_patel",
-                "assignee": next(m for m in team if m["id"] == "amit_patel"),
+                "assignee": get_person("amit_patel"),
                 "project_id": "proj_devops_automation",
                 "project": "Internal DevOps Automation",
                 "due_date": (now + timedelta(days=18)).strftime("%Y-%m-%d"),
@@ -972,7 +986,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "high",
                 "assignee_id": "rahul_sharma",
-                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "assignee": get_person("rahul_sharma"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=2)).strftime("%Y-%m-%d"),
@@ -987,7 +1001,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "high",
                 "assignee_id": "rahul_sharma",
-                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "assignee": get_person("rahul_sharma"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=5)).strftime("%Y-%m-%d"),
@@ -1002,7 +1016,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "in_progress",
                 "priority": "high",
                 "assignee_id": "rahul_sharma",
-                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "assignee": get_person("rahul_sharma"),
                 "project_id": "proj_client_portal",
                 "project": "Client Portal Integration",
                 "due_date": (now + timedelta(days=4)).strftime("%Y-%m-%d"),
@@ -1017,7 +1031,7 @@ Example format: ["Document name 1", "Document name 2", ...]"""
                 "status": "todo",
                 "priority": "normal",
                 "assignee_id": "rahul_sharma",
-                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "assignee": get_person("rahul_sharma"),
                 "project_id": "proj_intellibooks_v2",
                 "project": "Intellibooks Platform v2.0",
                 "due_date": (now + timedelta(days=7)).strftime("%Y-%m-%d"),
@@ -1059,12 +1073,13 @@ Example format: ["Document name 1", "Document name 2", ...]"""
 
     async def generate_full_context(self, hours: int = 168) -> Dict:
         """Generate complete synthetic context matching MCP/Nango format."""
-        # Generate realistic distribution
-        email_count = random.randint(25, 35)
-        message_count = random.randint(12, 18)
-        task_count = random.randint(14, 20)
-        meeting_count = random.randint(2, 5)
-        document_count = random.randint(3, 8)
+        # OPTIMIZED: Minimal counts to test all UI features quickly
+        # Old: 60-86 activities, now: 15-20 activities (70% reduction)
+        email_count = 5       # Was: 25-35, now: 5 (enough to test email timeline, urgent filter)
+        message_count = 4     # Was: 12-18, now: 4 (enough to test chat sources)
+        task_count = 4        # Was: 14-20, now: 4 (enough to test todo/in_progress/done/blocked)
+        meeting_count = 2     # Was: 2-5, now: 2 (enough to test meeting cards)
+        document_count = 2    # Was: 3-8, now: 2 (enough to test document activity)
 
         # Generate all data asynchronously
         emails = await self.generate_emails(email_count, hours)

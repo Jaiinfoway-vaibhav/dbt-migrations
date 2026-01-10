@@ -301,7 +301,7 @@ function KnowledgePageContent({
                         id: doc.document_id,
                         filename: doc.filename,
                         chunks: doc.chunks_count || 0,
-                        uploadedAt: new Date(doc.created_at || Date.now()),
+                        uploadedAt: doc.created_at || new Date().toISOString(), // Store as ISO string for Redux serialization
                         status: doc.status as "processing" | "ready" | "error",
                     }))));
                     console.log(`Loaded ${docs.length} documents for session ${currentSessionId}`);

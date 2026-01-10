@@ -4,7 +4,7 @@ export interface Document {
   id: string;
   filename: string;
   chunks: number;
-  uploadedAt: Date;
+  uploadedAt: string; // ISO string for Redux serialization
   status: "processing" | "ready" | "error";
 }
 

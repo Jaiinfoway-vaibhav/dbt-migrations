@@ -66,14 +66,16 @@ def _lazy_import_agents():
     if all([ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent]):
         return
 
-    # Add agents service to path to enable package imports
-    agents_service_path = project_root / "services" / "agents" / "src"
-    if str(agents_service_path) not in sys.path:
-        sys.path.insert(0, str(agents_service_path))
+    # Add agents service src directory to path to enable proper package imports
+    # This allows imports like: from src.agents.chat_agent import ChatAgent
+    agents_service_parent = project_root / "services" / "agents"
+
+    if str(agents_service_parent) not in sys.path:
+        sys.path.insert(0, str(agents_service_parent))
 
     try:
-        # Import as a proper package to support relative imports
-        from agents.chat_agent import ChatAgent as ChatAgentClass
+        # Import using src.agents.* to support relative imports within agents service
+        from src.agents.chat_agent import ChatAgent as ChatAgentClass
         ChatAgent = ChatAgentClass
         CHAT_AGENT_AVAILABLE = True
         logger.info("✓ ChatAgent imported successfully")
@@ -83,7 +85,7 @@ def _lazy_import_agents():
         CHAT_AGENT_AVAILABLE = False
 
     try:
-        from agents.research_agent import ResearchAgent as ResearchAgentClass
+        from src.agents.research_agent import ResearchAgent as ResearchAgentClass
         ResearchAgent = ResearchAgentClass
         RESEARCH_AGENT_AVAILABLE = True
         logger.info("✓ ResearchAgent imported successfully")
@@ -93,7 +95,7 @@ def _lazy_import_agents():
         RESEARCH_AGENT_AVAILABLE = False
 
     try:
-        from agents.analytics_agent import AnalyticsAgent as AnalyticsAgentClass
+        from src.agents.analytics_agent import AnalyticsAgent as AnalyticsAgentClass
         AnalyticsAgent = AnalyticsAgentClass
         ANALYTICS_AGENT_AVAILABLE = True
         logger.info("✓ AnalyticsAgent imported successfully")
@@ -103,7 +105,7 @@ def _lazy_import_agents():
         ANALYTICS_AGENT_AVAILABLE = False
 
     try:
-        from agents.intelligence_query_agent import IntelligenceQueryAgent as IntelligenceQueryAgentClass
+        from src.agents.intelligence_query_agent import IntelligenceQueryAgent as IntelligenceQueryAgentClass
         IntelligenceQueryAgent = IntelligenceQueryAgentClass
         INTELLIGENCE_AGENT_AVAILABLE = True
         logger.info("✓ IntelligenceQueryAgent imported successfully")

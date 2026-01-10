@@ -981,7 +981,8 @@ async def get_leadership_brief():
 
 @app.post("/api/data/generate-realistic")
 async def generate_realistic_work_data(
-    user_email: str = Query(..., description="User email address")
+    user_email: str = Query(..., description="User email address"),
+    user_id: str = Query(None, description="User Clerk ID (optional)")
 ):
     """
     Generate realistic work graph data for testing the intelligence system.
@@ -999,22 +1000,23 @@ async def generate_realistic_work_data(
 
     Args:
         user_email: User email address for association
+        user_id: User's Clerk ID (assigns tasks to this user in the graph)
 
     Returns:
         Generation and ingestion statistics
     """
     try:
-        logger.info(f"Generating realistic work data for {user_email}")
+        logger.info(f"Generating realistic work data for {user_email} (user_id: {user_id})")
 
         # Import generator
         from .collectors.synthetic_data_generator import SyntheticDataGenerator
 
-        # Create generator instance
-        generator = SyntheticDataGenerator()
+        # Create generator instance (BALANCED MODE: use_llm=True for realistic variety)
+        generator = SyntheticDataGenerator(use_llm=True)
 
-        # Generate realistic work graph
+        # Generate realistic work graph with user_id
         logger.info("📊 Generating realistic work scenario...")
-        work_graph = await generator.generate_realistic_work_graph(user_email)
+        work_graph = await generator.generate_realistic_work_graph(user_email, user_id=user_id)
 
         logger.info(f"✓ Generated work graph: {work_graph['metadata']['total_people']} people, "
                    f"{work_graph['metadata']['total_projects']} projects, "

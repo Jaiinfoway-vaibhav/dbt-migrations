@@ -1086,3 +1086,41 @@ class KnowledgeGraphIngestion:
         logger.info(f"  Issues: {total_issues}, Warnings: {total_warnings}")
 
         return validation_results
+
+    async def clear_all_data(self) -> Dict[str, int]:
+        """
+        Clear all data from the Neo4j knowledge graph.
+        Deletes all nodes and relationships.
+
+        Returns:
+            Dict with deletion statistics
+        """
+        logger.info("🗑️ Clearing all data from Neo4j knowledge graph...")
+
+        stats = {
+            "nodes_deleted": 0,
+            "relationships_deleted": 0
+        }
+
+        with self.driver.session() as session:
+            # First count what we're deleting
+            count_query = """
+            MATCH (n)
+            OPTIONAL MATCH (n)-[r]-()
+            RETURN COUNT(DISTINCT n) as node_count, COUNT(DISTINCT r) as rel_count
+            """
+            result = session.run(count_query)
+            record = result.single()
+            stats["nodes_deleted"] = record["node_count"] if record else 0
+            stats["relationships_deleted"] = record["rel_count"] if record else 0
+
+            # Delete all nodes (relationships will be automatically deleted)
+            delete_query = """
+            MATCH (n)
+            DETACH DELETE n
+            """
+            session.run(delete_query)
+
+        logger.info(f"✅ Cleared {stats['nodes_deleted']} nodes and {stats['relationships_deleted']} relationships from Neo4j")
+
+        return stats

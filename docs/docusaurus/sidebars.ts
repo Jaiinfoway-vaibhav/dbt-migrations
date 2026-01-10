@@ -13,6 +13,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'getting-started/installation',
         'getting-started/development',
+        'getting-started/daily-briefing-quickstart',
       ],
     },
     {
@@ -23,13 +24,28 @@ const sidebars: SidebarsConfig = {
         description: 'System architecture and design documentation',
       },
       items: [
+        'architecture/overview',
         'architecture/agent-creation',
         'architecture/agent-creation-ux',
+        'architecture/daily-briefing-architecture',
       ],
     },
     {
       type: 'category',
-      label: 'MCP Servers',
+      label: 'Features',
+      link: {
+        type: 'generated-index',
+        description: 'Platform features and capabilities',
+      },
+      items: [
+        'features/daily-briefing',
+        'features/my-day',
+        'features/synthetic-data',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'MCP Integrations',
       link: {
         type: 'generated-index',
         description: 'Model Context Protocol servers for external integrations',
@@ -49,8 +65,12 @@ const sidebars: SidebarsConfig = {
       items: [
         'api/overview',
         'api/rag-service',
-        'api/mcp-gateway',
         'api/websocket',
+        'api/mcp-gateway',
+        'api/daily-briefing',
+        'api/knowledge-graph',
+        'api/communication',
+        'api/action-services',
       ],
     },
     {
@@ -58,7 +78,7 @@ const sidebars: SidebarsConfig = {
       label: 'Deployment',
       link: {
         type: 'generated-index',
-        description: 'Deployment guides for Docker, Kubernetes, and more',
+        description: 'Deployment guides for Docker and production',
       },
       items: [
         'deployment/docker',

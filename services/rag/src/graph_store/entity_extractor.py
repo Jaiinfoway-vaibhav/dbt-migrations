@@ -187,15 +187,24 @@ class EntityExtractor:
                 )
                 return response.content[0].text
             else:
-                response = await client.chat.completions.create(
-                    model=model,
-                    messages=[
-                        {"role": "system", "content": "You are a precise entity extraction system. Output only valid JSON. Do not include any text before or after the JSON."},
+                # Check if model supports response_format (most OpenAI-compatible models do)
+                supports_json_mode = "gpt" in model.lower() or "openai" in model.lower()
+
+                completion_params = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "You are a precise entity extraction system. You MUST output ONLY valid JSON with NO additional text, explanation, or markdown. Start your response with { and end with }. All property names MUST be enclosed in double quotes."},
                         {"role": "user", "content": prompt}
                     ],
-                    temperature=0.1,
-                    max_tokens=2000,
-                )
+                    "temperature": 0.1,
+                    "max_tokens": 2000,
+                }
+
+                # Add response_format for JSON mode if supported
+                if supports_json_mode:
+                    completion_params["response_format"] = {"type": "json_object"}
+
+                response = await client.chat.completions.create(**completion_params)
                 content = response.choices[0].message.content
                 # Ensure we return a string
                 if content is not None:
