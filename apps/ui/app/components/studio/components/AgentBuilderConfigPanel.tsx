@@ -1,5 +1,5 @@
 import { PanelRight, PanelRightClose, Settings, Shield, Database, RefreshCw, Trash2, Loader2, Plus } from "lucide-react";
-import { FC, useState, useEffect, useRef } from "react";
+import { forwardRef, useState, useEffect, useRef, useImperativeHandle } from "react";
 import { SelectedTool } from "../AgentBuilderExplorer";
 import { useUser } from "@clerk/nextjs";
 import ToolConfigurationView from "./ToolConfigurationView";
@@ -30,6 +30,8 @@ interface AgentBuilderConfigPanelProps {
         agent_description?: string;
         system_prompt?: string;
     } | null;
+    // New props for Edit mode
+    initialMetadata?: any; // Make it flexible
 }
 
 // Model options for each provider
@@ -58,7 +60,7 @@ const MODEL_OPTIONS: Record<"openrouter" | "openai" | "anthropic", Array<{ value
     ],
 };
 
-const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
+const AgentBuilderConfigPanel = forwardRef<any, AgentBuilderConfigPanelProps>(({
     isCollapsed,
     onToggle,
     selectedTool,
@@ -68,7 +70,8 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
     onAgentCreated,
     onToolSelect,
     suggestedAgentConfig,
-}) => {
+    initialMetadata,
+}, ref) => {
     const [showSubagentModal, setShowSubagentModal] = useState(false);
     const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
     const { user } = useUser();
@@ -145,6 +148,74 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
         queryFn: () => getSeededClaimsStats(userIdForClaims),
         enabled: showClaimsSeeder,
     });
+
+    // Track if we're initializing to prevent triggering onChange during init
+    const isInitializingRef = useRef(false);
+    const prevInitialMetadataRef = useRef(initialMetadata);
+
+    // Initialize from initialMetadata (for Edit mode)
+    useEffect(() => {
+        // Check if initialMetadata has changed (new agent opened)
+        const hasMetadataChanged = initialMetadata !== prevInitialMetadataRef.current;
+
+        if (initialMetadata && (hasMetadataChanged || !isInitializingRef.current)) {
+            isInitializingRef.current = true;
+            setInputPlaceholder(initialMetadata.input_placeholder || "");
+            setConversationStarter(initialMetadata.conversation_starter || "");
+            setEnableCitations(initialMetadata.enable_citations);
+            setAllowFileUploads(initialMetadata.allow_file_uploads);
+            setAllowedFileTypes(initialMetadata.allowed_file_types);
+            setEnableHIL(initialMetadata.enable_hil);
+            setCriticalTools(initialMetadata.critical_tools);
+            setHilTimeoutSeconds(initialMetadata.hil_timeout_seconds);
+            setHilApprovalMode(initialMetadata.hil_approval_mode);
+            setHilCustomRules(initialMetadata.hil_custom_rules);
+            setHilSmartApprovalEnabled(initialMetadata.hil_smart_approval_enabled);
+            setHilSmartApprovalConfidenceThreshold(initialMetadata.hil_smart_approval_confidence_threshold);
+            if (initialMetadata.policy_config) {
+                setPolicyConfig(initialMetadata.policy_config);
+            }
+            prevInitialMetadataRef.current = initialMetadata;
+
+            // Use setTimeout to mark initialization complete after all state updates
+            setTimeout(() => {
+                isInitializingRef.current = false;
+            }, 0);
+        }
+    }, [initialMetadata]);
+
+    // Expose metadata state via ref for parent to access on save
+    useImperativeHandle(ref, () => ({
+        getMetadataState: () => ({
+            input_placeholder: inputPlaceholder || null,
+            conversation_starter: conversationStarter || null,
+            enable_citations: enableCitations,
+            allow_file_uploads: allowFileUploads,
+            allowed_file_types: allowedFileTypes,
+            enable_hil: enableHIL,
+            critical_tools: criticalTools,
+            hil_timeout_seconds: hilTimeoutSeconds,
+            hil_approval_mode: hilApprovalMode,
+            hil_custom_rules: hilCustomRules,
+            hil_smart_approval_enabled: hilSmartApprovalEnabled,
+            hil_smart_approval_confidence_threshold: hilSmartApprovalConfidenceThreshold,
+            policy_config: policyConfig,
+        }),
+    }), [
+        inputPlaceholder,
+        conversationStarter,
+        enableCitations,
+        allowFileUploads,
+        allowedFileTypes,
+        enableHIL,
+        criticalTools,
+        hilTimeoutSeconds,
+        hilApprovalMode,
+        hilCustomRules,
+        hilSmartApprovalEnabled,
+        hilSmartApprovalConfidenceThreshold,
+        policyConfig,
+    ]);
 
     // Clear knowledge base state when toggle is turned off
     const prevEnableKnowledgeBase = useRef(enableKnowledgeBase);
@@ -305,6 +376,7 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
                             hilSmartApprovalConfidenceThreshold={hilSmartApprovalConfidenceThreshold}
                             llmProvider={llmProvider}
                             llmModel={llmModel}
+                            selectedTools={selectedTools}
                             onAgentNameChange={setAgentName}
                             onAgentDescriptionChange={setAgentDescription}
                             onSystemPromptChange={setSystemPrompt}
@@ -522,6 +594,8 @@ const AgentBuilderConfigPanel: FC<AgentBuilderConfigPanelProps> = ({
             </div>
         </div>
     );
-};
+});
+
+AgentBuilderConfigPanel.displayName = "AgentBuilderConfigPanel";
 
 export default AgentBuilderConfigPanel;

@@ -17,6 +17,15 @@ export interface SuggestedAgentConfig {
   system_prompt?: string;
 }
 
+export interface SelectedAgentMetadata {
+  inputPlaceholder?: string;
+  conversationStarter?: string;
+  enableCitations?: boolean;
+  hasKnowledgeBase?: boolean;
+  allowFileUploads?: boolean;
+  allowedFileTypes?: string[];
+}
+
 export interface StudioAgentsState {
   selectedTools: SelectedTool[];
   selectedTool: SelectedTool | null;
@@ -26,6 +35,7 @@ export interface StudioAgentsState {
   isProcessingChat: boolean;
   suggestedAgentConfig: SuggestedAgentConfig | null;
   selectedAgentId: string | null;
+  selectedAgentMetadata: SelectedAgentMetadata | null;
 }
 
 const initialState: StudioAgentsState = {
@@ -37,6 +47,7 @@ const initialState: StudioAgentsState = {
   isProcessingChat: false,
   suggestedAgentConfig: null,
   selectedAgentId: null,
+  selectedAgentMetadata: null,
 };
 
 const studioAgentsSlice = createSlice({
@@ -95,6 +106,13 @@ const studioAgentsSlice = createSlice({
     },
     setSelectedAgentId: (state, action: PayloadAction<string | null>) => {
       state.selectedAgentId = action.payload;
+      // Clear metadata when deselecting agent
+      if (action.payload === null) {
+        state.selectedAgentMetadata = null;
+      }
+    },
+    setSelectedAgentMetadata: (state, action: PayloadAction<SelectedAgentMetadata | null>) => {
+      state.selectedAgentMetadata = action.payload;
     },
     resetAgentBuilder: (state) => {
       state.selectedTools = [];
@@ -124,6 +142,7 @@ export const {
   setIsProcessingChat,
   setSuggestedAgentConfig,
   setSelectedAgentId,
+  setSelectedAgentMetadata,
   resetAgentBuilder,
 } = studioAgentsSlice.actions;
 

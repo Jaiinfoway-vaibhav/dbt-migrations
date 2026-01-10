@@ -228,10 +228,7 @@ const SubagentToolSelector: FC<SubagentToolSelectorProps> = ({
           isOpen={showMCPBrowser}
           onClose={() => setShowMCPBrowser(false)}
           selectedTools={selectedTools}
-          onToolsChange={(newTools) => {
-            onToolsChange(newTools);
-            setShowMCPBrowser(false);
-          }}
+          onToolsChange={onToolsChange}
         />
       )}
     </div>

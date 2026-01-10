@@ -7,6 +7,7 @@ import {
 } from '@/lib/store/selectors/studioSelectors';
 import {
   setSelectedAgentId,
+  setSelectedAgentMetadata,
   setSelectedTools,
   addChatMessage,
   setIsProcessingChat,
@@ -27,10 +28,36 @@ export const useStudioAgents = (userId: string) => {
   const { data: mcpServers = [] } = useMCPServers();
   const { data: nangoConnections = [] } = useNangoConnections();
 
-  const handleAgentSelect = useCallback((agentId: string) => {
+  const handleAgentSelect = useCallback(async (agentId: string) => {
+    console.log("Agent selected:", agentId);
     dispatch(setSelectedAgentId(agentId || null));
-    console.log("Agent selected for chat:", agentId);
-  }, [dispatch]);
+
+    if (!agentId) {
+      // Agent deselected, clear metadata
+      dispatch(setSelectedAgentMetadata(null));
+      return;
+    }
+
+    try {
+      const { getAgentDetails } = await import('@/lib/api/agent_factory');
+      const agentDetails = await getAgentDetails(agentId, userId || undefined);
+
+      const metadata = {
+        inputPlaceholder: agentDetails.metadata.input_placeholder,
+        conversationStarter: agentDetails.metadata.conversation_starter,
+        enableCitations: agentDetails.metadata.enable_citations,
+        hasKnowledgeBase: agentDetails.metadata.has_knowledge_base,
+        allowFileUploads: agentDetails.metadata.allow_file_uploads,
+        allowedFileTypes: agentDetails.metadata.allowed_file_types,
+      };
+
+      dispatch(setSelectedAgentMetadata(metadata));
+      console.log("Agent metadata loaded:", metadata);
+    } catch (error) {
+      console.error("Failed to fetch agent metadata:", error);
+      dispatch(setSelectedAgentMetadata(null));
+    }
+  }, [dispatch, userId]);
 
   const handleAgentEdit = useCallback((agentId: string) => {
     // This will be handled by the component that calls it

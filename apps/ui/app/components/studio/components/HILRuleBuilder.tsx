@@ -10,9 +10,17 @@ export interface HILCustomRule {
     action: "auto_approve" | "require_approval";
 }
 
+interface ToolOption {
+    value: string;
+    label: string;
+    description?: string;
+    server?: string;
+}
+
 interface HILRuleBuilderProps {
     rules: HILCustomRule[];
     criticalTools: string[];
+    availableTools?: ToolOption[];
     onRulesChange: (rules: HILCustomRule[]) => void;
 }
 
@@ -25,23 +33,11 @@ const CONDITION_OPTIONS: Array<{ value: HILCustomRule["condition"]; label: strin
     { value: "regex", label: "Regex Match", description: "Regular expression pattern" },
 ];
 
-const TOOL_OPTIONS = [
-    { value: "execute_sql_query", label: "Execute SQL Query", category: "Database" },
-    { value: "process_claim", label: "Process Claim", category: "Insurance" },
-    { value: "record_claim_decision", label: "Record Claim Decision", category: "Insurance" },
-    { value: "query_pending_claims", label: "Query Pending Claims", category: "Insurance" },
-    { value: "search_snowflake_policy", label: "Search Snowflake Policy", category: "Insurance" },
-    { value: "extract_text_from_document", label: "Extract Text from Document", category: "Insurance" },
-    { value: "send_email", label: "Send Email", category: "Communication" },
-    { value: "send_gmail_message", label: "Send Gmail Message", category: "Communication" },
-    { value: "delete_file", label: "Delete File", category: "Filesystem" },
-    { value: "write_file", label: "Write File", category: "Filesystem" },
-    { value: "create_task", label: "Create Task", category: "Productivity" },
-    { value: "update_task", label: "Update Task", category: "Productivity" },
-    { value: "delete_task", label: "Delete Task", category: "Productivity" },
-];
-
-const HILRuleBuilder: FC<HILRuleBuilderProps> = ({ rules, criticalTools, onRulesChange }) => {
+const HILRuleBuilder: FC<HILRuleBuilderProps> = ({ rules, criticalTools, availableTools, onRulesChange }) => {
+    // Use availableTools if provided, otherwise fallback to criticalTools for backward compatibility
+    const toolOptions: ToolOption[] = availableTools && availableTools.length > 0
+        ? availableTools.filter(tool => criticalTools.includes(tool.value))
+        : criticalTools.map(toolName => ({ value: toolName, label: toolName }));
     const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
     const [showAddForm, setShowAddForm] = useState(false);
     const [formData, setFormData] = useState<Partial<HILCustomRule>>({
@@ -196,9 +192,10 @@ const HILRuleBuilder: FC<HILRuleBuilderProps> = ({ rules, criticalTools, onRules
                                 className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
                             >
                                 <option value="">Select a tool</option>
-                                {TOOL_OPTIONS.filter(tool => criticalTools.includes(tool.value)).map((tool) => (
+                                {toolOptions.map((tool) => (
                                     <option key={tool.value} value={tool.value}>
-                                        {tool.label} ({tool.category})
+                                        {tool.label}
+                                        {tool.server && tool.server !== "system" && ` (${tool.server.replace("-mcp", "")})`}
                                     </option>
                                 ))}
                             </select>
@@ -320,7 +317,8 @@ const HILRuleBuilder: FC<HILRuleBuilderProps> = ({ rules, criticalTools, onRules
             {rules.length > 0 && (
                 <div className="space-y-2">
                     {rules.map((rule) => {
-                        const toolLabel = TOOL_OPTIONS.find(t => t.value === rule.tool_name)?.label || rule.tool_name;
+                        const toolOption = toolOptions.find(t => t.value === rule.tool_name);
+                        const toolLabel = toolOption?.label || rule.tool_name;
                         return (
                             <div
                                 key={rule.id}

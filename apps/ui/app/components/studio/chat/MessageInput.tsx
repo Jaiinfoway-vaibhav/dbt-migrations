@@ -1,5 +1,7 @@
 import { FC, RefObject, useRef } from "react";
 import { Mic, MicOff, Square, X, ArrowUpRight, Loader2, Plus } from "lucide-react";
+import { useAppSelector } from "@/lib/store/hooks";
+import type { RootState } from "@/lib/store/store";
 
 interface MessageInputProps {
     input: string;
@@ -51,6 +53,9 @@ export const MessageInput: FC<MessageInputProps> = ({
     onFileSelect,
 }) => {
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // Get agent-specific placeholder from Redux
+    const selectedAgentMetadata = useAppSelector((state: RootState) => state.studioAgents.selectedAgentMetadata);
 
     const handleFileClick = () => {
         if (allowFileUpload && fileInputRef.current) {
@@ -176,7 +181,7 @@ export const MessageInput: FC<MessageInputProps> = ({
                     placeholder={
                         isUploading
                             ? "Processing documents..."
-                            : "Ask anything..."
+                            : selectedAgentMetadata?.inputPlaceholder || "Ask anything..."
                     }
                     className="w-full bg-[#f8fafc] border border-gray-200 rounded-lg min-[375px]:rounded-xl md:rounded-2xl py-2 min-[375px]:py-2.5 md:py-3 pl-2.5 min-[375px]:pl-3 md:pl-4 pr-20 min-[375px]:pr-24 sm:pr-24 md:pr-32 text-xs min-[375px]:text-sm outline-none transition-all focus:bg-white focus:ring-2 md:focus:ring-4 focus:ring-purple-500/10 focus:border-purple-300 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
                     disabled={isDisabled}

@@ -364,6 +364,44 @@ export async function getAvailableTools(userId?: string): Promise<AvailableTool[
 }
 
 /**
+ * Get agent details including metadata
+ */
+export interface AgentMetadata {
+    tools_count?: number;
+    sub_agents_count?: number;
+    input_placeholder?: string;
+    conversation_starter?: string;
+    enable_citations?: boolean;
+    has_knowledge_base?: boolean;
+    allow_file_uploads?: boolean;
+    allowed_file_types?: string[];
+}
+
+export interface AgentDetails {
+    agent_id: string;
+    name: string;
+    description: string;
+    system_prompt: string;
+    metadata: AgentMetadata;
+    created_by: string;
+    created_at: string;
+    status: string;
+}
+
+export async function getAgentDetails(agentId: string, userId?: string): Promise<AgentDetails> {
+    const config: any = {
+        headers: {} as Record<string, string>,
+    };
+
+    if (userId) {
+        config.headers["X-User-ID"] = userId;
+    }
+
+    const response = await agentFactoryClient.get(`/api/agents/${agentId}`, config);
+    return response.data;
+}
+
+/**
  * Create agent directly from configuration
  */
 export interface PolicyConfigRequest {
@@ -471,14 +509,6 @@ export async function executeAgent(
         headers: { "X-User-ID": userId }
     } : {};
     const response = await agentFactoryClient.post(`/api/agents/${agentId}/execute`, { task, context }, config);
-    return response.data;
-}
-
-/**
- * Get agent details
- */
-export async function getAgentDetails(agentId: string): Promise<AgentInfo> {
-    const response = await agentFactoryClient.get(`/api/agents/${agentId}`);
     return response.data;
 }
 

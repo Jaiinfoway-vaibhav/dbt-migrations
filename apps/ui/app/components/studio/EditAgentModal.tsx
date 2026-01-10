@@ -37,6 +37,9 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
     const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
     const [activeTab, setActiveTab] = useState<"config" | "tools" | "knowledge" | "subagents">("config");
 
+    // Ref to access config panel's internal state
+    const configPanelRef = useRef<any>(null);
+
     // Track if we've initialized to prevent infinite loops
     const prevAgentIdRef = useRef<string | null>(null);
     const initializedAgentIdRef = useRef<string | null>(null);
@@ -169,10 +172,35 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
         try {
             const agent = agentDetails as any;
             const allSelectedTools = [...selectedTools, ...selectedKnowledgeSourceTools];
+
+            // Get current metadata state from config panel ref
+            const currentMetadata = configPanelRef.current?.getMetadataState?.() || {};
+
             const updateRequest: CreateDirectAgentRequest = {
                 name: agentDetails.name,
                 description: agentDetails.description,
                 system_prompt: agent.system_prompt || "",
+                // Use current metadata from config panel
+                input_placeholder: currentMetadata.input_placeholder || agent.metadata?.input_placeholder || null,
+                conversation_starter: currentMetadata.conversation_starter || agent.metadata?.conversation_starter || null,
+                enable_citations: currentMetadata.enable_citations ?? agent.metadata?.enable_citations ?? false,
+                allow_file_uploads: currentMetadata.allow_file_uploads ?? agent.metadata?.allow_file_uploads ?? false,
+                allowed_file_types: currentMetadata.allowed_file_types || agent.metadata?.allowed_file_types || [],
+                enable_hil: currentMetadata.enable_hil ?? agent.metadata?.enable_hil ?? false,
+                critical_tools: currentMetadata.critical_tools || agent.metadata?.critical_tools || [],
+                hil_timeout_seconds: currentMetadata.hil_timeout_seconds || agent.metadata?.hil_timeout_seconds || 300,
+                hil_approval_mode: currentMetadata.hil_approval_mode || agent.metadata?.hil_approval_mode || "smart",
+                hil_custom_rules: currentMetadata.hil_custom_rules || agent.metadata?.hil_custom_rules || [],
+                hil_smart_approval_enabled: currentMetadata.hil_smart_approval_enabled ?? agent.metadata?.hil_smart_approval_enabled ?? false,
+                hil_smart_approval_confidence_threshold: currentMetadata.hil_smart_approval_confidence_threshold || agent.metadata?.hil_smart_approval_confidence_threshold || 0.8,
+                policy_config: currentMetadata.policy_config ? {
+                    enable_compliance: currentMetadata.policy_config.enable_compliance || false,
+                    strict_mode: currentMetadata.policy_config.strict_mode || false,
+                    log_violations: currentMetadata.policy_config.log_violations || true,
+                    enable_audit_logging: currentMetadata.policy_config.enable_audit_logging || false,
+                    compliance_level: currentMetadata.policy_config.compliance_level || "basic",
+                    custom_policies: currentMetadata.policy_config.custom_policies || [],
+                } : agent.metadata?.policy_config,
                 llm_config: agent.llm_config || {
                     provider: "openrouter",
                     model: "anthropic/claude-sonnet-4",
@@ -290,16 +318,19 @@ const EditAgentModal: FC<EditAgentModalProps> = ({ agentId, isOpen, onClose, onS
                 <div className="flex-1 overflow-y-auto p-6">
                     {activeTab === "config" && (
                         <AgentBuilderConfigPanel
+                            ref={configPanelRef}
                             isCollapsed={false}
                             onToggle={() => {}}
                             selectedTools={selectedTools}
                             selectedSubagents={selectedSubagents}
-                        suggestedAgentConfig={{
-                            agent_name: agentDetails.name,
-                            agent_description: agentDetails.description,
-                            system_prompt: (agentDetails as any).system_prompt || "",
-                        }}
+                            suggestedAgentConfig={{
+                                agent_name: agentDetails.name,
+                                agent_description: agentDetails.description,
+                                system_prompt: (agentDetails as any).system_prompt || "",
+                            }}
                             onAgentCreated={() => {}}
+                            // Pass initial metadata for Edit mode
+                            initialMetadata={(agentDetails as any).metadata}
                         />
                     )}
 

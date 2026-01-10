@@ -440,7 +440,6 @@ function KnowledgePageContent({
         }
     };
 
-
     if (!isLoaded || !isSignedIn) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -587,6 +586,7 @@ function KnowledgePageContent({
                                         // User can manually switch to agents mode when done
                                         // setSidebarMode("agents");
                                     }}
+                                    onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
                                     onToolsChange={setSelectedTools}
                                     selectedTool={selectedTool}
@@ -866,6 +866,7 @@ function KnowledgePageContent({
                                         // Optionally switch back to sources mode or show agent details
                                         // setSidebarMode("sources");
                                     }}
+                                    onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
                                     onToolsChange={setSelectedTools}
                                     selectedTool={selectedTool}

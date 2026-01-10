@@ -203,8 +203,8 @@ export function useCreateAgent() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: ({ workflowId, enableCitations, userId, hasKnowledgeBase }: { workflowId: string; enableCitations?: boolean; userId?: string; hasKnowledgeBase?: boolean }) =>
-            createAgentFromWorkflow(workflowId, enableCitations, userId, hasKnowledgeBase),
+        mutationFn: ({ workflowId, enableCitations, userId }: { workflowId: string; enableCitations?: boolean; userId?: string }) =>
+            createAgentFromWorkflow(workflowId, enableCitations, userId),
         onSuccess: (data) => {
             console.log("useCreateAgent: Agent created successfully", data);
             // Invalidate all agent list queries (for all users, since we don't know which user created it)

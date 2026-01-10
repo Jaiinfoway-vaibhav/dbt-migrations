@@ -1,6 +1,7 @@
-import { FC } from "react";
+import { FC, useMemo, useEffect } from "react";
 import { FileText, Shield, Upload } from "lucide-react";
 import HILRuleBuilder, { HILCustomRule } from "./HILRuleBuilder";
+import { SelectedTool } from "../AgentBuilderExplorer";
 
 interface AgentBasicFormProps {
     agentName: string;
@@ -21,6 +22,7 @@ interface AgentBasicFormProps {
     hilCustomRules?: HILCustomRule[];
     hilSmartApprovalEnabled?: boolean;
     hilSmartApprovalConfidenceThreshold?: number;
+    selectedTools?: SelectedTool[];
     onAgentNameChange: (value: string) => void;
     onAgentDescriptionChange: (value: string) => void;
     onSystemPromptChange: (value: string) => void;
@@ -80,6 +82,7 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     onHilSmartApprovalEnabledChange,
     onHilSmartApprovalConfidenceThresholdChange,
     modelOptions,
+    selectedTools = [],
 }) => {
     const FILE_TYPE_OPTIONS = [
         { value: "pdf", label: "PDF", category: "Documents" },
@@ -104,6 +107,56 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
             : [...allowedFileTypes, fileType];
         onAllowedFileTypesChange(newTypes);
     };
+
+    // Generate dynamic tool list from selectedTools
+    const availableTools = useMemo(() => {
+        return selectedTools.map(tool => {
+            const category = tool.server === "system" 
+                ? "System" 
+                : tool.server.replace("-mcp", "").replace(/-/g, " ").replace(/\b\w/g, l => l.toUpperCase());
+            return {
+                value: tool.toolName,
+                label: tool.toolName,
+                description: tool.description,
+                server: tool.server,
+                category,
+            };
+        });
+    }, [selectedTools]);
+
+    // Group tools by category/server
+    const groupedTools = useMemo(() => {
+        const groups = new Map<string, typeof availableTools>();
+        availableTools.forEach(tool => {
+            if (!groups.has(tool.category)) {
+                groups.set(tool.category, []);
+            }
+            groups.get(tool.category)!.push(tool);
+        });
+        return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    }, [availableTools]);
+
+    // Tool options for HILRuleBuilder
+    const toolOptionsForRules = useMemo(() => {
+        return availableTools.map(tool => ({
+            value: tool.value,
+            label: tool.label,
+            description: tool.description,
+            server: tool.server,
+        }));
+    }, [availableTools]);
+
+    // Remove tools from criticalTools if they're no longer in selectedTools
+    useEffect(() => {
+        if (onCriticalToolsChange && criticalTools.length > 0) {
+            const availableToolNames = new Set(availableTools.map(t => t.value));
+            const invalidTools = criticalTools.filter(tool => !availableToolNames.has(tool));
+            if (invalidTools.length > 0) {
+                const cleanedTools = criticalTools.filter(tool => availableToolNames.has(tool));
+                onCriticalToolsChange(cleanedTools);
+            }
+        }
+    }, [availableTools, criticalTools, onCriticalToolsChange]);
     return (
         <>
             {/* Agent Name */}
@@ -384,66 +437,85 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                     {/* Critical Tools Selection */}
                     {enableHIL && onCriticalToolsChange && (
                         <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
-                            <label className="block text-sm font-medium text-gray-700 mb-3">
-                                Critical Tools (Require Approval)
-                            </label>
-                            <p className="text-xs text-gray-600 mb-3">
-                                Select which tools require user approval before execution
-                            </p>
-                            <div className="space-y-2">
-                                {[
-                                    // Database
-                                    { value: "execute_sql_query", label: "Execute SQL Query", category: "Database" },
-                                    
-                                    // Insurance Claim Tools (Custom)
-                                    { value: "process_claim", label: "Process Claim", category: "Insurance" },
-                                    { value: "record_claim_decision", label: "Record Claim Decision", category: "Insurance" },
-                                    { value: "query_pending_claims", label: "Query Pending Claims", category: "Insurance" },
-                                    { value: "search_snowflake_policy", label: "Search Snowflake Policy", category: "Insurance" },
-                                    { value: "extract_text_from_document", label: "Extract Text from Document", category: "Insurance" },
-                                    
-                                    // Gmail/Email Tools
-                                    { value: "send_email", label: "Send Email (Gmail)", category: "Email" },
-                                    { value: "list_messages", label: "List Gmail Messages", category: "Email" },
-                                    { value: "get_message", label: "Get Gmail Message", category: "Email" },
-                                    { value: "search_emails", label: "Search Emails", category: "Email" },
-                                    
-                                    // ClickUp Tools
-                                    { value: "create_task", label: "Create ClickUp Task", category: "ClickUp" },
-                                    { value: "update_task", label: "Update ClickUp Task", category: "ClickUp" },
-                                    { value: "delete_task", label: "Delete ClickUp Task", category: "ClickUp" },
-                                    { value: "list_workspaces", label: "List ClickUp Workspaces", category: "ClickUp" },
-                                    { value: "list_spaces", label: "List ClickUp Spaces", category: "ClickUp" },
-                                    
-                                    // GitHub Tools
-                                    { value: "list_repositories", label: "List GitHub Repositories", category: "GitHub" },
-                                    { value: "create_repository", label: "Create GitHub Repository", category: "GitHub" },
-                                    { value: "create_issue", label: "Create GitHub Issue", category: "GitHub" },
-                                    { value: "create_pull_request", label: "Create Pull Request", category: "GitHub" },
-                                    
-                                    // Filesystem
-                                    { value: "delete_file", label: "Delete File", category: "Filesystem" },
-                                    { value: "write_file", label: "Write File", category: "Filesystem" },
-                                ].map((tool) => (
-                                    <label key={tool.value} className="flex items-center gap-2 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={criticalTools.includes(tool.value)}
-                                            onChange={(e) => {
-                                                const newTools = e.target.checked
-                                                    ? [...criticalTools, tool.value]
-                                                    : criticalTools.filter(t => t !== tool.value);
-                                                onCriticalToolsChange(newTools);
-                                            }}
-                                            className="w-4 h-4 text-amber-600 border-gray-300 rounded focus:ring-amber-500"
-                                        />
-                                        <span className="text-sm text-gray-700">{tool.label}</span>
-                                        <span className="text-xs text-gray-500">({tool.category})</span>
+                            <div className="flex items-center justify-between mb-3">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700">
+                                        Critical Tools (Require Approval)
                                     </label>
-                                ))}
+                                    <p className="text-xs text-gray-600 mt-1">
+                                        Select which tools require user approval before execution
+                                    </p>
+                                </div>
+                                {criticalTools.length > 0 && (
+                                    <span className="text-xs font-medium text-amber-600 bg-amber-100 px-2 py-1 rounded">
+                                        {criticalTools.length} selected
+                                    </span>
+                                )}
                             </div>
-                            {criticalTools.length === 0 && (
-                                <p className="text-xs text-amber-600 mt-2">
+                            
+                            {availableTools.length === 0 ? (
+                                <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg text-center">
+                                    <p className="text-sm text-yellow-800 mb-1">No tools available</p>
+                                    <p className="text-xs text-yellow-600">
+                                        Add tools to your agent first, then mark them as critical for HIL
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="space-y-4 max-h-96 overflow-y-auto">
+                                    {groupedTools.map(([category, tools]) => (
+                                        <div key={category} className="space-y-2">
+                                            <div className="flex items-center gap-2 pb-1 border-b border-gray-200">
+                                                <span className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
+                                                    {category}
+                                                </span>
+                                                <span className="text-xs text-gray-400">
+                                                    ({tools.length} {tools.length === 1 ? 'tool' : 'tools'})
+                                                </span>
+                                            </div>
+                                            <div className="space-y-1.5 pl-2">
+                                                {tools.map((tool) => (
+                                                    <label
+                                                        key={tool.value}
+                                                        className="flex items-start gap-2 cursor-pointer p-1.5 rounded hover:bg-gray-100 transition-colors group"
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={criticalTools.includes(tool.value)}
+                                                            onChange={(e) => {
+                                                                const newTools = e.target.checked
+                                                                    ? [...criticalTools, tool.value]
+                                                                    : criticalTools.filter(t => t !== tool.value);
+                                                                onCriticalToolsChange(newTools);
+                                                            }}
+                                                            className="w-4 h-4 text-amber-600 border-gray-300 rounded focus:ring-amber-500 mt-0.5 shrink-0"
+                                                        />
+                                                        <div className="flex-1 min-w-0">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="text-sm font-medium text-gray-900">
+                                                                    {tool.label}
+                                                                </span>
+                                                                {tool.server !== "system" && (
+                                                                    <span className="text-xs text-gray-400 truncate">
+                                                                        ({tool.server.replace("-mcp", "")})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {tool.description && (
+                                                                <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">
+                                                                    {tool.description}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            
+                            {criticalTools.length === 0 && availableTools.length > 0 && (
+                                <p className="text-xs text-amber-600 mt-3 pt-3 border-t border-gray-200">
                                     ⚠️ No critical tools selected. HIL will not intercept any actions.
                                 </p>
                             )}
@@ -478,6 +550,7 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                             <HILRuleBuilder
                                 rules={hilCustomRules}
                                 criticalTools={criticalTools}
+                                availableTools={toolOptionsForRules}
                                 onRulesChange={onHilCustomRulesChange}
                             />
                         </div>

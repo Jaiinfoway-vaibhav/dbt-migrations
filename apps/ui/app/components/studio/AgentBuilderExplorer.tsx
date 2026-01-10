@@ -74,6 +74,7 @@ export default function AgentBuilderExplorer({
   const [showServerBrowser, setShowServerBrowser] = useState(false);
   const [browserTargetFolder, setBrowserTargetFolder] = useState<"tools" | "subagents" | null>(null);
   const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
+  const [showSubagentModal, setShowSubagentModal] = useState(false);
   const browserTargetFolderRef = useRef<"tools" | "subagents" | null>(null);
   
   useEffect(() => {
@@ -383,10 +384,17 @@ export default function AgentBuilderExplorer({
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    const targetFolder = item.id as "tools" | "subagents";
-                    setBrowserTargetFolder(targetFolder);
-                    browserTargetFolderRef.current = targetFolder;
-                    setShowServerBrowser(true);
+                    if (isSubagentsFolder) {
+                      // Open subagent configuration modal for creating new subagent
+                      setEditingSubagent(null);
+                      setShowSubagentModal(true);
+                    } else {
+                      // Open MCP server browser for tools
+                      const targetFolder = item.id as "tools" | "subagents";
+                      setBrowserTargetFolder(targetFolder);
+                      browserTargetFolderRef.current = targetFolder;
+                      setShowServerBrowser(true);
+                    }
                   }}
                   className="opacity-0 group-hover:opacity-100 p-1 hover:bg-gray-200 rounded transition-opacity"
                   title={`Add to ${item.label}`}
@@ -776,22 +784,28 @@ export default function AgentBuilderExplorer({
         />
       )}
 
-      {/* Subagent Edit Modal */}
-      {editingSubagent && onSubagentsChange && (
+      {/* Subagent Configuration Modal - for both creating new and editing existing */}
+      {onSubagentsChange && (editingSubagent || showSubagentModal) && (
         <SubagentConfigurationModal
-          isOpen={!!editingSubagent}
-          onClose={() => setEditingSubagent(null)}
+          isOpen={!!editingSubagent || showSubagentModal}
+          onClose={() => {
+            setEditingSubagent(null);
+            setShowSubagentModal(false);
+          }}
           subagent={editingSubagent}
           onSave={(updatedSubagent) => {
             const index = selectedSubagents.findIndex(sa => sa.id === updatedSubagent.id);
             if (index !== -1) {
+              // Update existing subagent
               const updated = [...selectedSubagents];
               updated[index] = updatedSubagent;
               onSubagentsChange(updated);
             } else {
+              // Add new subagent
               onSubagentsChange([...selectedSubagents, updatedSubagent]);
             }
             setEditingSubagent(null);
+            setShowSubagentModal(false);
           }}
           existingSubagents={selectedSubagents}
         />

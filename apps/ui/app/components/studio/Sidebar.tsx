@@ -70,6 +70,7 @@ interface SidebarProps {
     onModeChange?: (mode: SidebarMode) => void;
     userId?: string;
     onAgentCreated?: (agentId: string) => void;
+    onAgentSelect?: (agentId: string) => void;
     // Agent builder props
     selectedTools?: SelectedTool[];
     onToolsChange?: (tools: SelectedTool[]) => void;
@@ -106,6 +107,7 @@ const Sidebar: FC<SidebarProps> = ({
     mode = "sources",
     onModeChange,
     userId,
+    onAgentSelect,
     selectedTools = [],
     onToolsChange,
     selectedTool,
@@ -411,6 +413,7 @@ const Sidebar: FC<SidebarProps> = ({
                         <AgentListPanel
                             onAgentSelect={(agentId) => {
                                 console.log("Agent selected:", agentId);
+                                onAgentSelect?.(agentId);
                             }}
                             onAgentExecute={(agentId, result) => {
                                 console.log("Agent executed:", agentId, result);

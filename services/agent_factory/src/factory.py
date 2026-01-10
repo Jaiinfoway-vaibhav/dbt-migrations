@@ -104,29 +104,48 @@ class DeepAgentFactory:
             raise RuntimeError("Deep Agents library not available")
 
         agent_id = agent_config.get("agent_id") or str(uuid4())
-        system_prompt = agent_config.get("system_prompt", "")
+        base_system_prompt = agent_config.get("system_prompt", "")
         llm_config = agent_config.get("llm_config", {})
         tools_config = agent_config.get("tools", [])
         sub_agents_config = agent_config.get("sub_agents", [])
         logger.info(f"🔧 [create_agent] Agent {agent_id} has {len(tools_config)} tools and {len(sub_agents_config)} sub-agents in config")
         enable_memory = agent_config.get("memory", {}).get("enable_memory", False)
         memory_backend_type = agent_config.get("memory", {}).get("backend_type")
-        
+
         # Extract policy config from agent_config (passed during creation)
         policy_config = agent_config.get("policy_config", {})
         if isinstance(policy_config, str):
             import json
             policy_config = json.loads(policy_config)
 
+        # Extract metadata early (before creating model) to access conversation_starter
+        metadata = agent_config.get("metadata", {})
+        if isinstance(metadata, str):
+            import json
+            metadata = json.loads(metadata)
+
+        # Inject conversation starter into system prompt if provided
+        conversation_starter = metadata.get("conversation_starter")
+        if conversation_starter:
+            greeting_instruction = f"""
+
+GREETING BEHAVIOR:
+When the user first greets you with a casual greeting (such as "Hi", "Hello", "Hey", "What's up", etc.), respond warmly with:
+"{conversation_starter}"
+
+After your initial greeting, proceed with normal conversation based on the user's next input.
+"""
+            system_prompt = base_system_prompt + greeting_instruction
+            logger.info(f"✅ [create_agent] Conversation starter injected into system prompt for agent {agent_id}")
+        else:
+            system_prompt = base_system_prompt
+
         # 1. Create LLM model
         model = await self._create_llm_model(llm_config)
 
         # Extract HIL config from agent_config (can be in hil_config or metadata)
         hil_config_from_agent = agent_config.get("hil_config", {})
-        metadata = agent_config.get("metadata", {})
-        if isinstance(metadata, str):
-            import json
-            metadata = json.loads(metadata)
+        # metadata already extracted above
         
         # HIL config can come from hil_config field or metadata (metadata takes precedence for backward compatibility)
         hil_config = {

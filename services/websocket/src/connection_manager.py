@@ -84,9 +84,11 @@ class ConnectionManager:
         if session_id not in self.active_connections:
             logger.warning(f"Attempted to broadcast to non-existent session: {session_id}")
             return
-        
+
         disconnected = set()
-        for connection in self.active_connections[session_id]:
+        # Create a copy of the set to avoid "Set changed size during iteration" error
+        # This can happen when disconnect() is called during iteration
+        for connection in list(self.active_connections[session_id]):
             if connection == exclude:
                 continue
             try:
@@ -94,7 +96,7 @@ class ConnectionManager:
             except Exception as e:
                 logger.error(f"Error broadcasting to connection: {e}")
                 disconnected.add(connection)
-        
+
         # Clean up disconnected connections
         for conn in disconnected:
             self.disconnect(conn)
@@ -115,22 +117,23 @@ class ConnectionManager:
         if user_id not in self.user_connections:
             logger.debug(f"User {user_id} is not online")
             return False
-        
+
         disconnected = set()
         sent_count = 0
-        
-        for connection in self.user_connections[user_id]:
+
+        # Create a copy of the set to avoid "Set changed size during iteration" error
+        for connection in list(self.user_connections[user_id]):
             try:
                 await connection.send_json(message)
                 sent_count += 1
             except Exception as e:
                 logger.error(f"Error sending message to user {user_id}: {e}")
                 disconnected.add(connection)
-        
+
         # Clean up disconnected connections
         for conn in disconnected:
             self.disconnect(conn)
-        
+
         logger.info(f"Sent notification to user {user_id} ({sent_count} connections)")
         return sent_count > 0
     
@@ -142,12 +145,13 @@ class ConnectionManager:
         """Broadcast a message to all active WebSocket connections."""
         disconnected = set()
         sent_count = 0
-        
+
         # Get all unique connections (from all sessions)
+        # Create copies to avoid "Set changed size during iteration" error
         all_connections = set()
-        for connections in self.active_connections.values():
+        for connections in list(self.active_connections.values()):
             all_connections.update(connections)
-        
+
         for connection in all_connections:
             if connection == exclude:
                 continue
@@ -157,11 +161,11 @@ class ConnectionManager:
             except Exception as e:
                 logger.error(f"Error broadcasting to connection: {e}")
                 disconnected.add(connection)
-        
+
         # Clean up disconnected connections
         for conn in disconnected:
             self.disconnect(conn)
-        
+
         logger.info(f"Broadcasted message to {sent_count} connections")
         return sent_count
 

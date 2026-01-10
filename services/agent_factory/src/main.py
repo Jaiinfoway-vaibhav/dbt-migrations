@@ -1975,7 +1975,19 @@ async def update_agent(
         enable_memory = memory_config.get("enable_memory", False)
         memory_backend_type = memory_config.get("backend_type")
         
-        # Update agent in database
+        # Prepare policy config for JSON storage
+        policy_config_json = None
+        if request.policy_config:
+            policy_config_json = {
+                "enable_compliance": request.policy_config.enable_compliance,
+                "strict_mode": request.policy_config.strict_mode,
+                "log_violations": request.policy_config.log_violations,
+                "enable_audit_logging": request.policy_config.enable_audit_logging,
+                "compliance_level": request.policy_config.compliance_level,
+                "custom_policies": request.policy_config.custom_policies or [],
+            }
+
+        # Update agent in database with ALL metadata fields
         await execute_sql(
             """
             UPDATE dynamic_agents
@@ -1992,18 +2004,58 @@ async def update_agent(
                     jsonb_set(
                         jsonb_set(
                             jsonb_set(
-                                COALESCE(metadata, '{}'::jsonb),
-                                '{tools_count}',
-                                to_jsonb($10::int)
+                                jsonb_set(
+                                    jsonb_set(
+                                        jsonb_set(
+                                            jsonb_set(
+                                                jsonb_set(
+                                                    jsonb_set(
+                                                        jsonb_set(
+                                                            jsonb_set(
+                                                                jsonb_set(
+                                                                    jsonb_set(
+                                                                        COALESCE(metadata, '{}'::jsonb),
+                                                                        '{tools_count}',
+                                                                        to_jsonb($10::int)
+                                                                    ),
+                                                                    '{sub_agents_count}',
+                                                                    to_jsonb($11::int)
+                                                                ),
+                                                                '{input_placeholder}',
+                                                                CASE WHEN $13::text = '' THEN 'null'::jsonb ELSE to_jsonb($13::text) END
+                                                            ),
+                                                            '{conversation_starter}',
+                                                            CASE WHEN $14::text = '' THEN 'null'::jsonb ELSE to_jsonb($14::text) END
+                                                        ),
+                                                        '{allow_file_uploads}',
+                                                        to_jsonb($15::boolean)
+                                                    ),
+                                                    '{allowed_file_types}',
+                                                    to_jsonb($16::text[])
+                                                ),
+                                                '{enable_citations}',
+                                                to_jsonb($17::boolean)
+                                            ),
+                                            '{enable_hil}',
+                                            to_jsonb($18::boolean)
+                                        ),
+                                        '{critical_tools}',
+                                        to_jsonb($19::text[])
+                                    ),
+                                    '{hil_timeout_seconds}',
+                                    to_jsonb($20::int)
+                                ),
+                                '{hil_approval_mode}',
+                                to_jsonb($21::text)
                             ),
-                            '{sub_agents_count}',
-                            to_jsonb($11::int)
+                            '{hil_custom_rules}',
+                            to_jsonb($22::jsonb)
                         ),
-                        '{input_placeholder}',
-                        CASE WHEN $13::text = '' THEN 'null'::jsonb ELSE to_jsonb($13::text) END
+                        '{hil_smart_approval_enabled}',
+                        to_jsonb($23::boolean)
                     ),
-                    '{conversation_starter}',
-                    CASE WHEN $14::text = '' THEN 'null'::jsonb ELSE to_jsonb($14::text) END
+                    '{hil_smart_approval_confidence_threshold}',
+                    to_jsonb($24::float)
                 )
             WHERE agent_id = $12
             """,
@@ -2021,7 +2073,34 @@ async def update_agent(
             agent_id,
             request.input_placeholder or "",
             request.conversation_starter or "",
+            request.allow_file_uploads or False,
+            request.allowed_file_types or [],
+            request.enable_citations or False,
+            request.enable_hil or False,
+            request.critical_tools or [],
+            request.hil_timeout_seconds or 300,
+            request.hil_approval_mode or "smart",
+            json.dumps(request.hil_custom_rules or []),
+            request.hil_smart_approval_enabled or False,
+            request.hil_smart_approval_confidence_threshold or 0.8,
         )
+
+        # Update policy config separately if provided
+        if policy_config_json:
+            await execute_sql(
+                """
+                UPDATE dynamic_agents
+                SET metadata = jsonb_set(
+                    COALESCE(metadata, '{}'::jsonb),
+                    '{policy_config}',
+                    to_jsonb($1::jsonb)
+                )
+                WHERE agent_id = $2
+                """,
+                json.dumps(policy_config_json),
+                agent_id,
+            )
+
         
         # Delete old tools
         await execute_sql(
