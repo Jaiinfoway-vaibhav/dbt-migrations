@@ -644,6 +644,42 @@ class Neo4jStore:
             logger.error(f"Failed to get stats: {e}")
         return {"entities": 0, "relationships": 0, "documents": 0, "chunks": 0}
 
+    async def clear(self, user_id: Optional[str] = None) -> bool:
+        """Clear all nodes and relationships from Neo4j.
+
+        Args:
+            user_id: Optional user_id to clear only specific user's data.
+                    If None, clears everything.
+
+        Returns:
+            True if successful, False otherwise.
+        """
+        if not self._available:
+            logger.warning("Neo4j not available, cannot clear")
+            return False
+
+        try:
+            async with self.session() as session:
+                if user_id:
+                    # Clear only specific user's data
+                    query = """
+                    MATCH (n)
+                    WHERE n.user_id = $user_id
+                    DETACH DELETE n
+                    """
+                    await session.run(query, user_id=user_id)
+                    logger.info(f"Cleared Neo4j data for user_id: {user_id}")
+                else:
+                    # Clear everything
+                    query = "MATCH (n) DETACH DELETE n"
+                    await session.run(query)
+                    logger.info("Cleared all Neo4j data")
+
+                return True
+        except Exception as e:
+            logger.error(f"Failed to clear Neo4j: {e}")
+            return False
+
 
 # Singleton instance
 _neo4j_store: Optional[Neo4jStore] = None

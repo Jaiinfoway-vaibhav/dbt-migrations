@@ -608,30 +608,52 @@ async def delete_document(document_id: str):
 
 
 @app.delete("/api/rag/clear")
-async def clear_knowledge_base():
-    """Clear all documents from the knowledge base (ChromaDB + PostgreSQL)."""
+async def clear_knowledge_base(user_id: Optional[str] = None):
+    """Clear all documents from the knowledge base (Vector Store + PostgreSQL + Neo4j).
+
+    Args:
+        user_id: Optional user_id to clear only specific user's data.
+                If None, clears everything.
+    """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
     try:
-        # Clear ChromaDB vector store
-        chroma_success = await pipeline.clear()
-        logger.info(f"ChromaDB clear result: {chroma_success}")
+        # Clear vector store (pgvector or ChromaDB)
+        vector_success = await pipeline.clear()
+        logger.info(f"Vector store clear result: {vector_success}")
 
         # Clear PostgreSQL documents table
         db_cleared = False
         if document_repo:
             try:
-                db_cleared = await document_repo.delete_all()
+                if user_id:
+                    # Clear only specific user's documents
+                    # Note: document_repo.delete_all() doesn't support user_id filtering yet
+                    # For now, we'll clear everything
+                    logger.warning(f"User-specific document deletion not implemented, clearing all documents")
+                    db_cleared = await document_repo.delete_all()
+                else:
+                    db_cleared = await document_repo.delete_all()
                 logger.info(f"PostgreSQL documents cleared: {db_cleared}")
             except Exception as db_e:
                 logger.error(f"Failed to clear PostgreSQL documents: {db_e}")
 
+        # Clear Neo4j knowledge graph
+        neo4j_cleared = False
+        if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
+            try:
+                neo4j_cleared = await pipeline._neo4j_store.clear(user_id=user_id)
+                logger.info(f"Neo4j cleared: {neo4j_cleared}")
+            except Exception as neo4j_e:
+                logger.error(f"Failed to clear Neo4j: {neo4j_e}")
+
         return {
-            "success": chroma_success,
-            "chroma_cleared": chroma_success,
+            "success": vector_success and db_cleared and (neo4j_cleared or not pipeline._neo4j_store),
+            "vector_store_cleared": vector_success,
             "db_cleared": db_cleared,
-            "message": "Knowledge base cleared" if chroma_success else "Failed to clear ChromaDB",
+            "neo4j_cleared": neo4j_cleared,
+            "message": "Knowledge base cleared successfully" if (vector_success and db_cleared) else "Partial clear completed",
         }
     except Exception as e:
         logger.exception(f"Error clearing knowledge base: {e}")

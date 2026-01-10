@@ -329,6 +329,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
   }, []);
 
   const startRecording = useCallback(async () => {
+    console.log(`[useLiveRecording] 🎬 startRecording() called, userId: ${userId}`);
     try {
       // Reset state
       audioBufferRef.current = [];
@@ -336,6 +337,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       chunkIndexRef.current = 0;
       isUploadingRef.current = false;
       isRecordingRef.current = true;
+
+      console.log(`[useLiveRecording] 📝 State reset complete`);
 
       setState((prev) => ({
         ...prev,
@@ -349,23 +352,26 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
         sessionId: null,
       }));
 
+      console.log(`[useLiveRecording] 📝 setState called with isRecording: true`);
+
       // Start recording session on server
       // Convert WebSocket URL to HTTP URL for axios requests
       let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-      
+
       // If it's a WebSocket URL (ws:// or wss://), convert to HTTP/HTTPS
       if (websocketUrl.startsWith("ws://")) {
         websocketUrl = websocketUrl.replace("ws://", "http://");
       } else if (websocketUrl.startsWith("wss://")) {
         websocketUrl = websocketUrl.replace("wss://", "https://");
       }
-      
+
       const apiUrl = `${websocketUrl}/api/meetings/start`;
-      
+
       console.log(`[useLiveRecording] 🎤 Starting meeting session...`);
       console.log(`[useLiveRecording] Original URL: ${process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'not set'}`);
       console.log(`[useLiveRecording] Converted HTTP URL: ${websocketUrl}`);
       console.log(`[useLiveRecording] API URL: ${apiUrl}`);
+      console.log(`[useLiveRecording] userId: ${userId}`);
       
       let response;
       try {
@@ -406,15 +412,20 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
 
       sessionIdRef.current = sessionId;
       setState((prev) => ({ ...prev, sessionId }));
+      console.log(`[useLiveRecording] ✅ Session ID set: ${sessionId}`);
       onSessionStart?.(sessionId);
+      console.log(`[useLiveRecording] ✅ onSessionStart callback called`);
 
       // Connect WebSocket for real-time transcript updates
       connectWebSocket(sessionId);
+      console.log(`[useLiveRecording] ✅ WebSocket connection initiated`);
 
       // Get audio stream based on source type
       let stream: MediaStream;
       const browser = detectBrowser();
-      
+      console.log(`[useLiveRecording] 🔍 Browser detected: ${browser}`);
+      console.log(`[useLiveRecording] 🔍 Audio source: ${audioSource}`);
+
       if (audioSource === 'system' || audioSource === 'both') {
         // Try to get system audio
         if (isSystemAudioSupported()) {
@@ -546,8 +557,13 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
           trackLabels: finalAudioTracks.map(t => t.label),
           audioSource,
         });
+      } else {
+        console.error(`[useLiveRecording] ❌ No stream obtained!`);
+        throw new Error("Failed to obtain audio stream");
       }
-      
+
+      console.log(`[useLiveRecording] ✅ Audio stream obtained, setting up audio processing...`);
+
       mediaStreamRef.current = stream;
 
       // Initialize AudioContext
@@ -603,8 +619,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       timerRef.current = setInterval(() => {
         setState((prev) => ({ ...prev, duration: prev.duration + 1 }));
       }, 1000);
+
+      console.log(`[useLiveRecording] 🎉 Recording setup complete! Now capturing audio...`);
     } catch (error) {
-      console.error("[useLiveRecording] Error in startRecording:", error);
+      console.error("[useLiveRecording] ❌ Error in startRecording:", error);
+      console.error("[useLiveRecording] Error stack:", error instanceof Error ? error.stack : 'No stack trace');
       const errorMessage =
         axios.isAxiosError(error) && error.response?.data?.error
           ? error.response.data.error
@@ -628,7 +647,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       setState((prev) => ({ ...prev, error: userFriendlyMessage, isRecording: false }));
       onError?.(userFriendlyMessage);
     }
-  }, [sampleRate, bufferSize, samplesPerChunk, processBuffer, processQueue, connectWebSocket, onError, onSessionStart]);
+  }, [sampleRate, bufferSize, samplesPerChunk, processBuffer, processQueue, connectWebSocket, onError, onSessionStart, userId, audioSource]);
 
   const stopRecording = useCallback(async () => {
     if (!isRecordingRef.current) return;

@@ -73,9 +73,13 @@ class Relationship:
             ).hexdigest()[:16]
 
 
-EXTRACTION_PROMPT = """You are an entity extraction system. Analyze the given text and extract:
-1. Named entities (people, organizations, concepts, topics, events, locations, products, technologies, dates, metrics)
-2. Relationships between these entities
+EXTRACTION_PROMPT = """Extract named entities and their relationships from the text below.
+
+Focus on extracting:
+1. Named entities mentioned IN THE TEXT (people, organizations, concepts, topics, events, locations, products, technologies, dates, metrics)
+2. Relationships between these entities as described IN THE TEXT
+
+IMPORTANT: Only extract entities that are explicitly mentioned or discussed in the provided text. Do NOT extract meta-concepts about entity extraction or analysis processes.
 
 Output ONLY valid JSON with this exact structure:
 {{
@@ -83,7 +87,7 @@ Output ONLY valid JSON with this exact structure:
         {{
             "name": "Entity Name",
             "type": "Person|Organization|Concept|Topic|Event|Location|Product|Technology|Date|Metric",
-            "description": "Brief description",
+            "description": "Brief description of what this entity represents in the context",
             "confidence": 0.95
         }}
     ],
@@ -98,10 +102,11 @@ Output ONLY valid JSON with this exact structure:
 }}
 
 Guidelines:
-- Extract specific, meaningful entities (not generic words)
+- Extract ONLY entities that are actually mentioned or discussed in the text content
+- Extract specific, meaningful entities (not generic words like "system" or "process")
 - Normalize entity names (e.g., "Dr. John Smith" and "John Smith" should be the same entity)
 - Confidence should reflect certainty (0.5-1.0)
-- Only include relationships that are clearly stated or strongly implied
+- Only include relationships that are clearly stated or strongly implied in the text
 - Keep descriptions concise (under 100 characters)
 
 Text to analyze:
