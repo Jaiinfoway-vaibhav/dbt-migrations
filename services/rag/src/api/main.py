@@ -946,6 +946,47 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
             updated_stats = await pipeline.get_stats()
             graph_stats = updated_stats.get("knowledge_graph", {})
 
+            # Create snapshot in history if we have session_id and kg_repo
+            snapshot_id = None
+            if request.session_id and kg_repo:
+                try:
+                    # Get source documents for this session
+                    source_documents = []
+                    if document_repo:
+                        docs = await document_repo.get_by_session(request.session_id)
+                        source_documents = [doc.get("filename", doc.get("document_id")) for doc in docs]
+
+                    # Prepare graph data for snapshot
+                    graph_data = {
+                        "nodes": nodes,
+                        "edges": edges,
+                        "metadata": {
+                            "extraction_method": "llm_entity_extraction",
+                            "neo4j_available": True,
+                        }
+                    }
+
+                    # Create the snapshot
+                    snapshot = await kg_repo.create_snapshot(
+                        session_id=request.session_id,
+                        user_id=None,  # Will be set by the repository if needed
+                        graph_data=graph_data,
+                        title=f"Mind Map - {len(nodes)} entities",
+                        description=f"Generated from {len(source_documents)} document(s) with {len(edges)} relationships",
+                        snapshot_type="auto",
+                        nodes_count=len(nodes),
+                        edges_count=len(edges),
+                        entities_count=graph_stats.get("entities", len(nodes)),
+                        relationships_count=graph_stats.get("relationships", len(edges)),
+                        source_documents=source_documents,
+                        triggered_by="query",
+                    )
+                    snapshot_id = snapshot.get("snapshot_id") if snapshot else None
+                    logger.info(f"Created knowledge graph snapshot: {snapshot_id}")
+                except Exception as e:
+                    logger.warning(f"Failed to create knowledge graph snapshot: {e}")
+                    # Don't fail the request if snapshot creation fails
+
             return {
                 "success": True,
                 "nodes": nodes,
@@ -961,6 +1002,7 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
                     "entities": graph_stats.get("entities", len(nodes)),
                     "relationships": graph_stats.get("relationships", len(edges)),
                 },
+                "snapshot_id": snapshot_id,  # Include snapshot ID in response
             }
 
         # Fallback to keyword-based extraction

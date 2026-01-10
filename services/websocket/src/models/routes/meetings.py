@@ -169,9 +169,6 @@ async def list_meetings(
                 if len(transcript.strip().split("\n")[0]) > 50:
                     title += "..."
             
-            # Get transcript_segments if available (for speaker labels)
-            transcript_segments = session.get("transcript_segments")
-            
             meeting_data = {
                 "id": session_id,
                 "session_id": session_id,
@@ -180,7 +177,6 @@ async def list_meetings(
                 "created_at": created_at,
                 "stopped_at": stopped_at,
                 "transcript": transcript,
-                "transcript_segments": transcript_segments,  # Add speaker-labeled segments
                 "duration": int(duration),
                 "chunks_processed": chunks_processed,
                 "total_chunks": total_chunks,
@@ -638,9 +634,7 @@ async def convert_meeting_to_chat(
         if not message:
             logger.warning(f"Failed to create message for session {new_session_id}, but session was created")
         
-        # Upload transcript to RAG for searchability (CRITICAL: must complete before returning)
-        rag_indexed = False
-        rag_chunks = 0
+        # Upload transcript to RAG for searchability
         try:
             rag_service_url = os.getenv("RAG_SERVICE_URL", "http://localhost:8002")
             document_id = f"meeting-{session_id}"
@@ -655,25 +649,20 @@ async def convert_meeting_to_chat(
                 'session_id': new_session_id,
             }
             
-            logger.info(f"Uploading meeting transcript to RAG knowledge base for session {new_session_id}...")
-            async with httpx.AsyncClient(timeout=120.0) as client:  # Increased timeout for large transcripts
+            async with httpx.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
                     f"{rag_service_url}/api/rag/upload",
                     files=files,
                     data=data
                 )
                 if response.status_code == 200:
-                    response_data = response.json()
-                    rag_indexed = response_data.get("success", False)
-                    rag_chunks = response_data.get("chunks_created", 0)
-                    logger.info(f"✅ Successfully indexed meeting transcript for session {new_session_id}: {rag_chunks} chunks created")
+                    logger.info(f"Successfully indexed meeting transcript for session {new_session_id}")
                 else:
                     logger.warning(f"Failed to index transcript in RAG: {response.status_code} - {response.text}")
         except Exception as e:
             logger.warning(f"Failed to upload transcript to RAG (non-critical): {e}")
-            # Continue even if RAG upload fails - transcript is still in chat
         
-        logger.info(f"Converted meeting {session_id} to new chat session {new_session_id} (UUID: {session_uuid_id}), RAG indexed: {rag_indexed}")
+        logger.info(f"Converted meeting {session_id} to new chat session {new_session_id} (UUID: {session_uuid_id})")
         
         return {
             "success": True,
@@ -682,8 +671,6 @@ async def convert_meeting_to_chat(
             "title": meeting_title,  # Return the meeting title
             "created_at": chat_session.get("created_at").isoformat() if chat_session.get("created_at") else None,
             "message_added": True,
-            "rag_indexed": rag_indexed,  # Indicate if transcript was indexed to knowledge base
-            "rag_chunks": rag_chunks,  # Number of chunks created in knowledge base
         }
     except HTTPException:
         raise

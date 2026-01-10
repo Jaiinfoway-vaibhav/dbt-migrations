@@ -135,9 +135,12 @@ const Header = ({
                                 {recordingState.formatDuration(recordingState.duration)}
                             </span>
                             <button
-                                onClick={async () => {
+                                onClick={() => {
                                     if (recordingState.stopRecording) {
-                                        await recordingState.stopRecording();
+                                        // Don't await - let it process in background
+                                        recordingState.stopRecording().catch((error) => {
+                                            console.error("[Header] Error stopping recording:", error);
+                                        });
                                     }
                                 }}
                                 className="px-1.5 min-[375px]:px-2 sm:px-2.5 py-0.5 min-[375px]:py-1 text-[9px] min-[375px]:text-[10px] sm:text-xs font-medium bg-red-600 text-white rounded hover:bg-red-700 transition-colors shrink-0"

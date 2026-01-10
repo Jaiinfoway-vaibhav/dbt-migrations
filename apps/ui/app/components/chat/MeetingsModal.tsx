@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { DateTime } from "luxon";
 import { useRouter } from "next/navigation";
-import { useLiveRecording, AudioSourceType } from "@/lib/useLiveRecording";
+import { useLiveRecording } from "@/lib/useLiveRecording";
 import {
   X,
   Mic,
@@ -17,8 +17,6 @@ import {
   Download,
   Trash2,
   Loader2,
-  Volume2,
-  Monitor,
 } from "lucide-react";
 
 interface Meeting {
@@ -30,13 +28,6 @@ interface Meeting {
   participants?: number;
   timestamp: Date | string;
   transcript: string;
-  transcript_segments?: Array<{
-    start: number;
-    end: number;
-    speaker: string;
-    speaker_id?: string;
-    text: string;
-  }>;
   status?: string;
   created_at?: string;
   stopped_at?: string;
@@ -65,50 +56,11 @@ interface MeetingsModalProps {
   };
 }
 
-// Helper function to parse transcript with speaker labels
-function parseTranscriptWithSpeakers(transcript: string): Array<{ speaker: string; text: string }> {
-  if (!transcript) return [];
-  
-  // Check if transcript has speaker labels in format [Speaker] text
-  const speakerPattern = /^\[([^\]]+)\]\s*(.+)$/gm;
-  const segments: Array<{ speaker: string; text: string }> = [];
-  
-  // Try to parse speaker-labeled format
-  const lines = transcript.split('\n');
-  for (const line of lines) {
-    const match = line.match(/^\[([^\]]+)\]\s*(.+)$/);
-    if (match) {
-      segments.push({
-        speaker: match[1].trim(),
-        text: match[2].trim(),
-      });
-    } else if (line.trim()) {
-      // If no speaker label, treat as continuation or unknown speaker
-      if (segments.length > 0) {
-        segments[segments.length - 1].text += ' ' + line.trim();
-      } else {
-        segments.push({
-          speaker: 'Unknown',
-          text: line.trim(),
-        });
-      }
-    }
-  }
-  
-  // If no speaker labels found, return as single segment
-  if (segments.length === 0 && transcript.trim()) {
-    return [{ speaker: 'Transcript', text: transcript.trim() }];
-  }
-  
-  return segments;
-}
-
 export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId, onSessionUpdate, recordingState }: MeetingsModalProps) {
   const [meetings, setMeetings] = useState<Meeting[]>([]);
   const [liveTranscript, setLiveTranscript] = useState("");
   const [isLoadingMeetings, setIsLoadingMeetings] = useState(false);
   const [expandedMeetingIds, setExpandedMeetingIds] = useState<Set<string>>(new Set());
-  const [audioSource, setAudioSource] = useState<AudioSourceType>('system'); // Default to system audio for meeting capture
 
   // Handle meeting completion
   const handleMeetingComplete = async () => {
@@ -121,11 +73,8 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
   // This allows recording to persist when modal closes
   const localRecordingHook = useLiveRecording({
     chunkDuration: 10,
-    audioSource: audioSource, // Use selected audio source
     userId: currentUserId,
     onTranscriptUpdate: (transcript) => {
-      // Show live transcript during recording (without speaker labels)
-      // After diarization completes, it will be replaced with speaker-labeled version
       setLiveTranscript(transcript);
     },
     onSessionStart: (sessionId) => {
@@ -141,47 +90,20 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
   });
 
   // Use parent recording state if provided, otherwise use local hook
-  const recordingHookData = recordingState || localRecordingHook;
   const {
     isRecording,
     duration,
     chunkCount,
     chunksProcessed,
     chunksPending,
-    liveTranscript: hookLiveTranscript,
+    liveTranscript: _recordingTranscript,
     error,
     sessionId,
     startRecording,
     stopRecording,
     cancelRecording,
     formatDuration,
-  } = recordingHookData;
-  
-  // Use transcript from hook if available, otherwise use local state
-  // This ensures we show transcript whether using parent state or local hook
-  const displayTranscript = hookLiveTranscript || liveTranscript;
-  
-  // Debug logging for transcript updates
-  useEffect(() => {
-    if (isRecording || displayTranscript) {
-      console.log(`[MeetingsModal] 📝 Transcript state:`, {
-        hookLiveTranscript: hookLiveTranscript ? `${hookLiveTranscript.length} chars` : 'empty',
-        liveTranscript: liveTranscript ? `${liveTranscript.length} chars` : 'empty',
-        displayTranscript: displayTranscript ? `${displayTranscript.length} chars` : 'empty',
-        isRecording,
-        sessionId,
-        willShow: isRecording && displayTranscript,
-      });
-    }
-  }, [hookLiveTranscript, liveTranscript, displayTranscript, isRecording, sessionId]);
-  
-  // Update local state when hook transcript changes (for parent-provided state)
-  useEffect(() => {
-    if (hookLiveTranscript && hookLiveTranscript !== liveTranscript) {
-      console.log(`[MeetingsModal] 🔄 Syncing hook transcript to local state (${hookLiveTranscript.length} chars)`);
-      setLiveTranscript(hookLiveTranscript);
-    }
-  }, [hookLiveTranscript, liveTranscript]);
+  } = recordingState || localRecordingHook;
 
   // Fetch past meetings when modal opens and auto-refresh
   useEffect(() => {
@@ -237,7 +159,6 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
         participants: 1, // Default, can be enhanced later
         timestamp: m.created_at ? new Date(m.created_at) : new Date(),
         transcript: m.transcript || "",
-        transcript_segments: m.transcript_segments || null, // Add speaker segments
         status: m.status,
         created_at: m.created_at,
         stopped_at: m.stopped_at,
@@ -285,8 +206,12 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
     }
   };
 
-  const handleStopRecording = async () => {
-    await stopRecording();
+  const handleStopRecording = () => {
+    // Don't await - let it process in background
+    // The UI will update immediately when isRecording changes to false
+    stopRecording().catch((error) => {
+      console.error("[MeetingsModal] Error stopping recording:", error);
+    });
   };
 
   const handleCancelRecording = () => {
@@ -354,67 +279,7 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
             </div>
 
             {!isRecording ? (
-              <div className="space-y-3 min-[375px]:space-y-4">
-                {/* Audio Source Selection */}
-                <div className="bg-white rounded-lg min-[375px]:rounded-xl p-3 min-[375px]:p-4 border border-gray-200">
-                  <label className="block text-xs min-[375px]:text-sm font-medium text-gray-700 mb-2">
-                    Audio Source
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <button
-                      onClick={() => setAudioSource('system')}
-                      disabled={isRecording}
-                      className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border-2 transition-all ${
-                        audioSource === 'system'
-                          ? 'border-blue-500 bg-blue-50 text-blue-700'
-                          : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
-                      } disabled:opacity-50 disabled:cursor-not-allowed`}
-                    >
-                      <Monitor className="w-4 h-4 shrink-0" />
-                      <span className="text-xs min-[375px]:text-sm font-medium">System Audio</span>
-                    </button>
-                    <button
-                      onClick={() => setAudioSource('microphone')}
-                      disabled={isRecording}
-                      className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border-2 transition-all ${
-                        audioSource === 'microphone'
-                          ? 'border-blue-500 bg-blue-50 text-blue-700'
-                          : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
-                      } disabled:opacity-50 disabled:cursor-not-allowed`}
-                    >
-                      <Mic className="w-4 h-4 shrink-0" />
-                      <span className="text-xs min-[375px]:text-sm font-medium">Microphone</span>
-                    </button>
-                    <button
-                      onClick={() => setAudioSource('both')}
-                      disabled={isRecording}
-                      className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border-2 transition-all ${
-                        audioSource === 'both'
-                          ? 'border-blue-500 bg-blue-50 text-blue-700'
-                          : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300'
-                      } disabled:opacity-50 disabled:cursor-not-allowed`}
-                    >
-                      <Volume2 className="w-4 h-4 shrink-0" />
-                      <span className="text-xs min-[375px]:text-sm font-medium">Both</span>
-                    </button>
-                  </div>
-                  <p className="text-[10px] min-[375px]:text-xs text-gray-500 mt-2">
-                    {audioSource === 'system' && (
-                      <>
-                        <span className="font-semibold text-blue-600">⚠️ Important:</span> When the browser dialog appears, you MUST check <strong>"Share system audio"</strong> or <strong>"Share tab audio"</strong> to capture meeting participants. (Chrome/Edge recommended)
-                      </>
-                    )}
-                    {audioSource === 'microphone' && 'Captures only your microphone'}
-                    {audioSource === 'both' && (
-                      <>
-                        <span className="font-semibold text-blue-600">⚠️ Important:</span> When the browser dialog appears, check <strong>"Share system audio"</strong> or <strong>"Share tab audio"</strong> to capture meeting participants + your microphone.
-                      </>
-                    )}
-                  </p>
-                </div>
-
-                {/* Start Recording Button */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 min-[375px]:gap-4">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 min-[375px]:gap-4">
                 <button
                   onClick={(e) => {
                     e.preventDefault();
@@ -422,24 +287,18 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
                     console.log("[MeetingsModal] 🔴 Button clicked - onClick handler fired");
                     console.log("[MeetingsModal] isRecording state:", isRecording);
                     console.log("[MeetingsModal] startRecording function available:", typeof startRecording);
-                      console.log("[MeetingsModal] Audio source:", audioSource);
                     handleStartRecording();
                   }}
                   type="button"
                   disabled={isRecording}
-                    className="flex items-center justify-center gap-2 min-[375px]:gap-3 px-4 min-[375px]:px-5 sm:px-6 py-2.5 min-[375px]:py-3 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm min-[375px]:text-base font-medium rounded-lg min-[375px]:rounded-xl shadow-lg transition-all transform hover:scale-105 active:scale-95"
+                  className="flex items-center justify-center gap-2 min-[375px]:gap-3 px-4 min-[375px]:px-5 sm:px-6 py-2.5 min-[375px]:py-3 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm min-[375px]:text-base font-medium rounded-lg min-[375px]:rounded-xl shadow-lg transition-all transform hover:scale-105 active:scale-95"
                 >
-                    <Mic className="w-4 h-4 min-[375px]:w-5 min-[375px]:h-5 shrink-0" />
-                    <span className="whitespace-nowrap">Start Recording</span>
+                  <Mic className="w-4 h-4 min-[375px]:w-5 min-[375px]:h-5 shrink-0" />
+                  <span className="whitespace-nowrap">Start Recording</span>
                 </button>
-                  <p className="text-xs min-[375px]:text-sm text-gray-600 flex-1">
-                    {audioSource === 'system' 
-                      ? 'Recording will capture all meeting participants. Transcript will be processed with speaker identification after recording stops.'
-                      : audioSource === 'microphone'
-                      ? 'Recording will capture your microphone only. For multi-speaker meetings, use System Audio.'
-                      : 'Recording will capture both system audio and your microphone. Transcript will be processed with speaker identification after recording stops.'}
-                  </p>
-                </div>
+                <p className="text-xs min-[375px]:text-sm text-gray-600 flex-1">
+                  Click to start recording your meeting. The recording will continue until you stop it.
+                </p>
               </div>
             ) : (
               <div className="space-y-3 min-[375px]:space-y-4">
@@ -482,76 +341,28 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
                   </div>
                 </div>
 
-                {/* Live Transcript During Recording */}
-                {isRecording && displayTranscript && displayTranscript.trim().length > 0 && (
+                {/* Live Transcript */}
+                {(liveTranscript || (sessionId && !isRecording)) && (
                   <div className="bg-white rounded-lg min-[375px]:rounded-xl p-3 min-[375px]:p-4 border border-gray-200 max-h-40 min-[375px]:max-h-48 overflow-y-auto">
                     <div className="flex items-center gap-1.5 min-[375px]:gap-2 mb-2">
-                      <div className="w-1.5 h-1.5 min-[375px]:w-2 min-[375px]:h-2 bg-green-500 rounded-full animate-pulse shrink-0" />
-                      <span className="text-xs min-[375px]:text-sm font-medium text-gray-700">Live Transcript</span>
-                      <span className="text-[10px] text-gray-500 ml-auto">(Speaker labels after processing)</span>
-                    </div>
-                    <p className="text-xs min-[375px]:text-sm text-gray-700 whitespace-pre-wrap break-words">
-                      {displayTranscript}
-                    </p>
-                  </div>
-                )}
-
-                {/* Recording Status (when no transcript yet) */}
-                {isRecording && !displayTranscript && (
-                  <div className="bg-white rounded-lg min-[375px]:rounded-xl p-3 min-[375px]:p-4 border border-gray-200">
-                    <div className="flex items-center gap-2 text-sm text-gray-600">
-                      <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
-                      <span>Recording in progress... Transcript will appear here in real-time.</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Final Transcript with Speaker Labels (After Processing) */}
-                {(displayTranscript || (sessionId && !isRecording && chunksPending === 0)) && !isRecording && (
-                  <div className="bg-white rounded-lg min-[375px]:rounded-xl p-3 min-[375px]:p-4 border border-gray-200 max-h-40 min-[375px]:max-h-48 overflow-y-auto">
-                    <div className="flex items-center gap-1.5 min-[375px]:gap-2 mb-2">
-                      {chunksPending > 0 ? (
+                      {isRecording ? (
                         <>
-                          <Loader2 className="w-2.5 h-2.5 min-[375px]:w-3 min-[375px]:h-3 text-blue-500 animate-spin shrink-0" />
-                          <span className="text-xs min-[375px]:text-sm font-medium text-gray-700">Processing with Speaker Identification...</span>
+                          <div className="w-1.5 h-1.5 min-[375px]:w-2 min-[375px]:h-2 bg-green-500 rounded-full animate-pulse shrink-0" />
+                          <span className="text-xs min-[375px]:text-sm font-medium text-gray-700">Live Transcript</span>
                         </>
                       ) : (
                         <>
-                          <Users className="w-2.5 h-2.5 min-[375px]:w-3 min-[375px]:h-3 text-green-500 shrink-0" />
-                          <span className="text-xs min-[375px]:text-sm font-medium text-gray-700">Final Transcript with Speaker Labels</span>
+                          <Loader2 className="w-2.5 h-2.5 min-[375px]:w-3 min-[375px]:h-3 text-blue-500 animate-spin shrink-0" />
+                          <span className="text-xs min-[375px]:text-sm font-medium text-gray-700">
+                            {chunksPending > 0 ? "Processing transcript..." : "Final transcript"}
+                          </span>
                         </>
                       )}
                     </div>
-                    {displayTranscript ? (
-                      <div className="space-y-2">
-                        {/* Check if transcript has speaker labels (from diarization) */}
-                        {displayTranscript.includes('[You]') || displayTranscript.includes('[Participant') ? (
-                          // Show with speaker labels (after diarization)
-                          parseTranscriptWithSpeakers(displayTranscript).map((segment, idx) => (
-                            <div key={idx} className="text-xs min-[375px]:text-sm">
-                              <span className={`font-semibold ${
-                                segment.speaker === 'You' 
-                                  ? 'text-blue-600' 
-                                  : segment.speaker.startsWith('Participant')
-                                  ? 'text-purple-600'
-                                  : 'text-gray-700'
-                              }`}>
-                                [{segment.speaker}]
-                              </span>
-                              <span className="text-gray-700 ml-1">{segment.text}</span>
-                            </div>
-                          ))
-                        ) : (
-                          // Show plain transcript (during processing or before diarization)
-                          <p className="text-xs min-[375px]:text-sm text-gray-700 whitespace-pre-wrap break-words">
-                            {displayTranscript}
-                          </p>
-                        )}
-                      </div>
+                    {liveTranscript ? (
+                      <p className="text-xs min-[375px]:text-sm text-gray-600 whitespace-pre-wrap break-words">{liveTranscript}</p>
                     ) : (
-                      <p className="text-xs min-[375px]:text-sm text-gray-500">
-                        Processing transcript with speaker identification...
-                      </p>
+                      <p className="text-xs min-[375px]:text-sm text-gray-500 italic">Waiting for transcript...</p>
                     )}
                   </div>
                 )}
@@ -666,7 +477,6 @@ interface MeetingCardProps {
 
 function MeetingCard({ meeting, isExpanded, onToggleExpanded, currentSessionId, currentUserId, onSessionUpdate }: MeetingCardProps) {
   const router = useRouter();
-  const [isIndexing, setIsIndexing] = useState(false);
 
   // Format timestamp
   const formatTimestamp = (timestamp: Date | string | undefined) => {
@@ -828,9 +638,6 @@ function MeetingCard({ meeting, isExpanded, onToggleExpanded, currentSessionId, 
                   return;
                 }
                 
-                // Set loading state
-                setIsIndexing(true);
-                
                 try {
                   // Convert WebSocket URL to HTTP URL
                   let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
@@ -840,11 +647,13 @@ function MeetingCard({ meeting, isExpanded, onToggleExpanded, currentSessionId, 
                     websocketUrl = websocketUrl.replace("wss://", "https://");
                   }
                   
-                  // Always create a new session (don't pass target_session_id)
-                  // This ensures the transcript is added to knowledge base first
-                  const apiUrl = `${websocketUrl}/api/meetings/${meeting.id || meeting.session_id}/convert-to-chat`;
+                  // Build URL with optional target_session_id query parameter
+                  let apiUrl = `${websocketUrl}/api/meetings/${meeting.id || meeting.session_id}/convert-to-chat`;
+                  if (currentSessionId) {
+                    apiUrl += `?target_session_id=${encodeURIComponent(currentSessionId)}`;
+                  }
                   
-                  console.log("[MeetingCard] Converting meeting to new chat session and indexing to knowledge base:", apiUrl);
+                  console.log("[MeetingCard] Converting meeting to chat:", apiUrl);
                   
                   const response = await fetch(apiUrl, {
                     method: "POST",
@@ -860,99 +669,40 @@ function MeetingCard({ meeting, isExpanded, onToggleExpanded, currentSessionId, 
                   }
                   
                   const data = await response.json();
-                  console.log("[MeetingCard] Converted meeting to new chat session:", data);
+                  console.log("[MeetingCard] Converted meeting to chat:", data);
                   
-                  // Get the new session ID
-                  const newSessionId = data.session_id;
-                  if (!newSessionId) {
-                    throw new Error("No session ID returned from conversion");
+                  // Call onSessionUpdate callback to refresh the session
+                  if (onSessionUpdate) {
+                    onSessionUpdate();
                   }
                   
-                  // Check if transcript was indexed (RAG upload status)
-                  const ragIndexed = data.rag_indexed !== false; // Default to true if not specified
-                  console.log("[MeetingCard] RAG indexing status:", ragIndexed);
-                  
-                  // Open new tab with the new session
-                  const studioUrl = `/studio?sessionId=${newSessionId}`;
-                  console.log("[MeetingCard] Opening new tab with URL:", studioUrl);
-                  const newTab = window.open(studioUrl, '_blank');
+                  // Redirect to the session if a new one was created
+                  if (!currentSessionId && data.session_id) {
+                    router.push(`/studio?sessionId=${data.session_id}`);
+                  }
                   
                   // Show success message
-                  if (ragIndexed) {
-                    alert(`✅ Meeting transcript indexed to knowledge base and ready for chat! Opening in new tab...`);
-                  } else {
-                    alert(`⚠️ Meeting transcript added to chat. Indexing to knowledge base in background...`);
-                  }
+                  alert(`Meeting transcript ${currentSessionId ? 'added to current chat' : 'converted to new chat session'}`);
                 } catch (error: any) {
                   console.error("[MeetingCard] Error converting meeting to chat:", error);
                   alert(error.message || "Failed to convert meeting to chat. Please try again.");
-                } finally {
-                  setIsIndexing(false);
                 }
               }}
-              disabled={!meeting.transcript || meeting.transcript.trim().length === 0 || !currentUserId || isIndexing}
+              disabled={!meeting.transcript || meeting.transcript.trim().length === 0 || !currentUserId}
               className="flex items-center justify-center gap-1.5 min-[375px]:gap-2 px-3 min-[375px]:px-3.5 sm:px-3 py-2 min-[375px]:py-1.5 text-xs min-[375px]:text-sm bg-blue-100 hover:bg-blue-200 disabled:opacity-50 disabled:cursor-not-allowed text-blue-700 rounded-lg transition-all active:scale-95"
             >
-              {isIndexing ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 min-[375px]:w-4 min-[375px]:h-4 shrink-0 animate-spin" />
-                  <span className="whitespace-nowrap">Indexing...</span>
-                </>
-              ) : (
-                <>
-                  <FileText className="w-3.5 h-3.5 min-[375px]:w-4 min-[375px]:h-4 shrink-0" />
-                  <span className="whitespace-nowrap">Add to Chat</span>
-                </>
-              )}
+              <FileText className="w-3.5 h-3.5 min-[375px]:w-4 min-[375px]:h-4 shrink-0" />
+              <span className="whitespace-nowrap">{currentSessionId ? "Add to Chat" : "Convert to Chat"}</span>
             </button>
             <button className="flex items-center justify-center gap-1.5 min-[375px]:gap-2 px-3 min-[375px]:px-3.5 sm:px-3 py-2 min-[375px]:py-1.5 text-xs min-[375px]:text-sm bg-red-100 hover:bg-red-200 text-red-600 rounded-lg transition-colors sm:ml-auto">
               <Trash2 className="w-3.5 h-3.5 min-[375px]:w-4 min-[375px]:h-4 shrink-0" />
               <span className="whitespace-nowrap">Delete</span>
             </button>
           </div>
-          {(meeting.transcript || meeting.transcript_segments) && (
+          {meeting.transcript && (
             <div className="bg-gray-50 rounded-lg p-3 min-[375px]:p-4">
-              <h5 className="text-xs min-[375px]:text-sm font-medium text-gray-700 mb-2 flex items-center gap-2">
-                <Users className="w-3.5 h-3.5" />
-                {meeting.transcript_segments ? "Transcript with Speaker Labels" : "Transcript"}
-              </h5>
-              <div className="space-y-2 max-h-60 overflow-y-auto">
-                {meeting.transcript_segments && meeting.transcript_segments.length > 0 ? (
-                  // Use transcript_segments if available (from diarization)
-                  meeting.transcript_segments.map((segment, idx) => (
-                    <div key={idx} className="text-xs min-[375px]:text-sm">
-                      <span className={`font-semibold ${
-                        segment.speaker === 'You' 
-                          ? 'text-blue-600' 
-                          : segment.speaker && segment.speaker.startsWith('Participant')
-                          ? 'text-purple-600'
-                          : 'text-gray-700'
-                      }`}>
-                        [{segment.speaker || 'Unknown'}]
-                      </span>
-                      <span className="text-gray-700 ml-1">{segment.text || ''}</span>
-                    </div>
-                  ))
-                ) : meeting.transcript ? (
-                  // Fallback to parsing transcript string
-                  parseTranscriptWithSpeakers(meeting.transcript).map((segment, idx) => (
-                    <div key={idx} className="text-xs min-[375px]:text-sm">
-                      <span className={`font-semibold ${
-                        segment.speaker === 'You' 
-                          ? 'text-blue-600' 
-                          : segment.speaker.startsWith('Participant')
-                          ? 'text-purple-600'
-                          : 'text-gray-700'
-                      }`}>
-                        [{segment.speaker}]
-                      </span>
-                      <span className="text-gray-700 ml-1">{segment.text}</span>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs min-[375px]:text-sm text-gray-500 italic">No transcript available</p>
-                )}
-              </div>
+              <h5 className="text-xs min-[375px]:text-sm font-medium text-gray-700 mb-2">Transcript</h5>
+              <p className="text-xs min-[375px]:text-sm text-gray-600 whitespace-pre-wrap break-words">{meeting.transcript}</p>
             </div>
           )}
         </div>

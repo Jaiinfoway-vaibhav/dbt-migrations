@@ -73,44 +73,45 @@ class Relationship:
             ).hexdigest()[:16]
 
 
-EXTRACTION_PROMPT = """Extract named entities and their relationships from the text below.
+EXTRACTION_PROMPT = """You are analyzing a document to build a knowledge graph. Extract the main entities and their relationships.
 
-Focus on extracting:
-1. Named entities mentioned IN THE TEXT (people, organizations, concepts, topics, events, locations, products, technologies, dates, metrics)
-2. Relationships between these entities as described IN THE TEXT
+CRITICAL INSTRUCTIONS:
+- ONLY extract entities that are EXPLICITLY MENTIONED in the text below
+- Extract ACTUAL names, places, and specific things from the text
+- DO NOT extract generic category words
+- DO NOT extract instructions or meta-concepts about extraction
+- Focus on WHO, WHAT, WHERE, WHEN that appear in the text
 
-IMPORTANT: Only extract entities that are explicitly mentioned or discussed in the provided text. Do NOT extract meta-concepts about entity extraction or analysis processes.
+Entity Types Available:
+Person, Organization, Location, Product, Technology, Event, Date, Metric
 
-Output ONLY valid JSON with this exact structure:
+Output Format (JSON):
 {{
     "entities": [
-        {{
-            "name": "Entity Name",
-            "type": "Person|Organization|Concept|Topic|Event|Location|Product|Technology|Date|Metric",
-            "description": "Brief description of what this entity represents in the context",
-            "confidence": 0.95
-        }}
+        {{"name": "actual entity from text", "type": "Person", "description": "context from text", "confidence": 0.9}}
     ],
     "relationships": [
-        {{
-            "source": "Source Entity Name",
-            "target": "Target Entity Name",
-            "type": "RELATED_TO|PART_OF|CAUSES|MENTIONS|WORKS_FOR|LOCATED_IN|CREATED_BY|DEPENDS_ON|PRECEDES|FOLLOWS",
-            "confidence": 0.9
-        }}
+        {{"source": "entity1", "target": "entity2", "type": "RELATED_TO", "confidence": 0.9}}
     ]
 }}
 
-Guidelines:
-- Extract ONLY entities that are actually mentioned or discussed in the text content
-- Extract specific, meaningful entities (not generic words like "system" or "process")
-- Normalize entity names (e.g., "Dr. John Smith" and "John Smith" should be the same entity)
-- Confidence should reflect certainty (0.5-1.0)
-- Only include relationships that are clearly stated or strongly implied in the text
-- Keep descriptions concise (under 100 characters)
+Relationship Types: RELATED_TO, PART_OF, CAUSES, WORKS_FOR, LOCATED_IN, CREATED_BY, DEPENDS_ON
 
-Text to analyze:
+EXAMPLE - For text "Python is a programming language created by Guido van Rossum":
+{{
+    "entities": [
+        {{"name": "Python", "type": "Technology", "description": "Programming language", "confidence": 0.95}},
+        {{"name": "Guido van Rossum", "type": "Person", "description": "Creator of Python", "confidence": 0.95}}
+    ],
+    "relationships": [
+        {{"source": "Python", "target": "Guido van Rossum", "type": "CREATED_BY", "confidence": 0.95}}
+    ]
+}}
+
+Now extract from THIS text (extract ONLY what's in the text, not the example above):
+---
 {{text}}
+---
 
 JSON Output:"""
 

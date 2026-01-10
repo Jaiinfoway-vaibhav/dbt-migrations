@@ -243,8 +243,17 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 rootLabel: rootNode?.label || 'the knowledge base',
             };
             onNodeClick(nodeId, enrichedNodeData);
+
+            // Close the modal after sending chat request
+            if (onClose) {
+                console.log('[ArchitectureView] 🔐 Closing modal after node click');
+                // Small delay to ensure click is processed
+                setTimeout(() => {
+                    onClose();
+                }, 100);
+            }
         }
-    }, [onNodeClick, graphData]);
+    }, [onNodeClick, graphData, onClose]);
 
     // Convert API graph data to React Flow format
     const { flowNodes, flowEdges } = useMemo(() => {

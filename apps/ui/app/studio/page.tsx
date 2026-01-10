@@ -504,8 +504,15 @@ function KnowledgePageContent({
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
+                    chunkCount: meetingRecordingHook.chunkCount,
+                    chunksProcessed: meetingRecordingHook.chunksProcessed,
+                    chunksPending: meetingRecordingHook.chunksPending,
+                    liveTranscript: meetingRecordingHook.liveTranscript,
+                    error: meetingRecordingHook.error,
                     sessionId: meetingRecordingHook.sessionId,
+                    startRecording: meetingRecordingHook.startRecording,
                     stopRecording: meetingRecordingHook.stopRecording,
+                    cancelRecording: meetingRecordingHook.cancelRecording,
                     formatDuration: meetingRecordingHook.formatDuration,
                 }}
                 onMobileSidebarToggle={() => dispatch(setMobileSidebar(!showMobileSidebar))}
@@ -956,8 +963,15 @@ function KnowledgePageContent({
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
+                    chunkCount: meetingRecordingHook.chunkCount,
+                    chunksProcessed: meetingRecordingHook.chunksProcessed,
+                    chunksPending: meetingRecordingHook.chunksPending,
+                    liveTranscript: meetingRecordingHook.liveTranscript,
+                    error: meetingRecordingHook.error,
                     sessionId: meetingRecordingHook.sessionId,
+                    startRecording: meetingRecordingHook.startRecording,
                     stopRecording: meetingRecordingHook.stopRecording,
+                    cancelRecording: meetingRecordingHook.cancelRecording,
                     formatDuration: meetingRecordingHook.formatDuration,
                 }}
                 onSessionUpdate={async () => {
