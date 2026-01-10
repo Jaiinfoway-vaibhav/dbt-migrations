@@ -27,6 +27,7 @@ aiohttp>=3.9.0
 # ============================================
 # PostgreSQL
 asyncpg>=0.29.0
+psycopg2-binary>=2.9.9
 sqlalchemy>=2.0.0
 
 # Neo4j Graph Database
@@ -90,5 +91,21 @@ edge-tts>=6.1.0
 # Utilities
 # ============================================
 python-dateutil>=2.8.2
+arrow>=1.3.0
 pytz>=2023.3
 cryptography>=41.0.0
+
+# ============================================
+# Distributed Computing & Task Queues
+# ============================================
+# Ray (distributed computing) - Note: Linux/Mac only, use Docker on Windows
+ray[default]>=2.9.0; platform_system != "Windows"
+
+# RabbitMQ client (message queue)
+pika>=1.3.0
+
+# ============================================
+# Monitoring & Error Tracking
+# ============================================
+# Sentry (error tracking and monitoring)
+sentry-sdk[fastapi]>=1.40.0

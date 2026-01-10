@@ -23,14 +23,15 @@ npm start
 
 ---
 
-## ⚡ Quick Start - One Command Setup!
+## ⚡ Quick Start
 
-For developers who want to get up and running quickly:
+**📘 Complete Setup Guide:** See [SETUP.md](./SETUP.md) for detailed installation instructions.
 
 ### Prerequisites
 
 - [Node.js 18+](https://nodejs.org/) installed
-- [Python 3.9+](https://www.python.org/) installed
+- [Python 3.12](https://www.python.org/) installed
+- [pnpm 8.15+](https://pnpm.io/) installed
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running
 - Git
 

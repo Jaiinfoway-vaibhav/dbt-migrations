@@ -35,10 +35,8 @@ const serviceMap = {
   'daily-briefing': 'services.daily-briefing.src.main:app',
   'intelligence-engine': 'services.intelligence-engine.src.main:app',
   'knowledge-graph': 'services.knowledge-graph.main:app',
-  'email-sender': 'services.email-sender.main:app',
-  'message-sender': 'services.message-sender.main:app',
-  'meeting-scheduler': 'services.meeting-scheduler.main:app',
-  'task-updater': 'services.task-updater.main:app',
+  'communication-service': 'services.communication-service.main:app',
+  'activity-hub': 'services.activity-hub.main:app',
   'gmail-mcp': 'services.mcp-servers.src.gmail_server:app',
   'github-mcp': 'services.mcp-servers.src.github_server:app',
   'slack-mcp': 'services.mcp-servers.src.slack_server:app',
@@ -99,10 +97,8 @@ const serviceDirMap = {
   'daily-briefing': 'services/daily-briefing',
   'intelligence-engine': 'services/intelligence-engine',
   'knowledge-graph': 'services/knowledge-graph',
-  'email-sender': 'services/email-sender',
-  'message-sender': 'services/message-sender',
-  'meeting-scheduler': 'services/meeting-scheduler',
-  'task-updater': 'services/task-updater',
+  'communication-service': 'services/communication-service',
+  'activity-hub': 'services/activity-hub',
   'gmail-mcp': 'services/mcp-servers',
   'github-mcp': 'services/mcp-servers',
   'slack-mcp': 'services/mcp-servers',
@@ -119,7 +115,7 @@ const serviceDir = serviceDirMap[serviceName] || 'services';
 
 // Services that should skip hot reload (to avoid issues)
 // On Windows, glob patterns in --reload-exclude get expanded by shell, causing issues
-const skipReloadServices = ['rag', 'websocket', 'agents', 'agent-factory', 'mcp-gateway', 'context-aggregator', 'daily-briefing', 'intelligence-engine', 'knowledge-graph', 'email-sender', 'message-sender', 'meeting-scheduler', 'task-updater', 'gmail-mcp', 'github-mcp', 'slack-mcp', 'teams-mcp', 'zoom-mcp', 'clickup-mcp', 'notion-mcp', 'jira-mcp', 'drive-mcp', 'azure-devops-mcp'];
+const skipReloadServices = ['rag', 'websocket', 'agents', 'agent-factory', 'mcp-gateway', 'context-aggregator', 'daily-briefing', 'intelligence-engine', 'knowledge-graph', 'communication-service', 'activity-hub', 'gmail-mcp', 'github-mcp', 'slack-mcp', 'teams-mcp', 'zoom-mcp', 'clickup-mcp', 'notion-mcp', 'jira-mcp', 'drive-mcp', 'azure-devops-mcp'];
 
 // Build uvicorn command arguments
 const args = [

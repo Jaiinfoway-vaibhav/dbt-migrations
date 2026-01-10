@@ -78,24 +78,24 @@ EXTRACTION_PROMPT = """You are an entity extraction system. Analyze the given te
 2. Relationships between these entities
 
 Output ONLY valid JSON with this exact structure:
-{
+{{
     "entities": [
-        {
+        {{
             "name": "Entity Name",
             "type": "Person|Organization|Concept|Topic|Event|Location|Product|Technology|Date|Metric",
             "description": "Brief description",
             "confidence": 0.95
-        }
+        }}
     ],
     "relationships": [
-        {
+        {{
             "source": "Source Entity Name",
             "target": "Target Entity Name",
             "type": "RELATED_TO|PART_OF|CAUSES|MENTIONS|WORKS_FOR|LOCATED_IN|CREATED_BY|DEPENDS_ON|PRECEDES|FOLLOWS",
             "confidence": 0.9
-        }
+        }}
     ]
-}
+}}
 
 Guidelines:
 - Extract specific, meaningful entities (not generic words)
@@ -105,7 +105,7 @@ Guidelines:
 - Keep descriptions concise (under 100 characters)
 
 Text to analyze:
-{text}
+{{text}}
 
 JSON Output:"""
 

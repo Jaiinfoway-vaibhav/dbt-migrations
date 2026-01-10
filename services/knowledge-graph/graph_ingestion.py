@@ -613,9 +613,9 @@ class KnowledgeGraphIngestion:
             teams_seen = set()
             for person in work_graph.get("team", []):
                 person_query = """
-                MERGE (p:Person {id: $person_id})
+                MERGE (p:Person {email: $email})
                 ON CREATE SET
-                    p.email = $email,
+                    p.id = $person_id,
                     p.name = $name,
                     p.role = $role,
                     p.capacity = $capacity,
@@ -624,7 +624,6 @@ class KnowledgeGraphIngestion:
                     p.created_at = datetime(),
                     p.updated_at = datetime()
                 ON MATCH SET
-                    p.email = $email,
                     p.name = $name,
                     p.role = $role,
                     p.capacity = $capacity,

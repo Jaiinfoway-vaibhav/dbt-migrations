@@ -57,79 +57,56 @@ def _lazy_import_agents():
     global ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent
     global CHAT_AGENT_AVAILABLE, RESEARCH_AGENT_AVAILABLE, ANALYTICS_AGENT_AVAILABLE, INTELLIGENCE_AGENT_AVAILABLE
     global _agents_import_failed
-    
+
     # If we've already tried and failed, don't try again
     if _agents_import_failed:
         return
-    
+
     # If all agents are already imported, return early
     if all([ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent]):
         return
-    
+
+    # Add agents service to path to enable package imports
+    agents_service_path = project_root / "services" / "agents" / "src"
+    if str(agents_service_path) not in sys.path:
+        sys.path.insert(0, str(agents_service_path))
+
     try:
-        # Import directly from module files to avoid triggering __init__.py imports
-        import importlib.util
-        import os
-        
-        # Get the agents directory path
-        agents_dir = project_root / "services" / "agents" / "src" / "agents"
-        logger.info(f"Agents directory: {agents_dir} {project_root} {os.getcwd()}")
-        # Try to import ChatAgent directly
-        chat_agent_path = agents_dir / "chat_agent.py"
-        if chat_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("chat_agent", chat_agent_path)
-            chat_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(chat_module)
-            ChatAgent = getattr(chat_module, "ChatAgent", None)
-            if ChatAgent:
-                CHAT_AGENT_AVAILABLE = True
-                logger.debug("Imported ChatAgent directly from file")
+        # Import as a proper package to support relative imports
+        from agents.chat_agent import ChatAgent as ChatAgentClass
+        ChatAgent = ChatAgentClass
+        CHAT_AGENT_AVAILABLE = True
+        logger.info("✓ ChatAgent imported successfully")
     except Exception as e:
         logger.warning(f"ChatAgent not available: {e}")
         ChatAgent = None
         CHAT_AGENT_AVAILABLE = False
 
     try:
-        # Import ResearchAgent directly from file to avoid __init__.py
-        research_agent_path = agents_dir / "research_agent.py"
-        if research_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("research_agent", research_agent_path)
-            research_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(research_module)
-            ResearchAgent = getattr(research_module, "ResearchAgent", None)
-            if ResearchAgent:
-                RESEARCH_AGENT_AVAILABLE = True
-                logger.debug("Imported ResearchAgent directly from file")
+        from agents.research_agent import ResearchAgent as ResearchAgentClass
+        ResearchAgent = ResearchAgentClass
+        RESEARCH_AGENT_AVAILABLE = True
+        logger.info("✓ ResearchAgent imported successfully")
     except Exception as e:
         logger.warning(f"ResearchAgent not available: {e}")
         ResearchAgent = None
         RESEARCH_AGENT_AVAILABLE = False
 
     try:
-        analytics_agent_path = agents_dir / "analytics_agent.py"
-        if analytics_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("analytics_agent", analytics_agent_path)
-            analytics_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(analytics_module)
-            AnalyticsAgent = getattr(analytics_module, "AnalyticsAgent", None)
-            if AnalyticsAgent:
-                ANALYTICS_AGENT_AVAILABLE = True
-                logger.debug("Imported AnalyticsAgent directly from file")
+        from agents.analytics_agent import AnalyticsAgent as AnalyticsAgentClass
+        AnalyticsAgent = AnalyticsAgentClass
+        ANALYTICS_AGENT_AVAILABLE = True
+        logger.info("✓ AnalyticsAgent imported successfully")
     except Exception as e:
         logger.warning(f"AnalyticsAgent not available: {e}")
         AnalyticsAgent = None
         ANALYTICS_AGENT_AVAILABLE = False
 
     try:
-        intelligence_agent_path = agents_dir / "intelligence_query_agent.py"
-        if intelligence_agent_path.exists():
-            spec = importlib.util.spec_from_file_location("intelligence_query_agent", intelligence_agent_path)
-            intelligence_module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(intelligence_module)
-            IntelligenceQueryAgent = getattr(intelligence_module, "IntelligenceQueryAgent", None)
-            if IntelligenceQueryAgent:
-                INTELLIGENCE_AGENT_AVAILABLE = True
-                logger.debug("Imported IntelligenceQueryAgent directly from file")
+        from agents.intelligence_query_agent import IntelligenceQueryAgent as IntelligenceQueryAgentClass
+        IntelligenceQueryAgent = IntelligenceQueryAgentClass
+        INTELLIGENCE_AGENT_AVAILABLE = True
+        logger.info("✓ IntelligenceQueryAgent imported successfully")
     except Exception as e:
         logger.warning(f"IntelligenceQueryAgent not available: {e}")
         IntelligenceQueryAgent = None
