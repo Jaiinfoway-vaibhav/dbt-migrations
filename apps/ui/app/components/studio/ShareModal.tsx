@@ -90,12 +90,20 @@ const ShareModal: FC<ShareModalProps> = ({
         try {
             // Try API first
             const res = await fetch(
-                `http://localhost:8001/api/users/search?q=${encodeURIComponent(query)}&limit=10${currentUserId ? `&exclude_user_id=${currentUserId}` : ""}`
+                `http://localhost:8004/api/users/search?q=${encodeURIComponent(query)}&limit=10${currentUserId ? `&exclude_user_id=${currentUserId}` : ""}`
             );
             if (res.ok) {
                 const data = await res.json();
-                setSearchResults(data.users || []);
-                setShowSearchResults(true);
+                const apiUsers = data.users || [];
+
+                // If API returns empty results, fallback to hardcoded users
+                if (apiUsers.length === 0) {
+                    console.log("[ShareModal] API returned no users, using hardcoded fallback");
+                    searchHardcodedUsers(query);
+                } else {
+                    setSearchResults(apiUsers);
+                    setShowSearchResults(true);
+                }
             } else {
                 // Fallback to hardcoded users
                 searchHardcodedUsers(query);
@@ -175,9 +183,9 @@ const ShareModal: FC<ShareModalProps> = ({
             console.warn("No session ID available for fetching collaborators");
             return;
         }
-        
+
         try {
-            const res = await fetch(`http://localhost:8001/api/sessions/${id}/collaborators`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${id}/collaborators`, {
                 headers: { "X-User-Id": currentUserId || "" }
             });
             if (res.ok) {
@@ -201,7 +209,7 @@ const ShareModal: FC<ShareModalProps> = ({
         setError("");
         const isEmail = newCollaboratorId.includes("@");
         try {
-            const res = await fetch(`http://localhost:8001/api/sessions/${sessionId}/collaborators`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -234,7 +242,7 @@ const ShareModal: FC<ShareModalProps> = ({
         if (!sessionId) return;
 
         try {
-            const res = await fetch(`http://localhost:8001/api/sessions/${sessionId}/collaborators/${userId}`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators/${userId}`, {
                 method: "DELETE",
                 headers: { "X-User-Id": currentUserId || "" }
             });
@@ -263,7 +271,7 @@ const ShareModal: FC<ShareModalProps> = ({
         setError("");
 
         try {
-            const res = await fetch(`http://localhost:8001/api/sessions/${sessionId}/publish`, {
+            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/publish`, {
                 method: "POST",
                 headers: { "X-User-Id": currentUserId || "" }
             });

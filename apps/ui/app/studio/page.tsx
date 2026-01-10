@@ -3,6 +3,7 @@
 import { useRef, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
+import { useRAGHistory } from "@/lib/hooks/use-rag-history";
 import { selectUser, selectUserId, selectIsSignedIn, selectIsLoaded } from "@/lib/store/selectors";
 import {
   selectIsMobile,
@@ -78,6 +79,8 @@ import StudioPanel from "@/components/studio/StudioPanel";
 import Header from "@/components/studio/Header";
 import ResizeHandle from "@/components/studio/ResizeHandle";
 import ModalsContainer from "@/components/studio/ModalsContainer";
+import DocumentHistoryPanel from "@/components/studio/DocumentHistoryPanel";
+import MindMapHistoryPanel from "@/components/studio/MindMapHistoryPanel";
 import { useLiveRecording } from "@/lib/useLiveRecording";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import { SelectedTool } from "@/components/studio/AgentBuilderExplorer";
@@ -239,6 +242,16 @@ function KnowledgePageContent({
             console.error("[Studio] Meeting recording error:", error);
         },
     });
+
+    // RAG History hook for document and mind map history panels
+    const {
+        showDocumentHistory,
+        showMindMapHistory,
+        toggleDocumentHistory,
+        toggleMindMapHistory,
+        closeDocumentHistory,
+        closeMindMapHistory,
+    } = useRAGHistory();
 
     // Agent document upload hook
     const uploadAgentDocumentMutation = useUploadAgentDocument();
@@ -500,6 +513,8 @@ function KnowledgePageContent({
                 onShare={() => dispatch(openModal('showShareModal'))}
                 onOpenBriefing={() => dispatch(openModal('showDailyBriefing'))}
                 onMeetings={() => dispatch(openModal('showMeetingsModal'))}
+                onDocumentHistory={toggleDocumentHistory}
+                onMindMapHistory={toggleMindMapHistory}
                 currentUserId={userId || undefined}
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
@@ -1019,6 +1034,32 @@ function KnowledgePageContent({
                     }
                 }}
             />
+
+            {/* Document History Panel (slides in from left) */}
+            {showDocumentHistory && (
+                <DocumentHistoryPanel
+                    sessionId={currentSessionId || undefined}
+                    onClose={closeDocumentHistory}
+                    onRefresh={async () => {
+                        // Optionally refresh documents list or mind map
+                        console.log("[Studio] Document history refreshed");
+                    }}
+                />
+            )}
+
+            {/* Mind Map History Panel (slides in from right) */}
+            {showMindMapHistory && (
+                <MindMapHistoryPanel
+                    sessionId={currentSessionId || undefined}
+                    onClose={closeMindMapHistory}
+                    onViewSnapshot={(snapshot) => {
+                        console.log("[Studio] Viewing snapshot:", snapshot.snapshot_id);
+                        // TODO: Load the snapshot into ArchitectureView
+                        // You can dispatch an action to open the Architecture modal with this snapshot
+                        closeMindMapHistory();
+                    }}
+                />
+            )}
         </div>
         </>
     );
