@@ -106,6 +106,7 @@ infrastructure/airflow/logs/
 
 # dependencies
 /node_modules
+node_modules/
 /.pnp
 .pnp.*
 .yarn/*
@@ -114,5 +115,23 @@ infrastructure/airflow/logs/
 !.yarn/releases
 !.yarn/versions
 
+# pnpm
+.pnpm-debug.log*
+
+# ChromaDB persistence (local vector store)
+chroma_db/
+
+# Ray temp files
+/tmp/ray
+
 # Auto Claude data directory
 .auto-claude/
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db

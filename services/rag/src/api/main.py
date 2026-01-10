@@ -18,11 +18,6 @@ import time
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Add shared packages to path
-packages_path = Path(__file__).parent.parent.parent.parent.parent / "packages"
-if packages_path.exists() and str(packages_path) not in sys.path:
-    sys.path.insert(0, str(packages_path))
-
 # Add intellibooks_db module to path
 intellibooks_db_path = Path(__file__).parent.parent.parent.parent / "intellibooks_db"
 if intellibooks_db_path.exists():
@@ -32,7 +27,7 @@ if intellibooks_db_path.exists():
 
 # Initialize Sentry for error tracking
 try:
-    from shared.sentry_config import init_sentry, capture_exception
+    from utils.sentry_config import init_sentry, capture_exception
     init_sentry(
         service_name="rag-service",
         enable_fastapi=True,

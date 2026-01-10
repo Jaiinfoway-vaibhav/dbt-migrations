@@ -1,9 +1,5 @@
 packages:
-  # Shared packages
-  - "packages/*"
   # Applications
   - "apps/*"
-  # Backend services (TypeScript ones)
-  - "services/*"
   # Documentation
   - "docs/*"
