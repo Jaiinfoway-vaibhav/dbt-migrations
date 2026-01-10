@@ -72,6 +72,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import * as Icons from "lucide-react";
 import Sidebar from "@/components/studio/Sidebar";
+import { UnifiedSidebar } from "@/components/studio/UnifiedSidebar";
 import ChatPanel from "@/components/studio/ChatPanel";
 import StudioPanel from "@/components/studio/StudioPanel";
 import Header from "@/components/studio/Header";
@@ -153,13 +154,18 @@ function KnowledgePageContent({
     const sidebarMode = useAppSelector(selectSidebarMode);
     console.log("sidebarMode:", sidebarMode);
     const containerRef = useRef<HTMLDivElement>(null);
-    
+
+    // Studio action state - controls which view is shown
+    const [selectedStudioAction, setSelectedStudioAction] = useState<string>("upload-source");
+
+    console.log("[Studio Page] Current selectedStudioAction:", selectedStudioAction);
+
     // Use custom hooks for layout management
     const {
         startResizingSidebar,
         startResizingStudio,
     } = useStudioLayout({ containerRef });
-    
+
     // Close mobile panels when switching modes
     useEffect(() => {
         if (isMobile) {
@@ -336,12 +342,16 @@ function KnowledgePageContent({
     const handleQuery = (query: string) => {
         if (!query.trim()) return;
 
+        console.log(`[Studio] Sending query from mind map: "${query.trim()}"`);
+
         // Use WebSocket's sendMessage - it goes through smart handler
         // which auto-detects intent (general_chat vs knowledge_query)
         if (wsContext.isConnected && currentSessionId) {
             wsContext.sendMessage(query.trim(), currentSessionId);
+            console.log(`[Studio] Query sent via WebSocket to session ${currentSessionId}`);
         } else {
             console.warn("WebSocket not connected, cannot send query");
+            alert("Chat is not connected. Please refresh the page.");
         }
     };
 
@@ -397,14 +407,15 @@ function KnowledgePageContent({
             dispatch(setSidebarWidth(expandedWidth));
         } else if (modeChanged && sidebarMode === "sources") {
             // When switching back to sources mode, restore the saved width or use default
-            // Adjust default based on screen size
+            // UnifiedSidebar now contains menu + action-specific content - needs more width
             const containerWidth = containerRef.current?.clientWidth || 1200;
             const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
-            const defaultWidth = isTabletSize ? 230 : 320;
-            const maxWidth = isTabletSize ? 280 : 450;
+            const defaultWidth = isTabletSize ? 350 : 400; // Width for menu + content
+            const minWidth = 250;
+            const maxWidth = Math.floor(containerWidth * 0.6); // Allow up to 60% of screen width
 
             if (savedSourcesWidthRef.current !== null &&
-                savedSourcesWidthRef.current >= 200 &&
+                savedSourcesWidthRef.current >= minWidth &&
                 savedSourcesWidthRef.current <= maxWidth) {
                 dispatch(setSidebarWidth(savedSourcesWidthRef.current));
             } else {
@@ -653,22 +664,21 @@ function KnowledgePageContent({
                             </div>
                         </motion.div>
                     ) : (
-                        // In sources mode, use fixed width
+                        // In sources mode, use UnifiedSidebar with all My Day features
                         <motion.div
                             animate={{
                                 width: isMobile
                                     ? (showMobileSidebar ? "100%" : "0")
-                                    : (isSidebarCollapsed ? 48 : Math.min(sidebarWidth, isTablet ? 280 : 450)),
+                                    : (isSidebarCollapsed ? 48 : sidebarWidth),
                             }}
                             transition={{
                                 duration: 0.3,
                                 ease: [0.4, 0, 0.2, 1], // Custom easing for smooth animation
                             }}
                             className={`shrink-0 flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
-                            style={{ maxWidth: isTablet && !isSidebarCollapsed ? '280px' : 'none' }}
                         >
                             <div className="flex-1 flex overflow-hidden">
-                                <Sidebar
+                                <UnifiedSidebar
                                     isCollapsed={isMobile ? false : isSidebarCollapsed}
                                     onToggle={() => {
                                         if (isMobile) {
@@ -677,48 +687,29 @@ function KnowledgePageContent({
                                             dispatch(setSidebarCollapsed(!isSidebarCollapsed));
                                         }
                                     }}
+                                    userId={userId || ""}
                                     sources={sourcesForSidebar}
                                     isUploading={isUploading}
-                                    onAddSource={() => dispatch(openModal('showUploadModal'))}
                                     uploadProgress={uploadProgress}
+                                    onAddSource={() => dispatch(openModal('showUploadModal'))}
                                     onDeleteSource={handleDeleteDocument}
                                     onClearAll={handleClearAll}
                                     onClearKnowledgeBase={handleClearKnowledgeBase}
                                     stats={stats}
-                                    mode={sidebarMode}
-                                    onModeChange={(x:SidebarMode) => {
-                                        dispatch(setSidebarMode(x)
-                                    )}}
-                                    userId={userId || "user-123"}
-                                    onAgentCreated={(agentId) => {
-                                        alert(`Agent created: ${agentId}`);
-                                        console.log("Agent created:", agentId);
-                                        // Optionally switch back to sources mode or show agent details
-                                        // setSidebarMode("sources");
-                                    }}
                                     selectedTools={selectedTools}
-                                    onToolsChange={setSelectedTools}
+                                    onToolsChange={(tools) => dispatch(setSelectedTools(tools))}
                                     selectedTool={selectedTool}
-                                    onToolSelect={setSelectedTool}
+                                    onToolSelect={(tool) => dispatch(setSelectedTool(tool))}
                                     suggestedTools={suggestedTools}
                                     selectedSubagents={selectedSubagents}
-                                    onSubagentsChange={setSelectedSubagents}
-                                    chatMessages={chatMessages}
-                                    onSendChatMessage={handleSendChatMessage}
-                                    isProcessingChat={isProcessingChat}
-                                    onConversationSelect={(conversationId) => {
-                                        console.log(`[Studio] Conversation selected from sidebar: ${conversationId}`);
-                                        if (conversationId === currentSessionId) return;
-
-                                        // Update session ID and reset chat state
-                                        setCurrentSessionId(conversationId);
-                                        setConversationMessages([]);
-                                        setUserConversationRole(null);
-                                        setIsLoadingConversation(true);
-
-                                        // Update URL
-                                        router.push(`/studio?sessionId=${conversationId}`, { scroll: false });
-                                    }}
+                                    onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
+                                    onAgentCreated={(agentId) => console.log('Agent created:', agentId)}
+                                    selectedAgentId={selectedAgentId}
+                                    onAgentSelect={handleAgentSelect}
+                                    onAgentEdit={handleAgentEdit}
+                                    onAgentDelete={handleAgentDelete}
+                                    selectedAction={selectedStudioAction as any}
+                                    onActionSelect={(action) => setSelectedStudioAction(action)}
                                 />
                             </div>
                         </motion.div>
@@ -726,8 +717,15 @@ function KnowledgePageContent({
 
                     {/* Resize handle between sidebar and chat (only in sources mode) - centered in gap */}
                     {!isSidebarCollapsed && (sidebarMode === "sources" || sidebarMode === "conversations") && !isMobile && (
-                        <div className="hidden md:flex items-center justify-center shrink-0 w-4">
-                            <ResizeHandle onMouseDown={startResizingSidebar} />
+                        <div className="hidden md:flex items-center justify-center shrink-0 w-2 relative">
+                            <ResizeHandle
+                                onMouseDown={(e) => {
+                                    console.log("[Resize] startResizingSidebar called");
+                                    startResizingSidebar(e);
+                                }}
+                            />
+                            {/* Debug indicator - remove after testing */}
+                            <div className="absolute top-0 left-0 w-full h-4 bg-red-500/20" title="Resize handle" />
                         </div>
                     )}
 
@@ -749,19 +747,20 @@ function KnowledgePageContent({
                                     maxWidth: isTablet ? 'none' : 'none'
                                 }}
                             >
+                                {/* Always show ChatPanel - action-specific content is now in the left UnifiedSidebar */}
                                 <div className="flex-1 bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col">
                                     {isLoadingConversation ? (
-                                        <div className="flex-1 flex items-center justify-center p-8">
-                                            <div className="text-center space-y-4">
-                                                <div className="w-12 h-12 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin mx-auto"></div>
-                                                <div>
-                                                    <p className="text-sm font-medium text-gray-700">Loading conversation...</p>
-                                                    <p className="text-xs text-gray-500 mt-1">Please wait while we fetch the messages</p>
+                                            <div className="flex-1 flex items-center justify-center p-8">
+                                                <div className="text-center space-y-4">
+                                                    <div className="w-12 h-12 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin mx-auto"></div>
+                                                    <div>
+                                                        <p className="text-sm font-medium text-gray-700">Loading conversation...</p>
+                                                        <p className="text-xs text-gray-500 mt-1">Please wait while we fetch the messages</p>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </div>
-                                    ) : (
-                                        <ChatPanel
+                                        ) : (
+                                            <ChatPanel
                                             hasSources={hasSources}
                                             onUploadClick={() => dispatch(openModal('showUploadModal'))}
                                             onShareClick={() => dispatch(openModal('showShareModal'))}
@@ -854,8 +853,8 @@ function KnowledgePageContent({
                                                 return readOnlyValue;
                                             })()}
                                         />
-                                    )}
-                                </div>
+                                        )}
+                                    </div>
                             </motion.div>
                         )}
                     </AnimatePresence>

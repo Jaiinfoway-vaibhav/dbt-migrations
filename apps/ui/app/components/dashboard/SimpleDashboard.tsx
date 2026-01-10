@@ -55,7 +55,7 @@ export function SimpleDashboard({ userId }: DashboardProps) {
       try {
         setLoading(true);
         const response = await fetch(
-          `http://localhost:8009/api/intelligence/analyze?user_id=${userId}&hours=168`,
+          `/api/intelligence/analyze?user_id=${userId}&hours=168`,
           {
             method: "POST",
             headers: {

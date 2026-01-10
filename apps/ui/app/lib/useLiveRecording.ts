@@ -14,8 +14,11 @@ export interface LiveRecordingState {
   sessionId: string | null;
 }
 
+export type AudioSourceType = 'microphone' | 'system' | 'both';
+
 interface UseLiveRecordingOptions {
   chunkDuration?: number; // Duration in seconds for each chunk (default: 10)
+  audioSource?: AudioSourceType; // Audio source: 'microphone', 'system', or 'both' (default: 'microphone')
   onTranscriptUpdate?: (transcript: string) => void;
   onError?: (error: string) => void;
   onSessionStart?: (sessionId: string) => void;
@@ -23,9 +26,32 @@ interface UseLiveRecordingOptions {
   userId?: string; // User ID for API requests
 }
 
+// Browser detection utility
+function detectBrowser(): 'chrome' | 'firefox' | 'safari' | 'edge' | 'unknown' {
+  if (typeof window === 'undefined') return 'unknown';
+  
+  const userAgent = navigator.userAgent.toLowerCase();
+  if (userAgent.includes('chrome') && !userAgent.includes('edg')) return 'chrome';
+  if (userAgent.includes('firefox')) return 'firefox';
+  if (userAgent.includes('safari') && !userAgent.includes('chrome')) return 'safari';
+  if (userAgent.includes('edg')) return 'edge';
+  return 'unknown';
+}
+
+// Check if system audio is supported
+function isSystemAudioSupported(): boolean {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices) return false;
+  if (!navigator.mediaDevices.getDisplayMedia) return false;
+  
+  const browser = detectBrowser();
+  // Chrome/Edge support systemAudio option
+  return browser === 'chrome' || browser === 'edge';
+}
+
 export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
   const {
     chunkDuration = 10, // 10 seconds per chunk
+    audioSource = 'microphone', // Default to microphone for backward compatibility
     onTranscriptUpdate,
     onError,
     onSessionStart,
@@ -237,15 +263,36 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
           // Handle transcript updates (during recording and background processing)
           if (message.type === "transcript_update" && message.session_id === sessionId) {
             const transcript = message.content || "";
-            console.log(`[useLiveRecording] Received transcript update: ${transcript.length} chars`);
-            setState((prev) => ({ ...prev, liveTranscript: transcript }));
+            console.log(`[useLiveRecording] ✅ Received transcript update: ${transcript.length} chars`);
+            console.log(`[useLiveRecording] Transcript preview: ${transcript.substring(0, 100)}...`);
+            setState((prev) => {
+              const newState = { ...prev, liveTranscript: transcript };
+              console.log(`[useLiveRecording] Updated state, transcript length: ${newState.liveTranscript.length}`);
+              return newState;
+            });
             onTranscriptUpdate?.(transcript);
+            console.log(`[useLiveRecording] Called onTranscriptUpdate callback`);
           }
           
           // Handle meeting stopped event
           if (message.type === "system" && message.event === "meeting_stopped") {
             console.log("[useLiveRecording] Meeting stopped event received, background processing started");
             setState((prev) => ({ ...prev, isRecording: false }));
+          }
+          
+          // Handle diarization status updates
+          if (message.type === "system" && message.event === "diarization_started") {
+            console.log("[useLiveRecording] Diarization started - processing speaker identification");
+            setState((prev) => ({ 
+              ...prev, 
+              liveTranscript: "Processing with speaker identification..." 
+            }));
+          }
+          
+          if (message.type === "system" && message.event === "diarization_completed") {
+            const speakersCount = message.metadata?.speakers_count || 0;
+            console.log(`[useLiveRecording] Diarization completed - ${speakersCount} speakers identified`);
+            // Transcript will be updated via transcript_update event
           }
           
           // Handle meeting completed event
@@ -364,14 +411,143 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       // Connect WebSocket for real-time transcript updates
       connectWebSocket(sessionId);
 
-      // Get microphone access
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      // Get audio stream based on source type
+      let stream: MediaStream;
+      const browser = detectBrowser();
+      
+      if (audioSource === 'system' || audioSource === 'both') {
+        // Try to get system audio
+        if (isSystemAudioSupported()) {
+          try {
+            // Chrome/Edge: Use getDisplayMedia with systemAudio
+            // Note: User MUST select "Share system audio" or "Share tab audio" in the browser dialog
+            const displayStream = await navigator.mediaDevices.getDisplayMedia({
+              video: true, // Some browsers require video to be true to get system audio
+              audio: {
+                echoCancellation: false, // Disable for system audio
+                noiseSuppression: false,
+                autoGainControl: false,
+                // @ts-ignore - systemAudio is Chrome/Edge specific
+                systemAudio: 'include',
+              } as MediaTrackConstraints,
+            });
+            
+            // Check if we got audio track
+            const audioTracks = displayStream.getAudioTracks();
+            console.log(`[useLiveRecording] Display stream audio tracks: ${audioTracks.length}`);
+            audioTracks.forEach((track, idx) => {
+              console.log(`[useLiveRecording] Audio track ${idx}:`, {
+                label: track.label,
+                enabled: track.enabled,
+                muted: track.muted,
+                kind: track.kind,
+                settings: track.getSettings(),
+              });
+            });
+            
+            if (audioTracks.length > 0) {
+              // Remove video tracks if we only want audio
+              const videoTracks = displayStream.getVideoTracks();
+              videoTracks.forEach(track => {
+                track.stop(); // Stop video track
+                displayStream.removeTrack(track); // Remove from stream
+              });
+              
+              stream = displayStream;
+              console.log('[useLiveRecording] ✅ System audio captured successfully');
+            } else {
+              throw new Error('No audio track in display stream. Please make sure to check "Share system audio" or "Share tab audio" in the browser dialog.');
+            }
+          } catch (systemError) {
+            console.warn('[useLiveRecording] ⚠️ System audio capture failed, falling back to microphone:', systemError);
+            // Fallback to microphone
+            if (audioSource === 'system') {
+              throw new Error(
+                `System audio not available. ${browser === 'firefox' 
+                  ? 'Firefox requires an extension for system audio. Please use Chrome/Edge or enable microphone recording.' 
+                  : browser === 'safari' 
+                  ? 'Safari does not support system audio capture. Please use Chrome/Edge or enable microphone recording.'
+                  : 'Please check your browser permissions or use microphone recording.'}`
+              );
+            }
+            // If 'both', continue to microphone capture
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+            });
+          }
+        } else {
+          // Browser doesn't support system audio
+          if (audioSource === 'system') {
+            throw new Error(
+              `System audio is not supported in ${browser === 'firefox' ? 'Firefox' : browser === 'safari' ? 'Safari' : 'this browser'}. ` +
+              `Please use Chrome or Edge, or switch to microphone recording.`
+            );
+          }
+          // Fallback to microphone for 'both' mode
+          console.warn('[useLiveRecording] ⚠️ System audio not supported, using microphone only');
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+        }
+      } else {
+        // Microphone only (default)
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+      }
+      
+      // If 'both' mode and we only got system audio, also get microphone
+      if (audioSource === 'both' && stream) {
+        try {
+          const micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+          
+          // Combine streams by adding microphone tracks to system audio stream
+          const micTracks = micStream.getAudioTracks();
+          console.log(`[useLiveRecording] Adding ${micTracks.length} microphone track(s) to system audio stream`);
+          micTracks.forEach(track => {
+            // Clone track to add to the combined stream
+            const clonedTrack = track.clone();
+            stream.addTrack(clonedTrack);
+            console.log(`[useLiveRecording] Added microphone track: ${track.label}`);
+          });
+          
+          // Stop the original mic stream (we're using cloned tracks)
+          micStream.getTracks().forEach(track => track.stop());
+          
+          console.log(`[useLiveRecording] ✅ Combined system audio + microphone. Total audio tracks: ${stream.getAudioTracks().length}`);
+        } catch (micError) {
+          console.warn('[useLiveRecording] ⚠️ Could not add microphone, using system audio only:', micError);
+        }
+      }
+      
+      // Log final stream configuration
+      if (stream) {
+        const finalAudioTracks = stream.getAudioTracks();
+        console.log(`[useLiveRecording] 📊 Final stream configuration:`, {
+          audioTracks: finalAudioTracks.length,
+          trackLabels: finalAudioTracks.map(t => t.label),
+          audioSource,
+        });
+      }
+      
       mediaStreamRef.current = stream;
 
       // Initialize AudioContext

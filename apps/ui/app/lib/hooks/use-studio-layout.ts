@@ -50,22 +50,23 @@ export const useStudioLayout = ({ containerRef }: UseStudioLayoutProps) => {
       dispatch(setMobile(mobile));
       dispatch(setTablet(tablet));
 
-      // Adjust default widths for tablet sizes
+      // Adjust default widths for tablet sizes (only if sidebar is unreasonably sized)
       if (tablet && !isResizingRef.current) {
         if (sidebarMode === "sources") {
-          if (sidebarWidth > 300) {
-            dispatch(setSidebarWidth(240));
+          // Only adjust if sidebar is too large for tablet screen
+          if (sidebarWidth > width * 0.6) {
+            dispatch(setSidebarWidth(350));
           }
         }
-        if (studioWidth > 320) {
-          dispatch(setStudioWidth(290));
+        if (studioWidth > width * 0.4) {
+          dispatch(setStudioWidth(300));
         }
       } else if (!tablet && !mobile && !isResizingRef.current) {
-        // Reset to defaults on desktop
-        if (sidebarMode === "sources" && sidebarWidth < 280) {
-          dispatch(setSidebarWidth(320));
+        // Reset to reasonable defaults on desktop only if current size is too small
+        if (sidebarMode === "sources" && sidebarWidth < 250) {
+          dispatch(setSidebarWidth(400));
         }
-        if (studioWidth < 320) {
+        if (studioWidth < 250) {
           dispatch(setStudioWidth(384));
         }
       }
@@ -109,10 +110,11 @@ export const useStudioLayout = ({ containerRef }: UseStudioLayoutProps) => {
       // When switching back to sources mode, restore the saved width or use default
       const containerWidth = containerRef.current?.clientWidth || 1200;
       const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
-      const defaultWidth = isTabletSize ? 240 : 320;
-      const maxWidth = isTabletSize ? 300 : 450;
+      const defaultWidth = isTabletSize ? 350 : 400;
+      const minWidth = 250;
+      const maxWidth = containerWidth - 300; // Leave minimum space for chat panel (300px)
 
-      if (savedSourcesWidth !== null && savedSourcesWidth >= 200 && savedSourcesWidth <= maxWidth) {
+      if (savedSourcesWidth !== null && savedSourcesWidth >= minWidth && savedSourcesWidth <= maxWidth) {
         dispatch(setSidebarWidth(savedSourcesWidth));
       } else {
         // No saved width or invalid, use default based on screen size
@@ -160,10 +162,10 @@ export const useStudioLayout = ({ containerRef }: UseStudioLayoutProps) => {
           dispatch(setSidebarWidth(newWidth));
         }
       } else {
+        // In sources mode, allow sidebar to resize freely with reasonable bounds
         const containerWidth = containerRef.current?.clientWidth || 1200;
-        const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
-        const minWidth = isTabletSize ? 200 : 200;
-        const maxWidth = isTabletSize ? 300 : 450;
+        const minWidth = 250; // Minimum width to show action menu + content
+        const maxWidth = containerWidth - 300; // Leave minimum space for chat panel (300px)
         if (newWidth >= minWidth && newWidth <= maxWidth) {
           dispatch(setSidebarWidth(newWidth));
         }

@@ -64,7 +64,7 @@ export function AIAssistant({ userId, className }: AIAssistantProps) {
 
       // Fetch next actions (GET is correct for this endpoint)
       const actionsResponse = await fetch(
-        `http://localhost:8009/api/intelligence/next-actions?user_id=${userId}`
+        `/api/intelligence/next-actions?user_id=${userId}`
       );
 
       if (actionsResponse.ok) {
@@ -72,9 +72,9 @@ export function AIAssistant({ userId, className }: AIAssistantProps) {
         setNextActions(actionsData?.next_actions || []);
       }
 
-      // FIX: Fetch full analysis for insights using POST method
+      // Fetch full analysis for insights using POST method via API proxy
       const analysisResponse = await fetch(
-        `http://localhost:8009/api/intelligence/analyze?user_id=${userId}&hours=168`,
+        `/api/intelligence/analyze?user_id=${userId}&hours=168`,
         {
           method: 'POST',
           headers: {

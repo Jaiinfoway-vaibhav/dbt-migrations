@@ -842,7 +842,13 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
         # Get stats to check if documents exist
         stats = await pipeline.get_stats()
 
-        if stats.get("total_chunks", 0) == 0:
+        # Check if there's any data in either ChromaDB or Neo4j
+        total_chunks = stats.get("total_chunks", 0)
+        neo4j_chunks = stats.get("knowledge_graph", {}).get("chunks", 0)
+        neo4j_entities = stats.get("knowledge_graph", {}).get("entities", 0)
+
+        # Only error if BOTH ChromaDB and Neo4j are empty
+        if total_chunks == 0 and neo4j_chunks == 0 and neo4j_entities == 0:
             return {
                 "success": False,
                 "error": "No documents indexed",

@@ -12,6 +12,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Expand, Minimize } from "lucide-react";
+import { useUser } from '@clerk/nextjs';
 
 // RAG API Configuration
 const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
@@ -134,6 +135,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     graphData: externalGraphData,
     agentId,
 }) => {
+    const { user } = useUser();
     const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['root']));
     const [graphData, setGraphData] = useState<KnowledgeGraphData | null>(externalGraphData || null);
     const [isLoading, setIsLoading] = useState(!externalGraphData);
@@ -148,8 +150,10 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             const response = await fetch(`${RAG_API_URL}/api/rag/knowledge-graph`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    max_nodes: 25,
+                body: JSON.stringify({
+                    user_id: user?.id || 'anonymous',
+                    max_nodes: 50,
+                    mode: 'auto',
                     ...(agentId ? { agent_id: agentId } : {})
                 }),
             });
@@ -173,7 +177,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         } finally {
             setIsLoading(false);
         }
-    }, []);
+    }, [user, agentId]);
 
     // Fetch data on mount if not provided externally, or when agentId changes
     useEffect(() => {

@@ -85,23 +85,81 @@ const ShareModal: FC<ShareModalProps> = ({
 
     const searchUsers = async (query: string) => {
         if (!query || query.length < 2) return;
-        
+
         setSearchLoading(true);
         try {
+            // Try API first
             const res = await fetch(
-                `http://localhost:8004/api/users/search?q=${encodeURIComponent(query)}&limit=10${currentUserId ? `&exclude_user_id=${currentUserId}` : ""}`
+                `http://localhost:8001/api/users/search?q=${encodeURIComponent(query)}&limit=10${currentUserId ? `&exclude_user_id=${currentUserId}` : ""}`
             );
             if (res.ok) {
                 const data = await res.json();
                 setSearchResults(data.users || []);
                 setShowSearchResults(true);
+            } else {
+                // Fallback to hardcoded users
+                searchHardcodedUsers(query);
             }
         } catch (err) {
-            console.error("Failed to search users:", err);
-            setSearchResults([]);
+            console.error("Failed to search users, using hardcoded fallback:", err);
+            // Fallback to hardcoded users
+            searchHardcodedUsers(query);
         } finally {
             setSearchLoading(false);
         }
+    };
+
+    const searchHardcodedUsers = (query: string) => {
+        const hardcodedUsers: User[] = [
+            {
+                id: "user_1",
+                clerk_user_id: "user_2qhG1sYwpvY03TdxYPrWpgXo1gp",
+                email: "raghvendra.pandey@jaiinfoway.com",
+                name: "Raguvendra Pandey",
+                first_name: "Raguvendra",
+                last_name: "Pandey",
+                image_url: undefined,
+            },
+            {
+                id: "user_2",
+                clerk_user_id: "user_vishal_kumar",
+                email: "vishal.kumar2@jaiinfoway.com",
+                name: "Vishal Kumar",
+                first_name: "Vishal",
+                last_name: "Kumar",
+                image_url: undefined,
+            },
+            {
+                id: "user_3",
+                clerk_user_id: "user_vaibhav_srivastava",
+                email: "vaibhav.srivastava@jaiinfoway.com",
+                name: "Vaibhav Srivastava",
+                first_name: "Vaibhav",
+                last_name: "Srivastava",
+                image_url: undefined,
+            },
+            {
+                id: "user_4",
+                clerk_user_id: "user_abhishek_kumar",
+                email: "abhishek.kumar@jaiinfoway.com",
+                name: "Abhishek Kumar",
+                first_name: "Abhishek",
+                last_name: "Kumar",
+                image_url: undefined,
+            },
+        ];
+
+        const lowerQuery = query.toLowerCase();
+        const filtered = hardcodedUsers.filter(
+            (user) =>
+                user.name?.toLowerCase().includes(lowerQuery) ||
+                user.email.toLowerCase().includes(lowerQuery) ||
+                user.first_name?.toLowerCase().includes(lowerQuery) ||
+                user.last_name?.toLowerCase().includes(lowerQuery)
+        );
+
+        setSearchResults(filtered);
+        setShowSearchResults(filtered.length > 0);
     };
 
     const selectUser = (user: User) => {
@@ -119,7 +177,7 @@ const ShareModal: FC<ShareModalProps> = ({
         }
         
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${id}/collaborators`, {
+            const res = await fetch(`http://localhost:8001/api/sessions/${id}/collaborators`, {
                 headers: { "X-User-Id": currentUserId || "" }
             });
             if (res.ok) {
@@ -143,7 +201,7 @@ const ShareModal: FC<ShareModalProps> = ({
         setError("");
         const isEmail = newCollaboratorId.includes("@");
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators`, {
+            const res = await fetch(`http://localhost:8001/api/sessions/${sessionId}/collaborators`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -176,7 +234,7 @@ const ShareModal: FC<ShareModalProps> = ({
         if (!sessionId) return;
 
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators/${userId}`, {
+            const res = await fetch(`http://localhost:8001/api/sessions/${sessionId}/collaborators/${userId}`, {
                 method: "DELETE",
                 headers: { "X-User-Id": currentUserId || "" }
             });
@@ -205,7 +263,7 @@ const ShareModal: FC<ShareModalProps> = ({
         setError("");
 
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/publish`, {
+            const res = await fetch(`http://localhost:8001/api/sessions/${sessionId}/publish`, {
                 method: "POST",
                 headers: { "X-User-Id": currentUserId || "" }
             });

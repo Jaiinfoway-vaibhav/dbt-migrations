@@ -69,9 +69,9 @@ export function IntelligentMyDay({ userId, className }: IntelligentMyDayProps) {
 
     try {
       setRefreshing(true);
-      // FIX: Use POST method as required by Intelligence Engine
+      // Use Next.js API proxy to avoid CORS issues
       const response = await fetch(
-        `http://localhost:8009/api/intelligence/analyze?user_id=${userId}&hours=168`,
+        `/api/intelligence/analyze?user_id=${userId}&hours=168`,
         {
           method: 'POST',
           headers: {
