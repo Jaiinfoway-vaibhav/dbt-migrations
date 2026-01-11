@@ -751,20 +751,28 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 if isinstance(agent_result_dict, dict):
                                     messages = agent_result_dict.get("messages", [])
                                     
+                                    logger.info(f"📋 Citations: Processing {len(messages)} messages for citation extraction")
+                                    
                                     # Process all messages to extract tool calls, results, and reasoning
-                                    for msg in messages:
+                                    for i, msg in enumerate(messages):
                                         if isinstance(msg, dict):
                                             msg_role = msg.get("role", "")
                                             msg_content = msg.get("content", "")
                                             
+                                            logger.info(f"📋 Citations: Message {i} - role: {msg_role}, has content: {bool(msg_content)}, keys: {list(msg.keys())}")
+                                            
                                             # Extract tool calls from assistant messages
                                             if msg_role == "assistant":
                                                 tool_calls = msg.get("tool_calls", [])
+                                                logger.info(f"📋 Citations: Assistant message {i} has {len(tool_calls)} tool_calls")
+                                                
                                                 if tool_calls:
                                                     for tool_call in tool_calls:
                                                         tool_name = tool_call.get("name", "unknown")
                                                         tool_args = tool_call.get("args", {})
                                                         tool_id = tool_call.get("id", "")
+                                                        
+                                                        logger.info(f"📋 Citations: Found tool call: {tool_name} (id: {tool_id})")
                                                         
                                                         tool_calls_history.append({
                                                             "tool": tool_name,
@@ -820,11 +828,14 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                             "step": msg_content[:500],  # First 500 chars
                                                             "type": "reasoning"
                                                         })
+                                                        logger.info(f"📋 Citations: Found reasoning step in message {i}")
                                             
                                             # Extract tool results
                                             elif msg_role == "tool":
                                                 tool_name = msg.get("name", "unknown")
                                                 tool_result = msg_content
+                                                
+                                                logger.info(f"📋 Citations: Found tool result from {tool_name}")
                                                 
                                                 # Try to parse tool result as JSON
                                                 try:
@@ -842,7 +853,9 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                             tc["result"] = tool_result
                                                             break
                                     
-                                    # Build comprehensive citations
+                                    logger.info(f"📋 Citations: Extracted {len(tool_calls_history)} tool calls, {len(knowledge_sources)} knowledge sources, {len(reasoning_steps)} reasoning steps")
+                                    
+                                    # Build comprehensive citations from tool calls
                                     if tool_calls_history:
                                         for tc in tool_calls_history:
                                             tool_name = tc.get("tool", "unknown")
@@ -886,6 +899,19 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                 "purpose": "Agent reasoning process",
                                                 "content": reasoning.get("step", "")[:300],
                                             })
+                                    
+                                    # If no tool calls were made, still include agent metadata as citation
+                                    # This ensures citations are always present when enabled, even for simple responses
+                                    if not tool_calls_history and not reasoning_steps:
+                                        logger.info(f"📋 Citations: No tool calls or reasoning found, adding agent metadata citation")
+                                        citations.append({
+                                            "type": "agent_metadata",
+                                            "purpose": "Agent response generated",
+                                            "agent_id": agent_id,
+                                            "agent_name": agent_config.get("name", "Unknown"),
+                                            "agent_type": "dynamic-agent",
+                                            "note": "This response was generated without tool calls. The agent used its training knowledge to respond.",
+                                        })
                                 
                                 logger.info(f"📋 Built {len(citations)} citations/justifications for agent response")
                             
