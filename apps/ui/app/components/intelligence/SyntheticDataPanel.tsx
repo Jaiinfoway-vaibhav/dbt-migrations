@@ -20,32 +20,51 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
       setGenerating(true);
       setStatus(null);
 
-      const response = await fetch(`http://localhost:8008/api/activities/generate?user_id=${encodeURIComponent(userId)}&hours=168`, {
+      console.log('🚀 Starting data generation...');
+
+      // Call the NEW realistic work graph endpoint instead of old activities endpoint
+      const response = await fetch(`http://localhost:8008/api/data/generate-realistic?user_email=${encodeURIComponent(userId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
 
+      console.log('📡 Response status:', response.status, response.statusText);
+
       if (!response.ok) {
-        throw new Error('Failed to generate synthetic data');
+        const errorText = await response.text();
+        console.error('❌ Response error:', errorText);
+        throw new Error(`Failed to generate realistic work graph: ${response.statusText}`);
       }
 
       const result = await response.json();
+      console.log('✅ Response data:', result);
+
+      // Extract stats from the response
+      const stats = result.ingestion_stats || {};
+      const people = stats.persons || result.metadata?.total_people || 0;
+      const projects = stats.projects || result.metadata?.total_projects || 0;
+      const tasks = stats.tasks || result.metadata?.total_tasks || 0;
+
+      console.log(`📊 Stats: ${people} people, ${projects} projects, ${tasks} tasks`);
 
       setStatus({
         type: 'success',
-        message: `Successfully generated ${result.activities_generated} activities!`
+        message: `Successfully generated realistic work graph! ${people} people, ${projects} projects, ${tasks} tasks created.`
       });
+
+      console.log('✅ Success message set, notifying parent...');
 
       // Notify parent to refresh
       onDataChanged();
     } catch (error) {
-      console.error('Error generating data:', error);
+      console.error('❌ Error generating data:', error);
       setStatus({
         type: 'error',
-        message: 'Failed to generate synthetic data. Please try again.'
+        message: error instanceof Error ? error.message : 'Failed to generate realistic work graph. Please try again.'
       });
     } finally {
       setGenerating(false);
+      console.log('🏁 Generation complete, generating:', false);
     }
   };
 
@@ -159,12 +178,12 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
                 <div className="flex-1">
                   <h4 className="text-lg font-bold text-gray-900 mb-1">Generate Fresh Data</h4>
                   <p className="text-sm text-gray-700">
-                    Create new synthetic activities (emails, messages, tasks, meetings, documents) for testing.
+                    Create a realistic work graph with projects, people, tasks, and relationships for the Knowledge Graph.
                   </p>
                   <ul className="mt-2 text-xs text-gray-600 space-y-1">
-                    <li>• Generates 7 days of activity data</li>
-                    <li>• Uses AI to create realistic content</li>
-                    <li>• Preserves existing data (adds new)</li>
+                    <li>• Generates 3 projects, 8 people, 30 tasks</li>
+                    <li>• Creates meaningful blocking relationships</li>
+                    <li>• Populates the Knowledge Graph with data</li>
                   </ul>
                 </div>
               </div>

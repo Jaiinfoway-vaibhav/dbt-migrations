@@ -1,8 +1,8 @@
 "use client";
 
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Users, Briefcase, FileText, Hash, TrendingUp, Network } from "lucide-react";
-import { useEffect, useState } from "react";
+import { X, Users, Briefcase, FileText, Hash, TrendingUp, Network, ZoomIn, ZoomOut, Maximize2, Search } from "lucide-react";
+import { useEffect, useState, useMemo, useRef } from "react";
 
 interface KnowledgeGraphProps {
   activities: any[];
@@ -24,11 +24,414 @@ interface EntityConnection {
   type: string;
 }
 
+interface GraphStats {
+  people: number;
+  projects: number;
+  documents: number;
+  topics: number;
+  tasks: number;
+  teams: number;
+}
+
+// Interactive Network Visualization Component
+function NetworkVisualization({ nodes, relationships, getNodeColor }: {
+  nodes: EntityNode[];
+  relationships: any[];
+  getNodeColor: (type: string) => string;
+}) {
+  const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [visibleTypes, setVisibleTypes] = useState({
+    person: true,
+    project: true,
+    document: true,
+    topic: true,
+  });
+  const [searchQuery, setSearchQuery] = useState("");
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  // Filter nodes by type visibility and search
+  const filteredNodes = useMemo(() => {
+    return nodes.filter(node => {
+      const typeVisible = visibleTypes[node.type];
+      const matchesSearch = searchQuery === "" ||
+        node.label.toLowerCase().includes(searchQuery.toLowerCase());
+      return typeVisible && matchesSearch;
+    });
+  }, [nodes, visibleTypes, searchQuery]);
+
+  // Group filtered nodes by type for better layout
+  const nodesByType = useMemo(() => {
+    const groups = {
+      person: filteredNodes.filter(n => n.type === 'person'),
+      project: filteredNodes.filter(n => n.type === 'project'),
+      document: filteredNodes.filter(n => n.type === 'document'),
+      topic: filteredNodes.filter(n => n.type === 'topic'),
+    };
+    return groups;
+  }, [filteredNodes]);
+
+  // Create a grouped layout with nodes organized by type
+  const nodePositions = useMemo(() => {
+    const positions = new Map<string, { x: number; y: number }>();
+    const width = 800;
+    const height = 600;
+    const padding = 100;
+
+    // Define quadrants for each type
+    const quadrants = {
+      person: { centerX: width * 0.25, centerY: height * 0.25, radius: 80 },
+      project: { centerX: width * 0.75, centerY: height * 0.25, radius: 80 },
+      document: { centerX: width * 0.25, centerY: height * 0.75, radius: 80 },
+      topic: { centerX: width * 0.75, centerY: height * 0.75, radius: 80 },
+    };
+
+    // Position nodes by type in quadrants
+    Object.entries(nodesByType).forEach(([type, typeNodes]) => {
+      const quadrant = quadrants[type as keyof typeof quadrants];
+      typeNodes.forEach((node, index) => {
+        const angle = (index / Math.max(typeNodes.length, 1)) * 2 * Math.PI;
+        positions.set(node.id, {
+          x: quadrant.centerX + quadrant.radius * Math.cos(angle),
+          y: quadrant.centerY + quadrant.radius * Math.sin(angle),
+        });
+      });
+    });
+
+    return positions;
+  }, [filteredNodes, nodesByType]);
+
+  // Zoom and pan handlers
+  const handleZoomIn = () => setZoom(prev => Math.min(prev * 1.2, 3));
+  const handleZoomOut = () => setZoom(prev => Math.max(prev / 1.2, 0.5));
+  const handleResetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    setIsDragging(true);
+    setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
+  };
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (isDragging) {
+      setPan({
+        x: e.clientX - dragStart.x,
+        y: e.clientY - dragStart.y,
+      });
+    }
+  };
+
+  const handleMouseUp = () => {
+    setIsDragging(false);
+  };
+
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? 0.9 : 1.1;
+    setZoom(prev => Math.max(0.5, Math.min(3, prev * delta)));
+  };
+
+  const toggleType = (type: keyof typeof visibleTypes) => {
+    setVisibleTypes(prev => ({ ...prev, [type]: !prev[type] }));
+  };
+
+  return (
+    <div className="relative w-full h-[700px] bg-gray-950/30 rounded-xl border border-gray-700">
+      {/* Controls Overlay */}
+      <div className="absolute top-4 left-4 right-4 z-10 flex items-start justify-between gap-4">
+        {/* Search */}
+        <div className="flex-1 max-w-xs">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search entities..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 bg-gray-800/90 border border-gray-600 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+        </div>
+
+        {/* Type Filters */}
+        <div className="flex gap-2">
+          {[
+            { type: 'person', label: 'People', icon: '👥', color: '#3b82f6' },
+            { type: 'project', label: 'Projects', icon: '📁', color: '#a855f7' },
+            { type: 'document', label: 'Docs', icon: '📄', color: '#10b981' },
+            { type: 'topic', label: 'Topics', icon: '🏷️', color: '#f59e0b' },
+          ].map(({ type, label, icon, color }) => (
+            <button
+              key={type}
+              onClick={() => toggleType(type as keyof typeof visibleTypes)}
+              className={`px-3 py-2 rounded-lg text-sm font-medium transition-all ${
+                visibleTypes[type as keyof typeof visibleTypes]
+                  ? 'bg-gray-700 text-white border-2'
+                  : 'bg-gray-800/50 text-gray-400 border border-gray-600'
+              }`}
+              style={{
+                borderColor: visibleTypes[type as keyof typeof visibleTypes] ? color : undefined
+              }}
+            >
+              {icon} {label}
+            </button>
+          ))}
+        </div>
+
+        {/* Zoom Controls */}
+        <div className="flex gap-2 bg-gray-800/90 rounded-lg p-1 border border-gray-600">
+          <button
+            onClick={handleZoomOut}
+            className="p-2 hover:bg-gray-700 rounded transition-colors"
+            title="Zoom Out"
+          >
+            <ZoomOut className="w-4 h-4 text-white" />
+          </button>
+          <button
+            onClick={handleResetView}
+            className="p-2 hover:bg-gray-700 rounded transition-colors"
+            title="Reset View"
+          >
+            <Maximize2 className="w-4 h-4 text-white" />
+          </button>
+          <button
+            onClick={handleZoomIn}
+            className="p-2 hover:bg-gray-700 rounded transition-colors"
+            title="Zoom In"
+          >
+            <ZoomIn className="w-4 h-4 text-white" />
+          </button>
+        </div>
+      </div>
+
+      {/* Zoom Level Indicator */}
+      <div className="absolute bottom-4 right-4 z-10 bg-gray-800/90 px-3 py-1 rounded-lg border border-gray-600 text-xs text-gray-300">
+        Zoom: {(zoom * 100).toFixed(0)}%
+      </div>
+
+      {/* SVG Graph */}
+      <svg
+        ref={svgRef}
+        width="100%"
+        height="100%"
+        viewBox="0 0 800 600"
+        className={`${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseUp}
+        onWheel={handleWheel}
+      >
+        <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+        {/* Draw quadrant labels */}
+        <g>
+          <text x="200" y="30" textAnchor="middle" fill="#3b82f6" fontSize="14" fontWeight="bold">
+            👥 People ({nodesByType.person.length})
+          </text>
+          <text x="600" y="30" textAnchor="middle" fill="#a855f7" fontSize="14" fontWeight="bold">
+            📁 Projects ({nodesByType.project.length})
+          </text>
+          <text x="200" y="590" textAnchor="middle" fill="#10b981" fontSize="14" fontWeight="bold">
+            📄 Documents ({nodesByType.document.length})
+          </text>
+          <text x="600" y="590" textAnchor="middle" fill="#f59e0b" fontSize="14" fontWeight="bold">
+            🏷️ Topics ({nodesByType.topic.length})
+          </text>
+        </g>
+
+        {/* Draw relationships - only show a subset */}
+        <g opacity="0.2">
+          {relationships.slice(0, 100).map((rel, idx) => {
+            const sourcePos = nodePositions.get(rel.source);
+            const targetPos = nodePositions.get(rel.target);
+            if (!sourcePos || !targetPos) return null;
+
+            return (
+              <line
+                key={`rel-${idx}`}
+                x1={sourcePos.x}
+                y1={sourcePos.y}
+                x2={targetPos.x}
+                y2={targetPos.y}
+                stroke="#4b5563"
+                strokeWidth="0.5"
+              />
+            );
+          })}
+        </g>
+
+        {/* Draw nodes */}
+        <g>
+          {filteredNodes.map((node) => {
+            const pos = nodePositions.get(node.id);
+            if (!pos) return null;
+
+            const isHovered = hoveredNode === node.id;
+            const radius = 10 + (node.connections / 10); // Size based on connections
+            const color = getColorForType(node.type);
+            const isTopConnected = node.connections > 20; // Show label for highly connected nodes
+
+            return (
+              <g
+                key={node.id}
+                onMouseEnter={() => setHoveredNode(node.id)}
+                onMouseLeave={() => setHoveredNode(null)}
+                style={{ cursor: 'pointer' }}
+              >
+                <circle
+                  cx={pos.x}
+                  cy={pos.y}
+                  r={radius}
+                  fill={color}
+                  stroke={isHovered ? '#60a5fa' : '#1f2937'}
+                  strokeWidth={isHovered ? 3 : 1.5}
+                  opacity={isHovered ? 1 : 0.9}
+                />
+                {/* Show label on hover OR for highly connected nodes */}
+                {(isHovered || isTopConnected) && (
+                  <>
+                    {/* Background for label */}
+                    <rect
+                      x={pos.x - 40}
+                      y={pos.y - radius - 25}
+                      width="80"
+                      height="18"
+                      fill="#1f2937"
+                      opacity="0.9"
+                      rx="4"
+                    />
+                    <text
+                      x={pos.x}
+                      y={pos.y - radius - 13}
+                      textAnchor="middle"
+                      fill="white"
+                      fontSize="10"
+                      fontWeight="600"
+                      className="pointer-events-none"
+                    >
+                      {node.label.length > 12 ? node.label.substring(0, 12) + '...' : node.label}
+                    </text>
+                  </>
+                )}
+                {/* Connection count */}
+                {isHovered && (
+                  <text
+                    x={pos.x}
+                    y={pos.y + 4}
+                    textAnchor="middle"
+                    fill="white"
+                    fontSize="9"
+                    fontWeight="bold"
+                    className="pointer-events-none"
+                  >
+                    {node.connections}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </g>
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+function getColorForType(type: string): string {
+  switch (type) {
+    case "person": return "#3b82f6";
+    case "project": return "#a855f7";
+    case "document": return "#10b981";
+    case "topic": return "#f59e0b";
+    default: return "#6b7280";
+  }
+}
+
 export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
   const [nodes, setNodes] = useState<EntityNode[]>([]);
   const [connections, setConnections] = useState<EntityConnection[]>([]);
   const [selectedNode, setSelectedNode] = useState<EntityNode | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
+  const [graphStats, setGraphStats] = useState<GraphStats | null>(null);
+  const [loadingStats, setLoadingStats] = useState(true);
+  const [graphData, setGraphData] = useState<{ nodes: EntityNode[], relationships: any[] } | null>(null);
+  const [loadingGraph, setLoadingGraph] = useState(true);
+
+  // Fetch real-time stats from Neo4j
+  useEffect(() => {
+    async function fetchGraphStats() {
+      try {
+        setLoadingStats(true);
+        const response = await fetch('http://localhost:8020/api/graph/stats');
+        if (response.ok) {
+          const data = await response.json();
+          const stats = data.stats || data; // Handle both {stats: {...}} and direct object
+          console.log('📊 Neo4j Knowledge Graph Stats:', stats);
+          setGraphStats({
+            people: stats.Person || stats.people || 0,
+            projects: stats.Project || stats.projects || 0,
+            documents: stats.Document || stats.documents || 0,
+            topics: stats.Topic || stats.topics || 0,
+            tasks: stats.Task || stats.tasks || 0,
+            teams: stats.Team || stats.teams || 0,
+          });
+        } else {
+          console.error('Failed to fetch graph stats:', response.status);
+          // Fallback to counting from activities
+          setGraphStats(null);
+        }
+      } catch (error) {
+        console.error('Error fetching graph stats:', error);
+        // Fallback to counting from activities
+        setGraphStats(null);
+      } finally {
+        setLoadingStats(false);
+      }
+    }
+    fetchGraphStats();
+  }, []);
+
+  // Fetch graph visualization data from Neo4j
+  useEffect(() => {
+    async function fetchGraphVisualization() {
+      try {
+        setLoadingGraph(true);
+        const response = await fetch('http://localhost:8020/api/graph/visualization?limit=30');
+        if (response.ok) {
+          const data = await response.json();
+          console.log('🔗 Neo4j Graph Visualization Data:', data);
+
+          // Transform Neo4j data to EntityNode format
+          const transformedNodes: EntityNode[] = data.nodes.map((node: any) => ({
+            id: node.id,
+            type: node.type as "person" | "project" | "document" | "topic",
+            label: node.label,
+            connections: node.connections,
+            activities: [] // Not needed for Neo4j visualization
+          }));
+
+          setGraphData({
+            nodes: transformedNodes,
+            relationships: data.relationships || []
+          });
+        } else {
+          console.error('Failed to fetch graph visualization:', response.status);
+          setGraphData(null);
+        }
+      } catch (error) {
+        console.error('Error fetching graph visualization:', error);
+        setGraphData(null);
+      } finally {
+        setLoadingGraph(false);
+      }
+    }
+    fetchGraphVisualization();
+  }, []);
 
   useEffect(() => {
     buildGraph();
@@ -214,11 +617,16 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
     }
   };
 
-  const topNodes = nodes
+  // Use Neo4j graph data if available, otherwise use activity-based nodes
+  const displayNodes = graphData?.nodes || nodes;
+  const displayRelationships = graphData?.relationships || connections;
+
+  const topNodes = displayNodes
     .sort((a, b) => b.connections - a.connections)
     .slice(0, 20);
 
-  const groupedNodes = {
+  // Use Neo4j stats if available, otherwise count from activities
+  const groupedNodes = graphStats || {
     people: nodes.filter((n) => n.type === "person").length,
     projects: nodes.filter((n) => n.type === "project").length,
     documents: nodes.filter((n) => n.type === "document").length,
@@ -299,7 +707,15 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
 
           {/* Graph Content */}
           <div className="p-6 overflow-y-auto max-h-[calc(90vh-300px)]">
-            {nodes.length === 0 ? (
+            {loadingGraph ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center">
+                <div className="w-16 h-16 border-4 border-indigo-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+                <h3 className="text-xl font-semibold text-white mb-2">Loading Knowledge Graph...</h3>
+                <p className="text-gray-400 max-w-md">
+                  Fetching entities and relationships from Neo4j
+                </p>
+              </div>
+            ) : displayNodes.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-center">
                 <Network className="w-16 h-16 text-gray-600 mb-4" />
                 <h3 className="text-xl font-semibold text-white mb-2">No Data Available</h3>
@@ -308,15 +724,36 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
                 </p>
               </div>
             ) : (
-              <div className="mb-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <TrendingUp className="w-5 h-5 text-yellow-400" />
-                  <h3 className="text-lg font-semibold text-white">
-                    Top Connected Entities
-                  </h3>
+              <>
+                {/* Network Graph Visualization */}
+                <div className="mb-6">
+                  <div className="flex items-center gap-2 mb-4">
+                    <Network className="w-5 h-5 text-purple-400" />
+                    <h3 className="text-lg font-semibold text-white">
+                      Network Graph
+                    </h3>
+                    <span className="text-xs text-gray-400 ml-auto">
+                      Showing {displayNodes.length} nodes, {displayRelationships.length} relationships
+                    </span>
+                  </div>
+
+                  <NetworkVisualization
+                    nodes={displayNodes}
+                    relationships={displayRelationships}
+                    getNodeColor={getNodeColor}
+                  />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Top Connected Entities */}
+                <div className="mb-6">
+                  <div className="flex items-center gap-2 mb-4">
+                    <TrendingUp className="w-5 h-5 text-yellow-400" />
+                    <h3 className="text-lg font-semibold text-white">
+                      Top Connected Entities
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {topNodes.map((node) => (
                   <motion.div
                     key={node.id}
@@ -370,7 +807,7 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
                         )}`}
                         style={{
                           width: `${Math.min(
-                            (node.connections / Math.max(...nodes.map((n) => n.connections))) *
+                            (node.connections / Math.max(...displayNodes.map((n) => n.connections))) *
                               100,
                             100
                           )}%`,
@@ -381,22 +818,23 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
                   ))}
                 </div>
               </div>
+              </>
             )}
 
             {/* Insights - Only show when there's data */}
-            {nodes.length > 0 && (
+            {displayNodes.length > 0 && (
               <div className="mt-6 p-4 bg-gradient-to-br from-blue-500/10 to-purple-500/10 border border-blue-500/20 rounded-xl">
               <h3 className="text-lg font-semibold text-white mb-3">
                 Knowledge Graph Insights
               </h3>
               <div className="space-y-2 text-sm text-gray-300">
                 <p>
-                  • <span className="font-semibold text-blue-400">{nodes.length}</span> total
-                  entities discovered across your activities
+                  • <span className="font-semibold text-blue-400">{displayNodes.length}</span> total
+                  entities discovered in the knowledge graph
                 </p>
                 <p>
-                  • <span className="font-semibold text-purple-400">{connections.length}</span>{" "}
-                  relationships identified between entities
+                  • <span className="font-semibold text-purple-400">{displayRelationships.length}</span>{" "}
+                  relationships connecting these entities
                 </p>
                 {topNodes.length > 0 && (
                   <p>

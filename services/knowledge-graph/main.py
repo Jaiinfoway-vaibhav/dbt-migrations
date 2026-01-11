@@ -20,6 +20,7 @@ if str(current_dir) not in sys.path:
 
 from graph_ingestion import KnowledgeGraphIngestion
 from graph_queries import KnowledgeGraphQueries
+from intelligence_queries import IntelligenceQueries
 from intelligence_engine import IntelligenceEngine
 
 # Configure logging
@@ -50,13 +51,14 @@ NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "devpassword123")
 # Initialize services
 ingestion_service = None
 query_service = None
+intelligence_queries = None
 intelligence_engine = None
 
 
 @app.on_event("startup")
 async def startup_event():
     """Initialize services on startup"""
-    global ingestion_service, query_service, intelligence_engine
+    global ingestion_service, query_service, intelligence_queries, intelligence_engine
 
     logger.info("🚀 Starting Knowledge Graph Service...")
 
@@ -70,8 +72,15 @@ async def startup_event():
         await ingestion_service.connect()
         await ingestion_service.initialize_schema()
 
-        # Initialize query service
+        # Initialize query service (legacy)
         query_service = KnowledgeGraphQueries(
+            neo4j_uri=NEO4J_URI,
+            neo4j_user=NEO4J_USER,
+            neo4j_password=NEO4J_PASSWORD
+        )
+
+        # Initialize intelligence queries (new question-driven system)
+        intelligence_queries = IntelligenceQueries(
             neo4j_uri=NEO4J_URI,
             neo4j_user=NEO4J_USER,
             neo4j_password=NEO4J_PASSWORD
@@ -98,6 +107,8 @@ async def shutdown_event():
         await ingestion_service.close()
     if query_service:
         query_service.close()
+    if intelligence_queries:
+        intelligence_queries.close()
     if intelligence_engine:
         await intelligence_engine.close()
     logger.info("Knowledge Graph Service stopped")
@@ -119,6 +130,11 @@ class ICBriefRequest(BaseModel):
 class ManagerBriefRequest(BaseModel):
     user_id: str
     team_id: str
+
+
+class IngestRealisticDataRequest(BaseModel):
+    user_email: str
+    work_graph: Dict[str, Any]
 
 
 # ============================================================================
@@ -149,6 +165,53 @@ async def ingest_activities(request: IngestActivitiesRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/api/graph/ingest-realistic")
+async def ingest_realistic_work_graph(request: IngestRealisticDataRequest):
+    """
+    Ingest realistic work graph data into Neo4j
+
+    This endpoint:
+    1. Receives work graph with projects, people, tasks, and relationships
+    2. Creates all nodes in Neo4j (Person, Project, Task, Team)
+    3. Creates all relationships (BLOCKS, DEPENDS_ON, ASSIGNED_TO, etc.)
+    4. Calculates derived properties (blocking_count, current_load)
+
+    Args:
+        request: Contains user_email and work_graph data
+
+    Returns:
+        Ingestion statistics
+    """
+    try:
+        logger.info(f"🔄 Ingesting realistic work graph for {request.user_email}")
+
+        # Extract work graph components
+        work_graph = request.work_graph
+        team = work_graph.get("team", [])
+        projects = work_graph.get("projects", [])
+        tasks = work_graph.get("tasks", [])
+        metadata = work_graph.get("metadata", {})
+
+        logger.info(f"📊 Ingesting: {len(team)} people, {len(projects)} projects, {len(tasks)} tasks")
+
+        # Use the ingest_realistic_work_graph method
+        stats = await ingestion_service.ingest_realistic_work_graph(work_graph)
+
+        logger.info(f"✓ Ingestion complete: {stats}")
+
+        return {
+            "success": True,
+            "message": f"Ingested realistic work graph: {metadata.get('total_people')} people, "
+                      f"{metadata.get('total_projects')} projects, {metadata.get('total_tasks')} tasks",
+            "stats": stats,
+            "metadata": metadata
+        }
+
+    except Exception as e:
+        logger.error(f"Realistic data ingestion failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # ============================================================================
 # INDIVIDUAL CONTRIBUTOR ENDPOINTS
 # ============================================================================
@@ -158,30 +221,38 @@ async def get_ic_brief(request: ICBriefRequest):
     """
     Get daily brief for Individual Contributor
 
+    Uses question-driven intelligence queries to answer:
+    - "What should I work on RIGHT NOW?"
+    - "Who is waiting on me?"
+    - "Who am I waiting on?"
+    - "Who am I collaborating with?"
+
     Returns:
-        - Prioritized tasks
-        - People waiting on you
-        - People you're waiting on
-        - Collaboration network
+        IC brief with prioritized tasks, dependencies, and insights
     """
     try:
-        # Get prioritized tasks
-        priorities = query_service.get_prioritized_tasks(
-            user_id=request.user_id,
-            limit=10
-        )
-
-        # Get dependency info
-        waiting_on_me = query_service.get_who_is_waiting_on_me(
+        # Get IC priority list with reasoning
+        priorities = intelligence_queries.get_ic_priority_list(
             user_id=request.user_id
         )
 
-        waiting_on_others = query_service.get_who_i_am_waiting_on(
+        # Get who is waiting on me
+        waiting_on_me = intelligence_queries.get_waiting_on_me(
             user_id=request.user_id
         )
 
-        # Get collaboration network
-        collaborators = query_service.get_my_collaboration_network(
+        # Get who I'm waiting on
+        waiting_on_others = intelligence_queries.get_waiting_on_others(
+            user_id=request.user_id
+        )
+
+        # Get my collaborators
+        collaborators = intelligence_queries.get_my_collaborators(
+            user_id=request.user_id
+        )
+
+        # Get summary insights
+        summary = intelligence_queries.get_ic_summary(
             user_id=request.user_id
         )
 
@@ -196,16 +267,11 @@ async def get_ic_brief(request: ICBriefRequest):
                 "waiting_on_others": waiting_on_others
             },
             "collaborators": collaborators,
-            "summary": {
-                "total_tasks": len(priorities),
-                "blocking_others": len(waiting_on_me),
-                "blocked_by_others": len(waiting_on_others),
-                "active_collaborators": len(collaborators)
-            }
+            "summary": summary
         }
 
     except Exception as e:
-        logger.error(f"IC brief generation failed: {e}")
+        logger.error(f"IC brief generation failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -238,24 +304,32 @@ async def get_manager_brief(request: ManagerBriefRequest):
     """
     Get daily brief for Manager
 
+    Uses question-driven intelligence queries to answer:
+    - "Who on my team needs help?"
+    - "What work is blocked in my team?"
+    - "How are our projects doing?"
+
     Returns:
-        - Team capacity issues
-        - Blocked work in team
-        - Project health
+        Manager brief with team capacity, blockers, and project health
     """
     try:
         # Get team capacity issues
-        capacity_issues = query_service.get_team_capacity_issues(
+        capacity_issues = intelligence_queries.get_team_capacity_issues(
             team_id=request.team_id
         )
 
         # Get blocked work
-        blocked_work = query_service.get_blocked_work_in_team(
+        blocked_work = intelligence_queries.get_team_blocked_work(
             team_id=request.team_id
         )
 
         # Get project health
-        project_health = query_service.get_team_project_health(
+        project_health = intelligence_queries.get_team_project_health(
+            team_id=request.team_id
+        )
+
+        # Get summary insights
+        summary = intelligence_queries.get_manager_summary(
             team_id=request.team_id
         )
 
@@ -268,15 +342,11 @@ async def get_manager_brief(request: ManagerBriefRequest):
             "capacity_issues": capacity_issues,
             "blocked_work": blocked_work,
             "project_health": project_health,
-            "summary": {
-                "overloaded_people": len(capacity_issues),
-                "blocked_tasks": len(blocked_work),
-                "at_risk_projects": len([p for p in project_health if p.get("calculated_health") in ["at_risk", "critical"]])
-            }
+            "summary": summary
         }
 
     except Exception as e:
-        logger.error(f"Manager brief generation failed: {e}")
+        logger.error(f"Manager brief generation failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -289,20 +359,26 @@ async def get_leadership_brief():
     """
     Get portfolio health for leadership
 
+    Uses question-driven intelligence queries to answer:
+    - "What projects are off track?"
+    - "Where are the cross-project dependencies?"
+    - "Who are the organizational bottlenecks?"
+
     Returns:
-        - Portfolio health across all projects
-        - Cross-project dependencies
-        - Organization bottlenecks
+        Leadership brief with portfolio overview, dependencies, and bottlenecks
     """
     try:
-        # Get portfolio health
-        portfolio = query_service.get_portfolio_health()
+        # Get portfolio overview
+        portfolio = intelligence_queries.get_portfolio_overview()
 
         # Get cross-project dependencies
-        dependencies = query_service.get_cross_project_dependencies()
+        dependencies = intelligence_queries.get_cross_project_dependencies()
 
-        # Get bottlenecks
-        bottlenecks = query_service.get_organization_bottlenecks()
+        # Get organizational bottlenecks
+        bottlenecks = intelligence_queries.get_org_bottlenecks()
+
+        # Get summary insights
+        summary = intelligence_queries.get_leadership_summary()
 
         return {
             "success": True,
@@ -311,18 +387,11 @@ async def get_leadership_brief():
             "portfolio": portfolio,
             "cross_project_dependencies": dependencies,
             "bottlenecks": bottlenecks,
-            "summary": {
-                "total_projects": len(portfolio),
-                "healthy_projects": len([p for p in portfolio if p.get("health") == "healthy"]),
-                "at_risk_projects": len([p for p in portfolio if p.get("health") == "at_risk"]),
-                "critical_projects": len([p for p in portfolio if p.get("health") == "critical"]),
-                "high_risk_dependencies": len([d for d in dependencies if d.get("risk_score", 0) >= 2]),
-                "active_bottlenecks": len(bottlenecks)
-            }
+            "summary": summary
         }
 
     except Exception as e:
-        logger.error(f"Leadership brief generation failed: {e}")
+        logger.error(f"Leadership brief generation failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -337,6 +406,94 @@ async def get_graph_stats():
         stats = query_service.get_graph_statistics()
         return {"success": True, "stats": stats}
     except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/graph/visualization")
+async def get_graph_visualization(limit: int = 100):
+    """
+    Get graph data for visualization
+    Returns top connected nodes and their relationships
+    """
+    try:
+        with query_service.driver.session() as session:
+            # Get top connected nodes (people, projects, documents, topics)
+            nodes_query = """
+            MATCH (n)
+            WHERE n:Person OR n:Project OR n:Document OR n:Topic
+            OPTIONAL MATCH (n)-[r]-()
+            WITH n, count(r) as connections, labels(n)[0] as type
+            ORDER BY connections DESC
+            LIMIT $limit
+            RETURN n.id as id, n.name as name, type, connections
+            """
+
+            nodes_result = session.run(nodes_query, limit=limit)
+            nodes = []
+            node_ids = set()
+
+            for record in nodes_result:
+                node_id = record["id"]
+                node_ids.add(node_id)
+                nodes.append({
+                    "id": node_id,
+                    "label": record["name"] or node_id,
+                    "type": record["type"].lower(),
+                    "connections": record["connections"]
+                })
+
+            # Get relationships between these nodes
+            if node_ids:
+                rels_query = """
+                MATCH (source)-[r]->(target)
+                WHERE source.id IN $node_ids AND target.id IN $node_ids
+                RETURN source.id as source, target.id as target, type(r) as type
+                """
+
+                rels_result = session.run(rels_query, node_ids=list(node_ids))
+                relationships = []
+
+                for record in rels_result:
+                    relationships.append({
+                        "source": record["source"],
+                        "target": record["target"],
+                        "type": record["type"]
+                    })
+            else:
+                relationships = []
+
+            return {
+                "success": True,
+                "nodes": nodes,
+                "relationships": relationships
+            }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/graph/validate")
+async def validate_graph_quality():
+    """
+    Validate knowledge graph data quality
+
+    Checks:
+    - Node and relationship counts
+    - Blocking chain integrity
+    - Capacity calculations
+    - Critical path tasks
+    - Orphaned nodes
+    - Data consistency
+
+    Returns quality score (0-100) and detailed report
+    """
+    try:
+        validation = await ingestion_service.validate_graph_quality()
+        return {
+            "success": True,
+            "validation": validation
+        }
+    except Exception as e:
+        logger.error(f"Validation failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

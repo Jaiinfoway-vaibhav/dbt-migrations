@@ -572,6 +572,491 @@ Example format: ["Document name 1", "Document name 2", ...]"""
 
         return documents
 
+    async def generate_realistic_work_graph(self, user_email: str) -> Dict:
+        """
+        Generate realistic work scenario with meaningful relationships.
+
+        Scenario: 3 projects, 8 people, 30 tasks with real dependencies
+
+        Projects:
+        1. "Intellibooks Platform v2.0" (active, healthy)
+        2. "Client Portal Integration" (active, at_risk)
+        3. "Internal DevOps Automation" (active, critical)
+
+        This creates:
+        - Task BLOCKS Task chains
+        - Person DEPENDS_ON Person relationships
+        - Project DEPENDS_ON Project relationships
+        - Realistic capacity issues and bottlenecks
+        """
+        now = datetime.now()
+
+        # Define our 8 team members with roles, capacity, and team assignments
+        team = [
+            {"id": "rahul_sharma", "name": "Rahul Sharma", "email": "rahul.sharma@jaiinfoway.com", "role": "Tech Lead", "capacity": 40, "team_id": "team_product"},
+            {"id": "vishal_kumar", "name": "Vishal Kumar", "email": "vishal.kumar2@jaiinfoway.com", "role": "Senior Developer", "capacity": 40, "team_id": "team_product"},
+            {"id": "vaibhav_srivastava", "name": "Vaibhav Srivastava", "email": "vaibhav.srivastava@jaiinfoway.com", "role": "Frontend Developer", "capacity": 40, "team_id": "team_product"},
+            {"id": "abhishek_kumar", "name": "Abhishek Kumar", "email": "abhishek.kumar@jaiinfoway.com", "role": "Backend Developer", "capacity": 40, "team_id": "team_product"},
+            {"id": "priya_singh", "name": "Priya Singh", "email": "priya.singh@jaiinfoway.com", "role": "Product Manager", "capacity": 40, "team_id": "team_product"},
+            {"id": "anita_desai", "name": "Anita Desai", "email": "anita.desai@jaiinfoway.com", "role": "UX Designer", "capacity": 40, "team_id": "team_product"},
+            {"id": "amit_patel", "name": "Amit Patel", "email": "amit.patel@jaiinfoway.com", "role": "DevOps Engineer", "capacity": 40, "team_id": "team_infrastructure"},
+            {"id": "raguvendra_pandey", "name": "Raguvendra Pandey", "email": "raghvendra.pandey@jaiinfoway.com", "role": "CTO", "capacity": 20, "team_id": "team_leadership"},  # Leadership has less IC work
+        ]
+
+        # Define 3 projects with health and deadlines
+        projects = [
+            {
+                "id": "proj_intellibooks_v2",
+                "name": "Intellibooks Platform v2.0",
+                "status": "active",
+                "health": "healthy",
+                "owner_id": "rahul_sharma",
+                "deadline": (now + timedelta(days=45)).strftime("%Y-%m-%d"),
+                "strategic_priority": "critical",
+                "completion_percentage": 65,
+            },
+            {
+                "id": "proj_client_portal",
+                "name": "Client Portal Integration",
+                "status": "active",
+                "health": "at_risk",
+                "owner_id": "priya_singh",
+                "deadline": (now + timedelta(days=10)).strftime("%Y-%m-%d"),
+                "strategic_priority": "high",
+                "completion_percentage": 40,
+                "depends_on_project": "proj_intellibooks_v2",  # Cross-project dependency
+            },
+            {
+                "id": "proj_devops_automation",
+                "name": "Internal DevOps Automation",
+                "status": "active",
+                "health": "critical",
+                "owner_id": "amit_patel",
+                "deadline": (now + timedelta(days=15)).strftime("%Y-%m-%d"),
+                "strategic_priority": "critical",
+                "completion_percentage": 30,
+            }
+        ]
+
+        # Define 30 tasks with realistic blocking chains
+        tasks = []
+
+        # PROJECT 1: Intellibooks v2.0 (15 tasks)
+        # Critical path: Database → API → Frontend
+
+        # BLOCKER CHAIN 1: The Database Migration blocks everything
+        task_db_migration = {
+            "id": "TASK-1001",
+            "title": "Database Schema Migration v2.0",
+            "status": "in_progress",
+            "priority": "urgent",
+            "assignee_id": "amit_patel",
+            "assignee": next(m for m in team if m["id"] == "amit_patel"),
+            "project_id": "proj_intellibooks_v2",
+            "project": "Intellibooks Platform v2.0",
+            "due_date": (now + timedelta(days=3)).strftime("%Y-%m-%d"),
+            "estimated_effort": 16,
+            "description": "Migrate database schema to support new features",
+            "blocks": ["TASK-1002", "TASK-1003"],  # Blocks API and backend work
+            "depends_on": [],
+            "is_on_critical_path": True,
+        }
+        tasks.append(task_db_migration)
+
+        # BLOCKED BY DATABASE
+        task_api_refactor = {
+            "id": "TASK-1002",
+            "title": "API Authentication Refactoring",
+            "status": "blocked",
+            "priority": "urgent",
+            "assignee_id": "abhishek_kumar",
+            "assignee": next(m for m in team if m["id"] == "abhishek_kumar"),
+            "project_id": "proj_intellibooks_v2",
+            "project": "Intellibooks Platform v2.0",
+            "due_date": (now + timedelta(days=7)).strftime("%Y-%m-%d"),
+            "estimated_effort": 12,
+            "description": "Refactor API authentication to use new database schema",
+            "blocks": ["TASK-1005", "TASK-2001"],  # Blocks frontend AND client portal
+            "depends_on": ["TASK-1001"],
+            "blocker_task_id": "TASK-1001",
+            "is_on_critical_path": True,
+        }
+        tasks.append(task_api_refactor)
+
+        task_backend_services = {
+            "id": "TASK-1003",
+            "title": "Backend Services Update",
+            "status": "blocked",
+            "priority": "high",
+            "assignee_id": "vishal_kumar",
+            "assignee": next(m for m in team if m["id"] == "vishal_kumar"),
+            "project_id": "proj_intellibooks_v2",
+            "project": "Intellibooks Platform v2.0",
+            "due_date": (now + timedelta(days=10)).strftime("%Y-%m-%d"),
+            "estimated_effort": 20,
+            "description": "Update backend services to work with new database",
+            "blocks": ["TASK-1006"],
+            "depends_on": ["TASK-1001"],
+            "blocker_task_id": "TASK-1001",
+            "is_on_critical_path": False,
+        }
+        tasks.append(task_backend_services)
+
+        # BLOCKED BY API
+        task_frontend_integration = {
+            "id": "TASK-1005",
+            "title": "Frontend Dashboard Integration",
+            "status": "blocked",
+            "priority": "high",
+            "assignee_id": "vaibhav_srivastava",
+            "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+            "project_id": "proj_intellibooks_v2",
+            "project": "Intellibooks Platform v2.0",
+            "due_date": (now + timedelta(days=14)).strftime("%Y-%m-%d"),
+            "estimated_effort": 16,
+            "description": "Integrate new API with frontend dashboard",
+            "blocks": ["TASK-1008"],
+            "depends_on": ["TASK-1002"],
+            "blocker_task_id": "TASK-1002",
+            "is_on_critical_path": True,
+        }
+        tasks.append(task_frontend_integration)
+
+        # More Intellibooks tasks (not blocked, various statuses)
+        intellibooks_tasks = [
+            {
+                "id": "TASK-1004",
+                "title": "UI/UX Design for Settings Page",
+                "status": "in_progress",
+                "priority": "normal",
+                "assignee_id": "anita_desai",
+                "assignee": next(m for m in team if m["id"] == "anita_desai"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=5)).strftime("%Y-%m-%d"),
+                "estimated_effort": 12,
+                "description": "Design new settings page UI",
+                "blocks": [],
+                "depends_on": [],
+            },
+            {
+                "id": "TASK-1006",
+                "title": "Email Notification System",
+                "status": "blocked",
+                "priority": "normal",
+                "assignee_id": "vishal_kumar",
+                "assignee": next(m for m in team if m["id"] == "vishal_kumar"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=20)).strftime("%Y-%m-%d"),
+                "estimated_effort": 8,
+                "description": "Build email notification system",
+                "blocks": [],
+                "depends_on": ["TASK-1003"],
+                "blocker_task_id": "TASK-1003",
+            },
+            {
+                "id": "TASK-1007",
+                "title": "Unit Tests for Core Modules",
+                "status": "in_progress",
+                "priority": "normal",
+                "assignee_id": "abhishek_kumar",
+                "assignee": next(m for m in team if m["id"] == "abhishek_kumar"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=12)).strftime("%Y-%m-%d"),
+                "estimated_effort": 10,
+                "description": "Write comprehensive unit tests",
+                "blocks": [],
+                "depends_on": [],
+            },
+            {
+                "id": "TASK-1008",
+                "title": "User Acceptance Testing",
+                "status": "blocked",
+                "priority": "high",
+                "assignee_id": "priya_singh",
+                "assignee": next(m for m in team if m["id"] == "priya_singh"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=18)).strftime("%Y-%m-%d"),
+                "estimated_effort": 6,
+                "description": "Conduct UAT with beta users",
+                "blocks": [],
+                "depends_on": ["TASK-1005"],
+                "blocker_task_id": "TASK-1005",
+            },
+            {
+                "id": "TASK-1009",
+                "title": "Performance Optimization",
+                "status": "todo",
+                "priority": "normal",
+                "assignee_id": "rahul_sharma",
+                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=25)).strftime("%Y-%m-%d"),
+                "estimated_effort": 14,
+                "description": "Optimize application performance",
+                "blocks": [],
+                "depends_on": [],
+            },
+            {
+                "id": "TASK-1010",
+                "title": "Documentation Update",
+                "status": "in_progress",
+                "priority": "low",
+                "assignee_id": "vaibhav_srivastava",
+                "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=30)).strftime("%Y-%m-%d"),
+                "estimated_effort": 4,
+                "description": "Update technical documentation",
+                "blocks": [],
+                "depends_on": [],
+            },
+        ]
+        tasks.extend(intellibooks_tasks)
+
+        # PROJECT 2: Client Portal (10 tasks) - DEPENDS ON Intellibooks API
+
+        task_client_portal_login = {
+            "id": "TASK-2001",
+            "title": "Client Portal Login Page",
+            "status": "blocked",
+            "priority": "urgent",
+            "assignee_id": "vaibhav_srivastava",
+            "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+            "project_id": "proj_client_portal",
+            "project": "Client Portal Integration",
+            "due_date": (now + timedelta(days=5)).strftime("%Y-%m-%d"),
+            "estimated_effort": 8,
+            "description": "Build login page using Intellibooks API",
+            "blocks": ["TASK-2002", "TASK-2003"],
+            "depends_on": ["TASK-1002"],  # Cross-project dependency!
+            "blocker_task_id": "TASK-1002",
+            "is_on_critical_path": True,
+        }
+        tasks.append(task_client_portal_login)
+
+        task_client_dashboard = {
+            "id": "TASK-2002",
+            "title": "Client Dashboard View",
+            "status": "blocked",
+            "priority": "urgent",
+            "assignee_id": "vaibhav_srivastava",
+            "assignee": next(m for m in team if m["id"] == "vaibhav_srivastava"),
+            "project_id": "proj_client_portal",
+            "project": "Client Portal Integration",
+            "due_date": (now + timedelta(days=8)).strftime("%Y-%m-%d"),
+            "estimated_effort": 12,
+            "description": "Build main dashboard for clients",
+            "blocks": ["TASK-2005"],
+            "depends_on": ["TASK-2001"],
+            "blocker_task_id": "TASK-2001",
+            "is_on_critical_path": True,
+        }
+        tasks.append(task_client_dashboard)
+
+        # More client portal tasks
+        client_portal_tasks = [
+            {
+                "id": "TASK-2003",
+                "title": "Client Data API Integration",
+                "status": "blocked",
+                "priority": "high",
+                "assignee_id": "abhishek_kumar",
+                "assignee": next(m for m in team if m["id"] == "abhishek_kumar"),
+                "project_id": "proj_client_portal",
+                "project": "Client Portal Integration",
+                "due_date": (now + timedelta(days=7)).strftime("%Y-%m-%d"),
+                "estimated_effort": 10,
+                "description": "Integrate client data APIs",
+                "blocks": [],
+                "depends_on": ["TASK-2001"],
+                "blocker_task_id": "TASK-2001",
+            },
+            {
+                "id": "TASK-2004",
+                "title": "Client Portal UI Design",
+                "status": "in_progress",
+                "priority": "high",
+                "assignee_id": "anita_desai",
+                "assignee": next(m for m in team if m["id"] == "anita_desai"),
+                "project_id": "proj_client_portal",
+                "project": "Client Portal Integration",
+                "due_date": (now + timedelta(days=4)).strftime("%Y-%m-%d"),
+                "estimated_effort": 8,
+                "description": "Design client portal UI/UX",
+                "blocks": [],
+                "depends_on": [],
+            },
+            {
+                "id": "TASK-2005",
+                "title": "Client Demo Preparation",
+                "status": "blocked",
+                "priority": "urgent",
+                "assignee_id": "priya_singh",
+                "assignee": next(m for m in team if m["id"] == "priya_singh"),
+                "project_id": "proj_client_portal",
+                "project": "Client Portal Integration",
+                "due_date": (now + timedelta(days=9)).strftime("%Y-%m-%d"),
+                "estimated_effort": 4,
+                "description": "Prepare demo for client stakeholders",
+                "blocks": [],
+                "depends_on": ["TASK-2002"],
+                "blocker_task_id": "TASK-2002",
+            },
+        ]
+        tasks.extend(client_portal_tasks)
+
+        # PROJECT 3: DevOps Automation (5 tasks) - CRITICAL, blocking other projects
+
+        devops_tasks = [
+            {
+                "id": "TASK-3001",
+                "title": "CI/CD Pipeline Setup",
+                "status": "in_progress",
+                "priority": "critical",
+                "assignee_id": "amit_patel",
+                "assignee": next(m for m in team if m["id"] == "amit_patel"),
+                "project_id": "proj_devops_automation",
+                "project": "Internal DevOps Automation",
+                "due_date": (now + timedelta(days=6)).strftime("%Y-%m-%d"),
+                "estimated_effort": 20,
+                "description": "Setup automated CI/CD pipeline",
+                "blocks": ["TASK-3002"],
+                "depends_on": [],
+                "is_on_critical_path": True,
+            },
+            {
+                "id": "TASK-3002",
+                "title": "Infrastructure Monitoring",
+                "status": "blocked",
+                "priority": "high",
+                "assignee_id": "amit_patel",
+                "assignee": next(m for m in team if m["id"] == "amit_patel"),
+                "project_id": "proj_devops_automation",
+                "project": "Internal DevOps Automation",
+                "due_date": (now + timedelta(days=12)).strftime("%Y-%m-%d"),
+                "estimated_effort": 12,
+                "description": "Setup infrastructure monitoring tools",
+                "blocks": [],
+                "depends_on": ["TASK-3001"],
+                "blocker_task_id": "TASK-3001",
+            },
+            {
+                "id": "TASK-3003",
+                "title": "Backup Automation",
+                "status": "todo",
+                "priority": "normal",
+                "assignee_id": "amit_patel",
+                "assignee": next(m for m in team if m["id"] == "amit_patel"),
+                "project_id": "proj_devops_automation",
+                "project": "Internal DevOps Automation",
+                "due_date": (now + timedelta(days=18)).strftime("%Y-%m-%d"),
+                "estimated_effort": 8,
+                "description": "Automate database backups",
+                "blocks": [],
+                "depends_on": [],
+            },
+        ]
+        tasks.extend(devops_tasks)
+
+        # Overload Rahul (Tech Lead) with too many tasks (create capacity issue)
+        rahul_overload_tasks = [
+            {
+                "id": "TASK-4001",
+                "title": "Code Review: Frontend PRs",
+                "status": "in_progress",
+                "priority": "high",
+                "assignee_id": "rahul_sharma",
+                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=2)).strftime("%Y-%m-%d"),
+                "estimated_effort": 6,
+                "description": "Review all pending frontend pull requests",
+                "blocks": [],
+                "depends_on": [],
+            },
+            {
+                "id": "TASK-4002",
+                "title": "Architecture Review for Q2",
+                "status": "in_progress",
+                "priority": "high",
+                "assignee_id": "rahul_sharma",
+                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=5)).strftime("%Y-%m-%d"),
+                "estimated_effort": 8,
+                "description": "Review architecture plans for Q2",
+                "blocks": [],
+                "depends_on": [],
+            },
+            {
+                "id": "TASK-4003",
+                "title": "Client Technical Presentation",
+                "status": "in_progress",
+                "priority": "high",
+                "assignee_id": "rahul_sharma",
+                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "project_id": "proj_client_portal",
+                "project": "Client Portal Integration",
+                "due_date": (now + timedelta(days=4)).strftime("%Y-%m-%d"),
+                "estimated_effort": 4,
+                "description": "Present technical approach to client",
+                "blocks": [],
+                "depends_on": [],
+            },
+            {
+                "id": "TASK-4004",
+                "title": "Team Performance Reviews",
+                "status": "todo",
+                "priority": "normal",
+                "assignee_id": "rahul_sharma",
+                "assignee": next(m for m in team if m["id"] == "rahul_sharma"),
+                "project_id": "proj_intellibooks_v2",
+                "project": "Intellibooks Platform v2.0",
+                "due_date": (now + timedelta(days=7)).strftime("%Y-%m-%d"),
+                "estimated_effort": 12,
+                "description": "Conduct mid-year performance reviews",
+                "blocks": [],
+                "depends_on": [],
+            },
+        ]
+        tasks.extend(rahul_overload_tasks)
+
+        # Add timestamps to all tasks
+        for task in tasks:
+            if "timestamp" not in task:
+                task["timestamp"] = (now - timedelta(days=random.randint(1, 14))).isoformat()
+            if "updated_at" not in task:
+                task["updated_at"] = task["timestamp"]
+            if "source" not in task:
+                task["source"] = "clickup"
+            if "assignee_email" not in task:
+                task["assignee_email"] = task.get("assignee", {}).get("email")
+
+        return {
+            "team": team,
+            "projects": projects,
+            "tasks": tasks,
+            "metadata": {
+                "scenario": "realistic_work_graph",
+                "generated_at": now.isoformat(),
+                "is_synthetic": True,
+                "total_people": len(team),
+                "total_projects": len(projects),
+                "total_tasks": len(tasks),
+                "total_blocking_relationships": sum(1 for t in tasks if t.get("blocks")),
+                "overloaded_people": 1,  # Rahul
+                "critical_path_tasks": sum(1 for t in tasks if t.get("is_on_critical_path")),
+            }
+        }
+
     async def generate_full_context(self, hours: int = 168) -> Dict:
         """Generate complete synthetic context matching MCP/Nango format."""
         # Generate realistic distribution
