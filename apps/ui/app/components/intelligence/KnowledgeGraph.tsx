@@ -658,7 +658,7 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
               <div>
                 <h2 className="text-2xl font-bold text-white">Knowledge Graph</h2>
                 <p className="text-sm text-gray-400">
-                  Discover relationships across {activities.length} activities
+                  Discover relationships across {activities?.length || 0} activities
                 </p>
               </div>
             </div>

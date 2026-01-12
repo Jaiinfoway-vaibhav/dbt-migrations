@@ -1247,7 +1247,8 @@ class IntelliBooksPipeline:
                 for entity in entities
             ]
 
-            # Add entities to Neo4j
+            # Add chunks to Neo4j and link entities
+            added_count = 0
             for i, chunk in enumerate(chunks):
                 chunk_id = chunk.id
                 # Add chunk to graph
@@ -1258,8 +1259,10 @@ class IntelliBooksPipeline:
                     position=i,
                 )
 
-            # Batch add entities
-            added_count = await self._neo4j_store.add_entities_batch(graph_nodes)
+                # Add entities and link them to this chunk
+                # This creates the Entity -[:EXTRACTED_FROM]-> Chunk relationship
+                count = await self._neo4j_store.add_entities_batch(graph_nodes, chunk_id=chunk_id)
+                added_count += count
 
             # Convert relationships to GraphEdge and add them
             if relationships:

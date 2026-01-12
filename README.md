@@ -23,46 +23,77 @@ npm start
 
 ---
 
-## Quick Start (Docker)
+## ⚡ Quick Start
+
+**📘 Complete Setup Guide:** See [SETUP.md](./SETUP.md) for detailed installation instructions.
 
 ### Prerequisites
 
+- [Node.js 18+](https://nodejs.org/) installed
+- [Python 3.12](https://www.python.org/) installed
+- [pnpm 8.15+](https://pnpm.io/) installed
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running
 - Git
 
-### Step 1: Clone and Setup
+### One-Command Setup
 
+**Windows:**
 ```bash
 git clone <repository-url>
 cd IntelliBooksStudio
-
-# Copy environment file
-cp .env.example .env   # Mac/Linux
-copy .env.example .env # Windows
+setup.bat
 ```
 
-Edit `.env` and add your API keys:
+**Mac/Linux:**
+```bash
+git clone <repository-url>
+cd IntelliBooksStudio
+chmod +x setup.sh
+./setup.sh
+```
+
+The setup script will:
+1. ✅ Check all prerequisites (Node.js, pnpm, Docker, Python)
+2. ✅ Create `.env` file from template (you'll need to add API keys)
+3. ✅ Install all frontend dependencies (pnpm)
+4. ✅ Install all Python service dependencies
+5. ✅ Start Docker infrastructure (PostgreSQL, Neo4j, Redis, RabbitMQ, Ray)
+6. ✅ Initialize databases with required extensions (pgvector)
+7. ✅ Build the frontend application
+
+### Required API Keys
+
+After setup completes, edit `.env` and add:
 
 ```env
-# Required
+# Required for authentication
 CLERK_SECRET_KEY=sk_test_your-clerk-secret
 NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_your-clerk-key
-OPENROUTER_API_KEY=your-openrouter-key
+
+# Required for LLM (choose one)
+OPENROUTER_API_KEY=your-openrouter-key     # Recommended
+OPENAI_API_KEY=your-openai-key
+ANTHROPIC_API_KEY=your-anthropic-key
 
 # Optional
-NANGO_SECRET_KEY=your-nango-secret-key  # For OAuth integrations
+NANGO_SECRET_KEY=your-nango-secret-key     # For OAuth integrations
 ```
 
-### Step 2: Start All Services
+### Start Development
+
+After setup, start all services with:
 
 ```bash
-cd infrastructure/docker
-docker-compose --profile app up -d --build
+pnpm dev:all
 ```
 
-Wait 2-3 minutes for services to initialize.
+Or start individual services:
+- `pnpm dev:ui` - Frontend only (port 3000)
+- `pnpm dev:rag` - RAG service (port 8002)
+- `pnpm dev:ws` - WebSocket service (port 8004)
+- `pnpm dev:knowledge-graph` - Knowledge Graph (port 8020)
 
-### Step 3: Access the Application
+### Access the Application
 
 | Service | URL | Description |
 |---------|-----|-------------|
@@ -75,25 +106,33 @@ Wait 2-3 minutes for services to initialize.
 
 ---
 
-## Service Ports
+## Service Architecture
+
+### Backend Services (9 Total)
 
 | Service | Port | Description |
 |---------|------|-------------|
-| UI (Next.js) | 3000 | Main frontend application |
-| Documentation | 3030 | Docusaurus documentation site |
-| Agents | 8001 | Agent execution service |
-| RAG Service | 8002 | Document processing & search |
-| WebSocket | 8004 | Real-time chat & streaming |
-| MCP Gateway | 8005 | MCP server orchestration |
-| Context Aggregator | 8006 | Multi-source context building |
-| Agent Factory | 8007 | Dynamic agent creation |
-| **Daily Briefing** | **8008** | **Intelligence & insights** |
-| PostgreSQL | 5432 | Primary database |
+| **RAG Service** | 8002 | Document processing, vector search (pgvector), semantic chunking |
+| **WebSocket** | 8004 | Real-time chat & streaming, conversation management |
+| **MCP Gateway** | 8005 | MCP server orchestration, protocol gateway |
+| **Context Service** | 8006 | Multi-source context aggregation + activity tracking |
+| **Agent Factory** | 8007 | Dynamic agent creation & management |
+| **Communication** | 8010 | Unified email, messaging, meetings, task updates |
+| **Intelligence Hub** | 8016 | Intelligence analytics + daily briefings |
+| **Knowledge Graph** | 8020 | Entity extraction, relationship mapping, Neo4j operations |
+| **UI (Next.js)** | 3000 | Main frontend application |
+
+### Infrastructure (Docker)
+
+| Service | Port | Description |
+|---------|------|-------------|
+| PostgreSQL + pgvector | 5432 | Primary database & vector storage |
+| Neo4j | 7474/7687 | Graph database for knowledge graphs |
 | Redis | 6379 | Caching & sessions |
-| ChromaDB | 8000 | Vector database |
-| Neo4j | 7474/7687 | Graph database |
-| RabbitMQ | 5672/15672 | Message queue |
-| Ray | 8265 | Distributed computing |
+| RabbitMQ | 5672/15672 | Message queue for async tasks |
+| Ray | 8265/10001 | Distributed computing & task parallelization |
+
+**Note:** ChromaDB and Qdrant have been removed. The system now uses PostgreSQL with pgvector for all vector storage.
 
 ---
 

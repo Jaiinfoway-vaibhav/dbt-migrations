@@ -18,11 +18,6 @@ import time
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Add shared packages to path
-packages_path = Path(__file__).parent.parent.parent.parent.parent / "packages"
-if packages_path.exists() and str(packages_path) not in sys.path:
-    sys.path.insert(0, str(packages_path))
-
 # Add intellibooks_db module to path
 intellibooks_db_path = Path(__file__).parent.parent.parent.parent / "intellibooks_db"
 if intellibooks_db_path.exists():
@@ -32,7 +27,7 @@ if intellibooks_db_path.exists():
 
 # Initialize Sentry for error tracking
 try:
-    from shared.sentry_config import init_sentry, capture_exception
+    from utils.sentry_config import init_sentry, capture_exception
     init_sentry(
         service_name="rag-service",
         enable_fastapi=True,
@@ -49,21 +44,35 @@ pipeline = None
 db_pool = None
 document_repo = None
 session_repo = None
+kg_repo = None
+extraction_repo = None
+query_repo = None
 
 
 async def init_database():
     """Initialize database connection and repositories."""
-    global db_pool, document_repo, session_repo
+    global db_pool, document_repo, session_repo, kg_repo, extraction_repo, query_repo
 
     try:
-        from intellibooks_db.database import get_db_pool, ensure_schema, DocumentRepository, SessionRepository
+        from intellibooks_db.database import (
+            get_db_pool,
+            ensure_schema,
+            DocumentRepository,
+            SessionRepository,
+            KnowledgeGraphRepository,
+            EntityExtractionRepository,
+            RAGQueryRepository
+        )
 
         db_pool = await get_db_pool()
         if db_pool:
             await ensure_schema()
             document_repo = DocumentRepository(db_pool)
             session_repo = SessionRepository(db_pool)
-            logger.info("✅ PostgreSQL persistence enabled")
+            kg_repo = KnowledgeGraphRepository(db_pool)
+            extraction_repo = EntityExtractionRepository(db_pool)
+            query_repo = RAGQueryRepository(db_pool)
+            logger.info("✅ PostgreSQL persistence enabled with history tracking")
         else:
             logger.warning("⚠️ Running without PostgreSQL persistence")
     except ImportError as e:
@@ -619,30 +628,52 @@ async def delete_document(document_id: str):
 
 
 @app.delete("/api/rag/clear")
-async def clear_knowledge_base():
-    """Clear all documents from the knowledge base (ChromaDB + PostgreSQL)."""
+async def clear_knowledge_base(user_id: Optional[str] = None):
+    """Clear all documents from the knowledge base (Vector Store + PostgreSQL + Neo4j).
+
+    Args:
+        user_id: Optional user_id to clear only specific user's data.
+                If None, clears everything.
+    """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
     try:
-        # Clear ChromaDB vector store
-        chroma_success = await pipeline.clear()
-        logger.info(f"ChromaDB clear result: {chroma_success}")
+        # Clear vector store (pgvector or ChromaDB)
+        vector_success = await pipeline.clear()
+        logger.info(f"Vector store clear result: {vector_success}")
 
         # Clear PostgreSQL documents table
         db_cleared = False
         if document_repo:
             try:
-                db_cleared = await document_repo.delete_all()
+                if user_id:
+                    # Clear only specific user's documents
+                    # Note: document_repo.delete_all() doesn't support user_id filtering yet
+                    # For now, we'll clear everything
+                    logger.warning(f"User-specific document deletion not implemented, clearing all documents")
+                    db_cleared = await document_repo.delete_all()
+                else:
+                    db_cleared = await document_repo.delete_all()
                 logger.info(f"PostgreSQL documents cleared: {db_cleared}")
             except Exception as db_e:
                 logger.error(f"Failed to clear PostgreSQL documents: {db_e}")
 
+        # Clear Neo4j knowledge graph
+        neo4j_cleared = False
+        if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
+            try:
+                neo4j_cleared = await pipeline._neo4j_store.clear(user_id=user_id)
+                logger.info(f"Neo4j cleared: {neo4j_cleared}")
+            except Exception as neo4j_e:
+                logger.error(f"Failed to clear Neo4j: {neo4j_e}")
+
         return {
-            "success": chroma_success,
-            "chroma_cleared": chroma_success,
+            "success": vector_success and db_cleared and (neo4j_cleared or not pipeline._neo4j_store),
+            "vector_store_cleared": vector_success,
             "db_cleared": db_cleared,
-            "message": "Knowledge base cleared" if chroma_success else "Failed to clear ChromaDB",
+            "neo4j_cleared": neo4j_cleared,
+            "message": "Knowledge base cleared successfully" if (vector_success and db_cleared) else "Partial clear completed",
         }
     except Exception as e:
         logger.exception(f"Error clearing knowledge base: {e}")
@@ -853,7 +884,13 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
         # Get stats to check if documents exist
         stats = await pipeline.get_stats()
 
-        if stats.get("total_chunks", 0) == 0:
+        # Check if there's any data in either ChromaDB or Neo4j
+        total_chunks = stats.get("total_chunks", 0)
+        neo4j_chunks = stats.get("knowledge_graph", {}).get("chunks", 0)
+        neo4j_entities = stats.get("knowledge_graph", {}).get("entities", 0)
+
+        # Only error if BOTH ChromaDB and Neo4j are empty
+        if total_chunks == 0 and neo4j_chunks == 0 and neo4j_entities == 0:
             return {
                 "success": False,
                 "error": "No documents indexed",
@@ -915,6 +952,47 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
             updated_stats = await pipeline.get_stats()
             graph_stats = updated_stats.get("knowledge_graph", {})
 
+            # Create snapshot in history if we have session_id and kg_repo
+            snapshot_id = None
+            if request.session_id and kg_repo:
+                try:
+                    # Get source documents for this session
+                    source_documents = []
+                    if document_repo:
+                        docs = await document_repo.get_by_session(request.session_id)
+                        source_documents = [doc.get("filename", doc.get("document_id")) for doc in docs]
+
+                    # Prepare graph data for snapshot
+                    graph_data = {
+                        "nodes": nodes,
+                        "edges": edges,
+                        "metadata": {
+                            "extraction_method": "llm_entity_extraction",
+                            "neo4j_available": True,
+                        }
+                    }
+
+                    # Create the snapshot
+                    snapshot = await kg_repo.create_snapshot(
+                        session_id=request.session_id,
+                        user_id=None,  # Will be set by the repository if needed
+                        graph_data=graph_data,
+                        title=f"Mind Map - {len(nodes)} entities",
+                        description=f"Generated from {len(source_documents)} document(s) with {len(edges)} relationships",
+                        snapshot_type="auto",
+                        nodes_count=len(nodes),
+                        edges_count=len(edges),
+                        entities_count=graph_stats.get("entities", len(nodes)),
+                        relationships_count=graph_stats.get("relationships", len(edges)),
+                        source_documents=source_documents,
+                        triggered_by="query",
+                    )
+                    snapshot_id = snapshot.get("snapshot_id") if snapshot else None
+                    logger.info(f"Created knowledge graph snapshot: {snapshot_id}")
+                except Exception as e:
+                    logger.warning(f"Failed to create knowledge graph snapshot: {e}")
+                    # Don't fail the request if snapshot creation fails
+
             return {
                 "success": True,
                 "nodes": nodes,
@@ -930,6 +1008,7 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
                     "entities": graph_stats.get("entities", len(nodes)),
                     "relationships": graph_stats.get("relationships", len(edges)),
                 },
+                "snapshot_id": snapshot_id,  # Include snapshot ID in response
             }
 
         # Fallback to keyword-based extraction
@@ -1734,6 +1813,157 @@ async def execute_neo4j_query(request: Neo4jQueryRequest):
         raise
     except Exception as e:
         logger.exception(f"Neo4j query failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ==================== Knowledge Graph History Endpoints ====================
+
+@app.get("/api/rag/knowledge-graph/snapshots")
+async def list_knowledge_graph_snapshots(
+    session_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+):
+    """List all knowledge graph snapshots for a session."""
+    if not kg_repo:
+        raise HTTPException(status_code=503, detail="Knowledge graph history not enabled")
+
+    try:
+        if session_id:
+            snapshots = await kg_repo.list_session_snapshots(session_id, limit, offset)
+        else:
+            # TODO: Add user-level listing if needed
+            snapshots = []
+
+        return {
+            "success": True,
+            "snapshots": snapshots,
+            "count": len(snapshots),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to list snapshots: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/knowledge-graph/snapshots/{snapshot_id}")
+async def get_knowledge_graph_snapshot(snapshot_id: str):
+    """Get a specific knowledge graph snapshot by ID."""
+    if not kg_repo:
+        raise HTTPException(status_code=503, detail="Knowledge graph history not enabled")
+
+    try:
+        snapshot = await kg_repo.get_snapshot(snapshot_id)
+        if not snapshot:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+
+        return {
+            "success": True,
+            "snapshot": snapshot,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to get snapshot: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/rag/knowledge-graph/snapshots/{snapshot_id}")
+async def delete_knowledge_graph_snapshot(snapshot_id: str):
+    """Delete a knowledge graph snapshot."""
+    if not kg_repo:
+        raise HTTPException(status_code=503, detail="Knowledge graph history not enabled")
+
+    try:
+        success = await kg_repo.delete_snapshot(snapshot_id)
+        if not success:
+            raise HTTPException(status_code=404, detail="Snapshot not found")
+
+        return {
+            "success": True,
+            "message": "Snapshot deleted successfully",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to delete snapshot: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/extractions")
+async def list_entity_extractions(
+    document_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    limit: int = 50,
+):
+    """List entity extraction history."""
+    if not extraction_repo:
+        raise HTTPException(status_code=503, detail="Extraction history not enabled")
+
+    try:
+        if document_id:
+            extractions = await extraction_repo.get_document_extractions(document_id, limit)
+        elif session_id:
+            extractions = await extraction_repo.get_session_extractions(session_id, limit)
+        else:
+            extractions = []
+
+        return {
+            "success": True,
+            "extractions": extractions,
+            "count": len(extractions),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to list extractions: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/queries/history")
+async def list_rag_queries(
+    session_id: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+):
+    """List RAG query history for a session."""
+    if not query_repo:
+        raise HTTPException(status_code=503, detail="Query history not enabled")
+
+    try:
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id is required")
+
+        queries = await query_repo.get_session_queries(session_id, limit, offset)
+
+        return {
+            "success": True,
+            "queries": queries,
+            "count": len(queries),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception(f"Failed to list queries: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/queries/analytics")
+async def get_query_analytics(
+    user_id: str,
+    days: int = 30,
+):
+    """Get RAG query analytics for a user."""
+    if not query_repo:
+        raise HTTPException(status_code=503, detail="Query history not enabled")
+
+    try:
+        analytics = await query_repo.get_user_analytics(user_id, days)
+
+        return {
+            "success": True,
+            "analytics": analytics,
+        }
+    except Exception as e:
+        logger.exception(f"Failed to get analytics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

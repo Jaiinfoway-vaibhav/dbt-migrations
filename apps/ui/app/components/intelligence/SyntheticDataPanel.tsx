@@ -22,8 +22,9 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
 
       console.log('🚀 Starting data generation...');
 
-      // Call the NEW realistic work graph endpoint instead of old activities endpoint
-      const response = await fetch(`http://localhost:8008/api/data/generate-realistic?user_email=${encodeURIComponent(userId)}`, {
+      // Call the NEW realistic work graph endpoint with both user_email and user_id
+      // This ensures the generated data includes the current user as a team member
+      const response = await fetch(`http://localhost:8008/api/data/generate-realistic?user_email=${encodeURIComponent(userId)}&user_id=${encodeURIComponent(userId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
@@ -69,7 +70,7 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
   };
 
   const handleClearData = async () => {
-    if (!confirm('This will delete ALL your activities, insights, and briefings. Are you sure?')) {
+    if (!confirm('This will delete ALL your activities, insights, briefings, AND knowledge graph data. Are you sure?')) {
       return;
     }
 
@@ -77,20 +78,39 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
       setClearing(true);
       setStatus(null);
 
-      const response = await fetch(`http://localhost:8008/api/activities/clear?user_id=${encodeURIComponent(userId)}`, {
+      console.log('🗑️ Clearing PostgreSQL activities...');
+
+      // Step 1: Clear activities from PostgreSQL (daily-briefing service)
+      const activitiesResponse = await fetch(`http://localhost:8008/api/activities/clear?user_id=${encodeURIComponent(userId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to clear data');
+      if (!activitiesResponse.ok) {
+        throw new Error('Failed to clear activities from PostgreSQL');
       }
 
-      const result = await response.json();
+      const activitiesResult = await activitiesResponse.json();
+      console.log('✅ PostgreSQL cleared:', activitiesResult);
+
+      console.log('🗑️ Clearing Neo4j knowledge graph...');
+
+      // Step 2: Clear knowledge graph from Neo4j
+      const graphResponse = await fetch(`http://localhost:8020/api/graph/clear`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+
+      if (!graphResponse.ok) {
+        console.warn('⚠️ Failed to clear knowledge graph, continuing anyway');
+      }
+
+      const graphResult = await graphResponse.json();
+      console.log('✅ Neo4j cleared:', graphResult);
 
       setStatus({
         type: 'success',
-        message: `Cleared ${result.deleted.activities} activities, ${result.deleted.insights} insights, ${result.deleted.briefings} briefings.`
+        message: `Successfully cleared: ${activitiesResult.deleted.activities} activities, ${activitiesResult.deleted.insights} insights, ${activitiesResult.deleted.briefings} briefings, ${graphResult.stats?.nodes_deleted || 0} graph nodes.`
       });
 
       // Notify parent to refresh
@@ -99,7 +119,7 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
       console.error('Error clearing data:', error);
       setStatus({
         type: 'error',
-        message: 'Failed to clear data. Please try again.'
+        message: error instanceof Error ? error.message : 'Failed to clear data. Please try again.'
       });
     } finally {
       setClearing(false);
@@ -215,12 +235,13 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
                 <div className="flex-1">
                   <h4 className="text-lg font-bold text-gray-900 mb-1">Clear All Data</h4>
                   <p className="text-sm text-gray-700">
-                    Delete all activities, insights, and briefings from the database.
+                    Delete all activities, insights, briefings, and knowledge graph data.
                   </p>
                   <ul className="mt-2 text-xs text-gray-600 space-y-1">
                     <li>• ⚠️ This action cannot be undone</li>
-                    <li>• Removes all activities</li>
+                    <li>• Removes all activities from PostgreSQL</li>
                     <li>• Deletes all insights and briefings</li>
+                    <li>• Clears all nodes and relationships from Neo4j</li>
                   </ul>
                 </div>
               </div>

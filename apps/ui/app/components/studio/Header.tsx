@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { UserButton } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
-import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Menu, PanelRight, Users, Sparkles } from "lucide-react";
+import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Menu, PanelRight, Users, Sparkles, FileText, Network } from "lucide-react";
 import NotificationCenter from "./NotificationCenter";
 import IntegrationsPanel from "./IntegrationsPanel";
 
@@ -13,6 +13,8 @@ interface HeaderProps {
     onShare?: () => void;
     onOpenBriefing?: () => void;
     onMeetings?: () => void;
+    onDocumentHistory?: () => void;
+    onMindMapHistory?: () => void;
     currentUserId?: string;
     onConversationSelect?: (conversationId: string) => void;
     onMobileSidebarToggle?: () => void;
@@ -35,6 +37,8 @@ const Header = ({
     onShare,
     onOpenBriefing,
     onMeetings,
+    onDocumentHistory,
+    onMindMapHistory,
     currentUserId,
     onConversationSelect,
     onMobileSidebarToggle,
@@ -114,6 +118,28 @@ const Header = ({
                         <span className="hidden lg:inline text-sm font-medium ml-1.5">Share</span>
                     </button>
 
+                    {/* Document History Button */}
+                    <button
+                        onClick={onDocumentHistory}
+                        className="flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto w-[32px] min-[375px]:w-[36px] sm:w-auto"
+                        title="Document History"
+                        aria-label="Document History"
+                    >
+                        <FileText size={16} className="min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5 shrink-0" />
+                        <span className="hidden lg:inline text-sm font-medium ml-1.5">Documents</span>
+                    </button>
+
+                    {/* Mind Map History Button */}
+                    <button
+                        onClick={onMindMapHistory}
+                        className="flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto w-[32px] min-[375px]:w-[36px] sm:w-auto"
+                        title="Mind Map History"
+                        aria-label="Mind Map History"
+                    >
+                        <Network size={16} className="min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5 shrink-0" />
+                        <span className="hidden lg:inline text-sm font-medium ml-1.5">Mind Maps</span>
+                    </button>
+
                     <button
                         onClick={onMeetings}
                         className="flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors relative shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto w-[32px] min-[375px]:w-[36px] sm:w-auto"
@@ -135,9 +161,12 @@ const Header = ({
                                 {recordingState.formatDuration(recordingState.duration)}
                             </span>
                             <button
-                                onClick={async () => {
+                                onClick={() => {
                                     if (recordingState.stopRecording) {
-                                        await recordingState.stopRecording();
+                                        // Don't await - let it process in background
+                                        recordingState.stopRecording().catch((error) => {
+                                            console.error("[Header] Error stopping recording:", error);
+                                        });
                                     }
                                 }}
                                 className="px-1.5 min-[375px]:px-2 sm:px-2.5 py-0.5 min-[375px]:py-1 text-[9px] min-[375px]:text-[10px] sm:text-xs font-medium bg-red-600 text-white rounded hover:bg-red-700 transition-colors shrink-0"

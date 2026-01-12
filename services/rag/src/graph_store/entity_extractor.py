@@ -73,39 +73,45 @@ class Relationship:
             ).hexdigest()[:16]
 
 
-EXTRACTION_PROMPT = """You are an entity extraction system. Analyze the given text and extract:
-1. Named entities (people, organizations, concepts, topics, events, locations, products, technologies, dates, metrics)
-2. Relationships between these entities
+EXTRACTION_PROMPT = """You are analyzing a document to build a knowledge graph. Extract the main entities and their relationships.
 
-Output ONLY valid JSON with this exact structure:
-{
+CRITICAL INSTRUCTIONS:
+- ONLY extract entities that are EXPLICITLY MENTIONED in the text below
+- Extract ACTUAL names, places, and specific things from the text
+- DO NOT extract generic category words
+- DO NOT extract instructions or meta-concepts about extraction
+- Focus on WHO, WHAT, WHERE, WHEN that appear in the text
+
+Entity Types Available:
+Person, Organization, Location, Product, Technology, Event, Date, Metric
+
+Output Format (JSON):
+{{
     "entities": [
-        {
-            "name": "Entity Name",
-            "type": "Person|Organization|Concept|Topic|Event|Location|Product|Technology|Date|Metric",
-            "description": "Brief description",
-            "confidence": 0.95
-        }
+        {{"name": "actual entity from text", "type": "Person", "description": "context from text", "confidence": 0.9}}
     ],
     "relationships": [
-        {
-            "source": "Source Entity Name",
-            "target": "Target Entity Name",
-            "type": "RELATED_TO|PART_OF|CAUSES|MENTIONS|WORKS_FOR|LOCATED_IN|CREATED_BY|DEPENDS_ON|PRECEDES|FOLLOWS",
-            "confidence": 0.9
-        }
+        {{"source": "entity1", "target": "entity2", "type": "RELATED_TO", "confidence": 0.9}}
     ]
-}
+}}
 
-Guidelines:
-- Extract specific, meaningful entities (not generic words)
-- Normalize entity names (e.g., "Dr. John Smith" and "John Smith" should be the same entity)
-- Confidence should reflect certainty (0.5-1.0)
-- Only include relationships that are clearly stated or strongly implied
-- Keep descriptions concise (under 100 characters)
+Relationship Types: RELATED_TO, PART_OF, CAUSES, WORKS_FOR, LOCATED_IN, CREATED_BY, DEPENDS_ON
 
-Text to analyze:
-{text}
+EXAMPLE - For text "Python is a programming language created by Guido van Rossum":
+{{
+    "entities": [
+        {{"name": "Python", "type": "Technology", "description": "Programming language", "confidence": 0.95}},
+        {{"name": "Guido van Rossum", "type": "Person", "description": "Creator of Python", "confidence": 0.95}}
+    ],
+    "relationships": [
+        {{"source": "Python", "target": "Guido van Rossum", "type": "CREATED_BY", "confidence": 0.95}}
+    ]
+}}
+
+Now extract from THIS text (extract ONLY what's in the text, not the example above):
+---
+{{text}}
+---
 
 JSON Output:"""
 
@@ -187,15 +193,24 @@ class EntityExtractor:
                 )
                 return response.content[0].text
             else:
-                response = await client.chat.completions.create(
-                    model=model,
-                    messages=[
-                        {"role": "system", "content": "You are a precise entity extraction system. Output only valid JSON. Do not include any text before or after the JSON."},
+                # Check if model supports response_format (most OpenAI-compatible models do)
+                supports_json_mode = "gpt" in model.lower() or "openai" in model.lower()
+
+                completion_params = {
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": "You are a precise entity extraction system. You MUST output ONLY valid JSON with NO additional text, explanation, or markdown. Start your response with { and end with }. All property names MUST be enclosed in double quotes."},
                         {"role": "user", "content": prompt}
                     ],
-                    temperature=0.1,
-                    max_tokens=2000,
-                )
+                    "temperature": 0.1,
+                    "max_tokens": 2000,
+                }
+
+                # Add response_format for JSON mode if supported
+                if supports_json_mode:
+                    completion_params["response_format"] = {"type": "json_object"}
+
+                response = await client.chat.completions.create(**completion_params)
                 content = response.choices[0].message.content
                 # Ensure we return a string
                 if content is not None:

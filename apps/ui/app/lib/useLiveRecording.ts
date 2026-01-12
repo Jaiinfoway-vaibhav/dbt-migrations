@@ -461,6 +461,12 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       // Stop accepting new data immediately
       isRecordingRef.current = false;
 
+      // Update UI state immediately - show "Stopping..." to user
+      setState((prev) => ({
+        ...prev,
+        isRecording: false,
+      }));
+
       // Stop timer
       if (timerRef.current) {
         clearInterval(timerRef.current);
@@ -500,11 +506,12 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
             chunkCount: prev.chunkCount + 1,
             chunksPending: prev.chunksPending + 1,
           }));
-          await processQueue();
+          // Don't await - let it process in background
+          processQueue();
         }
       }
 
-      // Wait for queue to drain
+      // Wait for queue to drain (but not blocking UI)
       console.log("Waiting for uploads to complete...");
       while (chunkQueueRef.current.length > 0 || isUploadingRef.current) {
         await new Promise((resolve) => setTimeout(resolve, 500));

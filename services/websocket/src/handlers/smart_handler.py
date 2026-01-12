@@ -38,37 +38,82 @@ project_root = services_path.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-try:
-    from services.agents.src.agents.chat_agent import ChatAgent
-    CHAT_AGENT_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"ChatAgent not available: {e}")
-    ChatAgent = None
-    CHAT_AGENT_AVAILABLE = False
+# Lazy import agents to avoid dependency issues at module load time
+ChatAgent = None
+ResearchAgent = None
+AnalyticsAgent = None
+IntelligenceQueryAgent = None
 
-try:
-    from services.agents.src.agents.research_agent import ResearchAgent
-    RESEARCH_AGENT_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"ResearchAgent not available: {e}")
-    ResearchAgent = None
-    RESEARCH_AGENT_AVAILABLE = False
+CHAT_AGENT_AVAILABLE = False
+RESEARCH_AGENT_AVAILABLE = False
+ANALYTICS_AGENT_AVAILABLE = False
+INTELLIGENCE_AGENT_AVAILABLE = False
 
-try:
-    from services.agents.src.agents.analytics_agent import AnalyticsAgent
-    ANALYTICS_AGENT_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"AnalyticsAgent not available: {e}")
-    AnalyticsAgent = None
-    ANALYTICS_AGENT_AVAILABLE = False
+# Track import failures to avoid repeated attempts
+_agents_import_failed = False
 
-try:
-    from services.agents.src.agents.intelligence_query_agent import IntelligenceQueryAgent
-    INTELLIGENCE_AGENT_AVAILABLE = True
-except ImportError as e:
-    logger.warning(f"IntelligenceQueryAgent not available: {e}")
-    IntelligenceQueryAgent = None
-    INTELLIGENCE_AGENT_AVAILABLE = False
+def _lazy_import_agents():
+    """Lazy import all agents - only import when needed."""
+    global ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent
+    global CHAT_AGENT_AVAILABLE, RESEARCH_AGENT_AVAILABLE, ANALYTICS_AGENT_AVAILABLE, INTELLIGENCE_AGENT_AVAILABLE
+    global _agents_import_failed
+
+    # If we've already tried and failed, don't try again
+    if _agents_import_failed:
+        return
+
+    # If all agents are already imported, return early
+    if all([ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent]):
+        return
+
+    # Add agents service src directory to path to enable proper package imports
+    # This allows imports like: from src.agents.chat_agent import ChatAgent
+    agents_service_parent = project_root / "services" / "agents"
+
+    if str(agents_service_parent) not in sys.path:
+        sys.path.insert(0, str(agents_service_parent))
+
+    try:
+        # Import using src.agents.* to support relative imports within agents service
+        from src.agents.chat_agent import ChatAgent as ChatAgentClass
+        ChatAgent = ChatAgentClass
+        CHAT_AGENT_AVAILABLE = True
+        logger.info("✓ ChatAgent imported successfully")
+    except Exception as e:
+        logger.warning(f"ChatAgent not available: {e}")
+        ChatAgent = None
+        CHAT_AGENT_AVAILABLE = False
+
+    try:
+        from src.agents.research_agent import ResearchAgent as ResearchAgentClass
+        ResearchAgent = ResearchAgentClass
+        RESEARCH_AGENT_AVAILABLE = True
+        logger.info("✓ ResearchAgent imported successfully")
+    except Exception as e:
+        logger.warning(f"ResearchAgent not available: {e}")
+        ResearchAgent = None
+        RESEARCH_AGENT_AVAILABLE = False
+
+    try:
+        from src.agents.analytics_agent import AnalyticsAgent as AnalyticsAgentClass
+        AnalyticsAgent = AnalyticsAgentClass
+        ANALYTICS_AGENT_AVAILABLE = True
+        logger.info("✓ AnalyticsAgent imported successfully")
+    except Exception as e:
+        logger.warning(f"AnalyticsAgent not available: {e}")
+        AnalyticsAgent = None
+        ANALYTICS_AGENT_AVAILABLE = False
+
+    try:
+        from src.agents.intelligence_query_agent import IntelligenceQueryAgent as IntelligenceQueryAgentClass
+        IntelligenceQueryAgent = IntelligenceQueryAgentClass
+        INTELLIGENCE_AGENT_AVAILABLE = True
+        logger.info("✓ IntelligenceQueryAgent imported successfully")
+    except Exception as e:
+        logger.warning(f"IntelligenceQueryAgent not available: {e}")
+        IntelligenceQueryAgent = None
+        INTELLIGENCE_AGENT_AVAILABLE = False
+        _agents_import_failed = True  # Mark as failed if critical agent fails
 
 
 class MessageIntent(Enum):

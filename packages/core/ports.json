@@ -7,31 +7,33 @@
     "context-aggregator": 8006,
     "agent_factory": 8007,
     "daily-briefing": 8008,
-    "intelligence-engine": 8009,
-    "email-sender": 8010,
-    "message-sender": 8011,
-    "task-updater": 8012,
-    "meeting-scheduler": 8013,
-    "knowledge-graph": 8020
+    "intelligence-engine": 8016,
+    "communication-service": 8010,
+    "knowledge-graph": 8020,
+    "activity-hub": 8021
   },
   "apps": {
-    "ui": 3001,
-    "api-gateway": 3000
+    "ui": 3000,
+    "docs": 3030
   },
   "infrastructure": {
-    "postgres": 5432,
+    "postgres": 5433,
     "redis": 6379,
-    "chroma": 8000,
-    "adminer": 8080,
-    "redis-commander": 8081
+    "neo4j": 7687,
+    "rabbitmq": 5672,
+    "ray": 10001
   },
   "mcp": {
-    "database-mcp": 8765,
-    "github-mcp": 8766,
-    "slack-mcp": 8767,
-    "teams-mcp": 8768,
-    "gmail-mcp": 8014,
-    "clickup-mcp": 8016
+    "gmail-mcp": 8771,
+    "github-mcp": 8772,
+    "slack-mcp": 8773,
+    "teams-mcp": 8774,
+    "zoom-mcp": 8775,
+    "clickup-mcp": 8776,
+    "notion-mcp": 8777,
+    "jira-mcp": 8778,
+    "drive-mcp": 8779,
+    "azure-devops-mcp": 8780
   }
 }
 

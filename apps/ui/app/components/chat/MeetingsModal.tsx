@@ -206,8 +206,12 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
     }
   };
 
-  const handleStopRecording = async () => {
-    await stopRecording();
+  const handleStopRecording = () => {
+    // Don't await - let it process in background
+    // The UI will update immediately when isRecording changes to false
+    stopRecording().catch((error) => {
+      console.error("[MeetingsModal] Error stopping recording:", error);
+    });
   };
 
   const handleCancelRecording = () => {

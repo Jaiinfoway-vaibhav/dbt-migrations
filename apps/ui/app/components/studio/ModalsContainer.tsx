@@ -52,8 +52,15 @@ interface ModalsContainerProps {
   recordingState?: {
     isRecording: boolean;
     duration: number;
+    chunkCount: number;
+    chunksProcessed: number;
+    chunksPending: number;
+    liveTranscript: string;
+    error: string | null;
     sessionId: string | null;
-    stopRecording: () => void;
+    startRecording: () => Promise<void>;
+    stopRecording: () => Promise<void>;
+    cancelRecording: () => void;
     formatDuration: (seconds: number) => string;
   };
   onSessionUpdate?: () => void;
@@ -207,20 +214,7 @@ const ModalsContainer: FC<ModalsContainerProps> = ({
           currentUserId={currentUserId}
           currentSessionId={currentSessionId}
           onSessionUpdate={onSessionUpdate}
-          recordingState={recordingState ? {
-            isRecording: recordingState.isRecording,
-            duration: recordingState.duration,
-            chunkCount: 0,
-            chunksProcessed: 0,
-            chunksPending: 0,
-            liveTranscript: "",
-            error: null,
-            sessionId: recordingState.sessionId,
-            startRecording: async () => {},
-            stopRecording: recordingState.stopRecording,
-            cancelRecording: () => {},
-            formatDuration: recordingState.formatDuration,
-          } : undefined}
+          recordingState={recordingState}
         />
       )}
     </>

@@ -12,6 +12,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Expand, Minimize } from "lucide-react";
+import { useUser } from '@clerk/nextjs';
 
 // RAG API Configuration
 const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
@@ -134,6 +135,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     graphData: externalGraphData,
     agentId,
 }) => {
+    const { user } = useUser();
     const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['root']));
     const [graphData, setGraphData] = useState<KnowledgeGraphData | null>(externalGraphData || null);
     const [isLoading, setIsLoading] = useState(!externalGraphData);
@@ -141,30 +143,47 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
 
     // Fetch knowledge graph data from API
     const fetchKnowledgeGraph = useCallback(async () => {
+        console.log('[ArchitectureView] 🔍 fetchKnowledgeGraph called, user?.id:', user?.id);
         setIsLoading(true);
         setError(null);
 
         try {
+            const requestBody = {
+                user_id: user?.id || 'anonymous',
+                max_nodes: 50,
+                mode: 'auto',
+                ...(agentId ? { agent_id: agentId } : {})
+            };
+            console.log('[ArchitectureView] 📤 Sending request:', requestBody);
+
             const response = await fetch(`${RAG_API_URL}/api/rag/knowledge-graph`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    max_nodes: 25,
-                    ...(agentId ? { agent_id: agentId } : {})
-                }),
+                body: JSON.stringify(requestBody),
             });
+
+            console.log('[ArchitectureView] 📥 Response status:', response.status);
 
             if (!response.ok) {
                 throw new Error('Failed to fetch knowledge graph');
             }
 
             const data: KnowledgeGraphData = await response.json();
+            console.log('[ArchitectureView] 📥 Response data:', {
+                success: data.success,
+                nodesCount: data.nodes?.length || 0,
+                edgesCount: data.edges?.length || 0,
+                source: data.source,
+                hasError: !!data.error
+            });
 
             if (data.success && data.nodes.length > 0) {
+                console.log('[ArchitectureView] ✅ Setting graph data with', data.nodes.length, 'nodes');
                 setGraphData(data);
                 // Auto-expand root node
                 setExpandedNodes(new Set(['root']));
             } else {
+                console.log('[ArchitectureView] ❌ No nodes or error:', data.error || 'No data available');
                 setError(data.error || 'No data available');
             }
         } catch (err) {
@@ -173,7 +192,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         } finally {
             setIsLoading(false);
         }
-    }, []);
+    }, [user, agentId]);
 
     // Fetch data on mount if not provided externally, or when agentId changes
     useEffect(() => {
@@ -224,8 +243,17 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 rootLabel: rootNode?.label || 'the knowledge base',
             };
             onNodeClick(nodeId, enrichedNodeData);
+
+            // Close the modal after sending chat request
+            if (onClose) {
+                console.log('[ArchitectureView] 🔐 Closing modal after node click');
+                // Small delay to ensure click is processed
+                setTimeout(() => {
+                    onClose();
+                }, 100);
+            }
         }
-    }, [onNodeClick, graphData]);
+    }, [onNodeClick, graphData, onClose]);
 
     // Convert API graph data to React Flow format
     const { flowNodes, flowEdges } = useMemo(() => {
@@ -263,15 +291,18 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 const hasChildren = graphData.edges.some(e => e.source === node.id);
                 const isExpanded = expandedNodes.has(node.id);
 
-                // Only show nodes that are connected to expanded parents (or root)
-                let shouldShow = level === 0; // Always show root
-                if (level > 0) {
-                    // Check if parent is expanded
-                    const parentEdge = graphData.edges.find(e => e.target === node.id);
-                    if (parentEdge) {
-                        const parentNode = graphData.nodes.find(n => n.id === parentEdge.source);
-                        if (parentNode) {
-                            // Show if parent is expanded or if parent is root and root is expanded
+                // For Neo4j graphs (flat structure), show all nodes at level 1
+                // For hierarchical graphs, only show nodes connected to expanded parents
+                let shouldShow = true; // Default: show all nodes for flat graphs
+
+                // If this is a hierarchical graph (has level 0 nodes), use expand/collapse logic
+                const hasRootLevel = graphData.nodes.some(n => (n.level || 0) === 0);
+                if (hasRootLevel) {
+                    shouldShow = level === 0; // Always show root
+                    if (level > 0) {
+                        // Check if parent is expanded
+                        const parentEdge = graphData.edges.find(e => e.target === node.id);
+                        if (parentEdge) {
                             shouldShow = expandedNodes.has(parentEdge.source);
                         }
                     }
@@ -301,10 +332,22 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         const visibleNodeIds = new Set(nodes.map(n => n.id));
         const isNeo4jGraph = graphData.source === "neo4j";
 
-        graphData.edges.forEach(edge => {
+        // Use a Set to track added edges and avoid duplicates
+        const addedEdgeKeys = new Set<string>();
+
+        graphData.edges.forEach((edge, index) => {
             if (visibleNodeIds.has(edge.source) && visibleNodeIds.has(edge.target)) {
+                // Create a unique key for this edge
+                const edgeKey = `${edge.source}-${edge.target}-${edge.label || ''}`;
+
+                // Skip if we've already added this edge
+                if (addedEdgeKeys.has(edgeKey)) {
+                    return;
+                }
+                addedEdgeKeys.add(edgeKey);
+
                 edges.push({
-                    id: edge.id,
+                    id: `${edge.id}-${index}`, // Make ID unique by adding index
                     source: edge.source,
                     target: edge.target,
                     animated: false,

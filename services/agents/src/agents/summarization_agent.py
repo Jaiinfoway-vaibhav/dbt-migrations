@@ -121,7 +121,57 @@ For action items (if applicable):
 
             # Use base LLM property which will use structured output from _create_llm override
             chain = prompt | self.llm
-            summary_output: SummaryOutput = await chain.ainvoke({"text": text})
+
+            try:
+                summary_output: SummaryOutput = await chain.ainvoke({"text": text})
+            except Exception as e:
+                # Fallback: If structured output fails, try getting raw text and parsing manually
+                self.logger.warning(f"Structured output failed, falling back to manual parsing: {e}")
+
+                # Create prompt that explicitly requests JSON format
+                json_prompt = ChatPromptTemplate.from_messages([
+                    ("system", """You are a precise summarization assistant. You MUST respond with valid JSON only.
+
+Output Format (JSON):
+{
+    "summary": "A concise summary in 2-3 sentences",
+    "key_points": ["Point 1", "Point 2", "Point 3"],
+    "main_topics": ["Topic 1", "Topic 2"],
+    "action_items": ["Action 1", "Action 2"] or null
+}
+
+CRITICAL: Return ONLY the JSON object, no markdown formatting, no code blocks, no extra text."""),
+                    ("human", "Summarize this text and return JSON:\n\n{text}"),
+                ])
+
+                # Use regular LLM without structured output
+                raw_llm = self._create_llm(temperature=0.5, structured_output=None)
+                raw_chain = json_prompt | raw_llm
+                response = await raw_chain.ainvoke({"text": text})
+
+                # Parse response content
+                import json
+                import re
+                content = response.content if hasattr(response, 'content') else str(response)
+
+                # Try to extract JSON from markdown code blocks if present
+                json_match = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', content, re.DOTALL)
+                if json_match:
+                    content = json_match.group(1)
+
+                # Parse JSON
+                try:
+                    data = json.loads(content)
+                    summary_output = SummaryOutput(**data)
+                except json.JSONDecodeError:
+                    # Last resort: create a basic summary from the raw text
+                    self.logger.error(f"Failed to parse JSON, creating basic summary. Response: {content[:200]}")
+                    summary_output = SummaryOutput(
+                        summary=content[:500] if len(content) < 500 else content[:497] + "...",
+                        key_points=[content[:200]] if content else ["Summary generation failed"],
+                        main_topics=["General"],
+                        action_items=None
+                    )
 
             result.success = True
             result.data = {

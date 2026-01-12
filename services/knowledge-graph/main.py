@@ -497,6 +497,27 @@ async def validate_graph_quality():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.post("/api/graph/clear")
+async def clear_graph():
+    """Clear all data from the Neo4j knowledge graph"""
+    try:
+        logger.info("🗑️ Clearing all data from Neo4j knowledge graph...")
+
+        # Delete all nodes and relationships
+        stats = await ingestion_service.clear_all_data()
+
+        logger.info(f"✅ Cleared {stats['nodes_deleted']} nodes and {stats['relationships_deleted']} relationships")
+
+        return {
+            "success": True,
+            "message": "Knowledge graph cleared successfully",
+            "stats": stats
+        }
+    except Exception as e:
+        logger.error(f"Failed to clear graph: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""

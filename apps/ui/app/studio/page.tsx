@@ -3,6 +3,7 @@
 import { useRef, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
+import { useRAGHistory } from "@/lib/hooks/use-rag-history";
 import { selectUserId, selectIsSignedIn, selectIsLoaded } from "@/lib/store/selectors";
 import {
   selectIsMobile,
@@ -66,11 +67,14 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import Sidebar from "@/components/studio/Sidebar";
+import { UnifiedSidebar } from "@/components/studio/UnifiedSidebar";
 import ChatPanel from "@/components/studio/ChatPanel";
 import StudioPanel from "@/components/studio/StudioPanel";
 import Header from "@/components/studio/Header";
 import ResizeHandle from "@/components/studio/ResizeHandle";
 import ModalsContainer from "@/components/studio/ModalsContainer";
+import DocumentHistoryPanel from "@/components/studio/DocumentHistoryPanel";
+import MindMapHistoryPanel from "@/components/studio/MindMapHistoryPanel";
 import { useLiveRecording } from "@/lib/useLiveRecording";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import { SelectedTool } from "@/components/studio/AgentBuilderExplorer";
@@ -84,6 +88,8 @@ import {
 } from "@/lib/api/sessions";
 // Document operations are now handled by useStudioDocuments hook
 import { getRAGStats, uploadAgentFile } from "@/lib/api/rag";
+// import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
+// import { getAgentDetails, suggestTools } from "@/lib/api/agent-factory";
 import { useStudioLayout } from "@/lib/hooks/use-studio-layout";
 import { useStudioDocuments } from "@/lib/hooks/use-studio-documents";
 import { useStudioAgents } from "@/lib/hooks/use-studio-agents";
@@ -128,13 +134,18 @@ function KnowledgePageContent({
     const sidebarMode = useAppSelector(selectSidebarMode);
     console.log("sidebarMode:", sidebarMode);
     const containerRef = useRef<HTMLDivElement>(null);
-    
+
+    // Studio action state - controls which view is shown
+    const [selectedStudioAction, setSelectedStudioAction] = useState<string>("upload-source");
+
+    console.log("[Studio Page] Current selectedStudioAction:", selectedStudioAction);
+
     // Use custom hooks for layout management
     const {
         startResizingSidebar,
         startResizingStudio,
     } = useStudioLayout({ containerRef });
-    
+
     // Close mobile panels when switching modes
     useEffect(() => {
         if (isMobile) {
@@ -209,6 +220,17 @@ function KnowledgePageContent({
     });
 
 
+    // RAG History hook for document and mind map history panels
+    const { 
+        showDocumentHistory,
+        showMindMapHistory,
+        toggleDocumentHistory,
+        toggleMindMapHistory,
+        closeDocumentHistory,
+        closeMindMapHistory,
+    } = useRAGHistory();
+
+
     // Use custom hooks
     const {
         handleDeleteDocument,
@@ -271,7 +293,7 @@ function KnowledgePageContent({
                         id: doc.document_id,
                         filename: doc.filename,
                         chunks: doc.chunks_count || 0,
-                        uploadedAt: new Date(doc.created_at || Date.now()),
+                        uploadedAt: doc.created_at || new Date().toISOString(), // Store as ISO string for Redux serialization
                         status: doc.status as "processing" | "ready" | "error",
                     }))));
                     console.log(`Loaded ${docs.length} documents for session ${currentSessionId}`);
@@ -306,12 +328,16 @@ function KnowledgePageContent({
     const handleQuery = (query: string) => {
         if (!query.trim()) return;
 
+        console.log(`[Studio] Sending query from mind map: "${query.trim()}"`);
+
         // Use WebSocket's sendMessage - it goes through smart handler
         // which auto-detects intent (general_chat vs knowledge_query)
         if (wsContext.isConnected && currentSessionId) {
             wsContext.sendMessage(query.trim(), currentSessionId);
+            console.log(`[Studio] Query sent via WebSocket to session ${currentSessionId}`);
         } else {
             console.warn("WebSocket not connected, cannot send query");
+            alert("Chat is not connected. Please refresh the page.");
         }
     };
 
@@ -366,14 +392,15 @@ function KnowledgePageContent({
             dispatch(setSidebarWidth(expandedWidth));
         } else if (modeChanged && sidebarMode === "sources") {
             // When switching back to sources mode, restore the saved width or use default
-            // Adjust default based on screen size
+            // UnifiedSidebar now contains menu + action-specific content - needs more width
             const containerWidth = containerRef.current?.clientWidth || 1200;
             const isTabletSize = containerWidth >= 768 && containerWidth < 1024;
-            const defaultWidth = isTabletSize ? 230 : 320;
-            const maxWidth = isTabletSize ? 280 : 450;
+            const defaultWidth = isTabletSize ? 350 : 400; // Width for menu + content
+            const minWidth = 250;
+            const maxWidth = Math.floor(containerWidth * 0.6); // Allow up to 60% of screen width
 
             if (savedSourcesWidthRef.current !== null &&
-                savedSourcesWidthRef.current >= 200 &&
+                savedSourcesWidthRef.current >= minWidth &&
                 savedSourcesWidthRef.current <= maxWidth) {
                 dispatch(setSidebarWidth(savedSourcesWidthRef.current));
             } else {
@@ -457,12 +484,21 @@ function KnowledgePageContent({
                 onShare={() => dispatch(openModal('showShareModal'))}
                 onOpenBriefing={() => dispatch(openModal('showDailyBriefing'))}
                 onMeetings={() => dispatch(openModal('showMeetingsModal'))}
+                onDocumentHistory={toggleDocumentHistory}
+                onMindMapHistory={toggleMindMapHistory}
                 currentUserId={userId || undefined}
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
+                    chunkCount: meetingRecordingHook.chunkCount,
+                    chunksProcessed: meetingRecordingHook.chunksProcessed,
+                    chunksPending: meetingRecordingHook.chunksPending,
+                    liveTranscript: meetingRecordingHook.liveTranscript,
+                    error: meetingRecordingHook.error,
                     sessionId: meetingRecordingHook.sessionId,
+                    startRecording: meetingRecordingHook.startRecording,
                     stopRecording: meetingRecordingHook.stopRecording,
+                    cancelRecording: meetingRecordingHook.cancelRecording,
                     formatDuration: meetingRecordingHook.formatDuration,
                 }}
                 onMobileSidebarToggle={() => dispatch(setMobileSidebar(!showMobileSidebar))}
@@ -535,7 +571,7 @@ function KnowledgePageContent({
                 )}
 
                 {/* Left Section - Sidebar + Chat (when visible) */}
-                <div className={`flex-1 flex flex-col md:flex-row overflow-hidden min-w-0 ${isMobile && showMobileSidebar ? 'pointer-events-none' : ''}`}>
+                <div className={`flex-1 flex gap-0.5 flex-col md:flex-row overflow-hidden min-w-0 ${isMobile && showMobileSidebar ? 'pointer-events-none' : ''}`}>
                     {/* Sidebar Section */}
                     {sidebarMode === "create-agent" || sidebarMode === "agents" ? (
                         // In create-agent/agents mode, sidebar takes 100% of parent width (flex: 1)
@@ -823,22 +859,32 @@ function KnowledgePageContent({
                             </div>
                         </motion.div>
                     ) : (
-                        // In sources mode, use fixed width
+                        // In sources mode, use UnifiedSidebar with all My Day features
                         <motion.div
                             animate={{
                                 width: isMobile
                                     ? (showMobileSidebar ? "100%" : "0")
-                                    : (isSidebarCollapsed ? 48 : Math.min(sidebarWidth, isTablet ? 280 : 450)),
+                                    : (isSidebarCollapsed ? 48 : sidebarWidth),
                             }}
                             transition={{
                                 duration: 0.3,
                                 ease: [0.4, 0, 0.2, 1], // Custom easing for smooth animation
                             }}
                             className={`shrink-0 flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
-                            style={{ maxWidth: isTablet && !isSidebarCollapsed ? '280px' : 'none' }}
+                            style={(() => {
+                                if (isMobile || isSidebarCollapsed || sidebarMode !== "sources") {
+                                    return {};
+                                }
+                                // Only apply max-width constraint in sources mode
+                                const containerWidth = containerRef.current?.clientWidth || 1200;
+                                const maxWidth = Math.min(500, Math.floor(containerWidth * 0.5)); // Max 500px or 50% of container
+                                return {
+                                    maxWidth: `${maxWidth}px`,
+                                };
+                            })()}
                         >
                             <div className="flex-1 flex overflow-hidden">
-                                <Sidebar
+                                <UnifiedSidebar
                                     isCollapsed={isMobile ? false : isSidebarCollapsed}
                                     onToggle={() => {
                                         if (isMobile) {
@@ -849,8 +895,8 @@ function KnowledgePageContent({
                                     }}
                                     sources={sourcesForSidebar}
                                     isUploading={isUploading}
-                                    onAddSource={() => dispatch(openModal('showUploadModal'))}
                                     uploadProgress={uploadProgress}
+                                    onAddSource={() => dispatch(openModal('showUploadModal'))}
                                     onDeleteSource={handleDeleteDocument}
                                     onClearAll={handleClearAll}
                                     onClearKnowledgeBase={handleClearKnowledgeBase}
@@ -868,47 +914,17 @@ function KnowledgePageContent({
                                     }}
                                     onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
-                                    onToolsChange={setSelectedTools}
+                                    onToolsChange={(tools) => dispatch(setSelectedTools(tools))}
                                     selectedTool={selectedTool}
-                                    onToolSelect={setSelectedTool}
+                                    onToolSelect={(tool) => dispatch(setSelectedTool(tool))}
                                     suggestedTools={suggestedTools}
                                     selectedSubagents={selectedSubagents}
-                                    onSubagentsChange={setSelectedSubagents}
-                                    chatMessages={chatMessages}
-                                    onSendChatMessage={handleSendChatMessage}
-                                    isProcessingChat={isProcessingChat}
-                                    onConversationSelect={async (conversationId) => {
-                                        console.log(`[Studio] Conversation selected from sidebar: ${conversationId}`);
-                                        if (conversationId === currentSessionId) return;
-
-                                        if (userId) {
-                                            try {
-                                                const accessCheckHeaders: Record<string, string> = {};
-                                                if (userId) {
-                                                    accessCheckHeaders["X-User-Id"] = userId;
-                                                }
-                                                const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
-                                                    headers: accessCheckHeaders
-                                                });
-                                                if (accessCheck.ok) {
-                                                    // Update session ID and reset chat state
-                                                    dispatch(setCurrentSessionId(conversationId));
-                                                    dispatch(setConversationMessages([]));
-                                                    dispatch(setUserConversationRole(null));
-                                                    dispatch(setIsLoadingConversation(true));
-                                                    onSessionChange(conversationId);
-
-                                                    // Update URL
-                                                    router.push(`/studio?sessionId=${conversationId}`, { scroll: false });
-                                                } else {
-                                                    alert("You don't have access to this session.");
-                                                }
-                                            } catch (err) {
-                                                console.error(`[Studio] Error loading session:`, err);
-                                                alert("Failed to load session. Please try again.");
-                                            }
-                                        }
-                                    }}
+                                    onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
+                                    selectedAgentId={selectedAgentId}
+                                    onAgentEdit={handleAgentEdit}
+                                    onAgentDelete={handleAgentDelete}
+                                    selectedAction={selectedStudioAction as any}
+                                    onActionSelect={(action) => setSelectedStudioAction(action)}
                                 />
                             </div>
                         </motion.div>
@@ -916,8 +932,13 @@ function KnowledgePageContent({
 
                     {/* Resize handle between sidebar and chat (only in sources mode) - centered in gap */}
                     {!isSidebarCollapsed && (sidebarMode === "sources" || sidebarMode === "conversations") && !isMobile && (
-                        <div className="hidden md:flex items-center justify-center shrink-0 w-4">
-                            <ResizeHandle onMouseDown={startResizingSidebar} />
+                        <div className="hidden md:flex items-center justify-center shrink-0 w-2 relative">
+                            <ResizeHandle
+                                onMouseDown={(e) => {
+                                    console.log("[Resize] startResizingSidebar called");
+                                    startResizingSidebar(e);
+                                }}
+                            />
                         </div>
                     )}
 
@@ -939,19 +960,20 @@ function KnowledgePageContent({
                                     maxWidth: isTablet ? 'none' : 'none'
                                 }}
                             >
+                                {/* Always show ChatPanel - action-specific content is now in the left UnifiedSidebar */}
                                 <div className="flex-1 bg-white rounded-2xl shadow-sm overflow-hidden flex flex-col">
                                     {isLoadingConversation ? (
-                                        <div className="flex-1 flex items-center justify-center p-8">
-                                            <div className="text-center space-y-4">
-                                                <div className="w-12 h-12 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin mx-auto"></div>
-                                                <div>
-                                                    <p className="text-sm font-medium text-gray-700">Loading conversation...</p>
-                                                    <p className="text-xs text-gray-500 mt-1">Please wait while we fetch the messages</p>
+                                            <div className="flex-1 flex items-center justify-center p-8">
+                                                <div className="text-center space-y-4">
+                                                    <div className="w-12 h-12 border-4 border-purple-200 border-t-purple-600 rounded-full animate-spin mx-auto"></div>
+                                                    <div>
+                                                        <p className="text-sm font-medium text-gray-700">Loading conversation...</p>
+                                                        <p className="text-xs text-gray-500 mt-1">Please wait while we fetch the messages</p>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        </div>
-                                    ) : (
-                                        <ChatPanel
+                                        ) : (
+                                            <ChatPanel
                                             hasSources={hasSources}
                                             onUploadClick={() => dispatch(openModal('showUploadModal'))}
                                             onShareClick={() => dispatch(openModal('showShareModal'))}
@@ -1044,8 +1066,8 @@ function KnowledgePageContent({
                                                 return readOnlyValue;
                                             })()}
                                         />
-                                    )}
-                                </div>
+                                        )}
+                                    </div>
                             </motion.div>
                         )}
                     </AnimatePresence>
@@ -1148,8 +1170,15 @@ function KnowledgePageContent({
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
+                    chunkCount: meetingRecordingHook.chunkCount,
+                    chunksProcessed: meetingRecordingHook.chunksProcessed,
+                    chunksPending: meetingRecordingHook.chunksPending,
+                    liveTranscript: meetingRecordingHook.liveTranscript,
+                    error: meetingRecordingHook.error,
                     sessionId: meetingRecordingHook.sessionId,
+                    startRecording: meetingRecordingHook.startRecording,
                     stopRecording: meetingRecordingHook.stopRecording,
+                    cancelRecording: meetingRecordingHook.cancelRecording,
                     formatDuration: meetingRecordingHook.formatDuration,
                 }}
                 onSessionUpdate={async () => {
@@ -1192,7 +1221,7 @@ function KnowledgePageContent({
                                 id: doc.document_id,
                                 filename: doc.filename,
                                 chunks: doc.chunks_count || 0,
-                                uploadedAt: new Date(doc.created_at || Date.now()),
+                                uploadedAt: new Date(doc.created_at || Date.now()).toDateString(),
                                 status: doc.status as "processing" | "ready" | "error",
                             }))));
                         } catch (error) {
@@ -1201,6 +1230,32 @@ function KnowledgePageContent({
                     }
                 }}
             />
+
+            {/* Document History Panel (slides in from left) */}
+            {showDocumentHistory && (
+                <DocumentHistoryPanel
+                    sessionId={currentSessionId || undefined}
+                    onClose={closeDocumentHistory}
+                    onRefresh={async () => {
+                        // Optionally refresh documents list or mind map
+                        console.log("[Studio] Document history refreshed");
+                    }}
+                />
+            )}
+
+            {/* Mind Map History Panel (slides in from right) */}
+            {showMindMapHistory && (
+                <MindMapHistoryPanel
+                    sessionId={currentSessionId || undefined}
+                    onClose={closeMindMapHistory}
+                    onViewSnapshot={(snapshot) => {
+                        console.log("[Studio] Viewing snapshot:", snapshot.snapshot_id);
+                        // TODO: Load the snapshot into ArchitectureView
+                        // You can dispatch an action to open the Architecture modal with this snapshot
+                        closeMindMapHistory();
+                    }}
+                />
+            )}
         </div>
         </>
     );

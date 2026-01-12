@@ -75,7 +75,8 @@ class ContextAggregatorCollector(BaseCollector):
             generator = SyntheticDataGenerator(
                 user_email=user_id,
                 openrouter_api_key=self.openrouter_api_key,
-                openrouter_model=self.openrouter_model
+                openrouter_model=self.openrouter_model,
+                use_llm=True  # BALANCED MODE: Use LLM for realistic variety (5-6 calls)
             )
             context = await generator.generate_full_context(hours=hours)
             return self._extract_activities(context)

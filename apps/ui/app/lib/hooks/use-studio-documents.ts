@@ -132,7 +132,7 @@ export const useStudioDocuments = (userId: string) => {
             id: result.document_id,
             filename: file.name,
             chunks: result.chunks_created,
-            uploadedAt: new Date(),
+            uploadedAt: new Date().toISOString(), // Store as ISO string for Redux serialization
             status: "ready",
           };
           dispatch(addDocument(newDocument));
