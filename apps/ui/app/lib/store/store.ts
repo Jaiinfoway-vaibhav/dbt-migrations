@@ -5,6 +5,7 @@ import studioModalsReducer from './slices/studioModalsSlice';
 import studioDocumentsReducer from './slices/studioDocumentsSlice';
 import studioAgentsReducer from './slices/studioAgentsSlice';
 import studioSessionReducer from './slices/studioSessionSlice';
+import studioToolsReducer from './slices/studioToolsSlice';
 
 export const store = configureStore({
   reducer: {
@@ -14,6 +15,7 @@ export const store = configureStore({
     studioDocuments: studioDocumentsReducer,
     studioAgents: studioAgentsReducer,
     studioSession: studioSessionReducer,
+    studioTools: studioToolsReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({

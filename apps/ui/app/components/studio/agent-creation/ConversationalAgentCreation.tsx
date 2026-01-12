@@ -7,11 +7,12 @@ import { CommentableSection } from "./CommentableSection";
 import { CommentableToolItem } from "./CommentableToolItem";
 import { CommentableSubAgentItem } from "./CommentableSubAgentItem";
 import { DiffView } from "./DiffView";
-import type { AgentPlan } from "@/lib/api/agent-factory";
+import type { AgentPlan } from "@/lib/api/agent_factory";
 
 interface ConversationalAgentCreationProps {
     onAgentCreated?: (agentId: string) => void;
     userId?: string;
+    sessionId?: string;
 }
 
 interface Comment {
@@ -23,9 +24,13 @@ interface Comment {
 export const ConversationalAgentCreation: FC<ConversationalAgentCreationProps> = ({
     onAgentCreated,
     userId = "user-123",
+    sessionId,
 }) => {
     const [prompt, setPrompt] = useState("");
     const [workflowId, setWorkflowId] = useState<string | null>(null);
+    const [clarificationQuestions, setClarificationQuestions] = useState<string[]>([]);
+    const [contextSummary, setContextSummary] = useState<string | null>(null);
+    const [needsClarification, setNeedsClarification] = useState(false);
     const [comments, setComments] = useState<Record<string, Comment[]>>({});
     const [pendingComments, setPendingComments] = useState<Comment[]>([]);
     const [showDiff, setShowDiff] = useState(false);
@@ -54,11 +59,24 @@ export const ConversationalAgentCreation: FC<ConversationalAgentCreationProps> =
         if (!prompt.trim()) return;
 
         createWorkflowMutation.mutate(
-            { prompt: prompt.trim(), userId },
+            { prompt: prompt.trim(), userId, sessionId },
             {
                 onSuccess: (response) => {
                     setWorkflowId(response.workflow_id);
-                    setPrompt("");
+                    
+                    // Check if clarification is needed
+                    if (response.state === "needs_clarification") {
+                        setNeedsClarification(true);
+                        setClarificationQuestions(response.questions || []);
+                        setContextSummary(response.context_summary || null);
+                        // Keep prompt in input so user can refine it
+                    } else {
+                        // Plan generated successfully
+                        setNeedsClarification(false);
+                        setClarificationQuestions([]);
+                        setContextSummary(null);
+                        setPrompt("");
+                    }
                 },
             }
         );
@@ -143,6 +161,113 @@ export const ConversationalAgentCreation: FC<ConversationalAgentCreationProps> =
             }
         );
     };
+
+    // Clarification needed state
+    if (needsClarification && clarificationQuestions.length > 0) {
+        return (
+            <div className="h-full flex flex-col bg-gradient-to-b from-gray-50/50 to-white overflow-hidden">
+                <div className="flex-1 overflow-y-auto">
+                    <div className="max-w-3xl mx-auto px-4 md:px-8 py-6 md:py-12">
+                        {/* Header Section */}
+                        <div className="text-center mb-6 md:mb-12">
+                            <div className="inline-flex items-center justify-center w-16 h-16 md:w-20 md:h-20 bg-gradient-to-br from-amber-500 via-orange-500 to-red-500 rounded-2xl md:rounded-3xl shadow-xl shadow-amber-500/25 mb-4 md:mb-6 relative shrink-0">
+                                <Bot size={32} className="md:w-10 md:h-10 text-white relative z-10" />
+                                <div className="absolute inset-0 bg-gradient-to-br from-white/20 to-transparent rounded-2xl md:rounded-3xl"></div>
+                            </div>
+                            <h1 className="text-2xl md:text-3xl font-bold text-gray-900 mb-2 md:mb-3 tracking-tight px-2">
+                                Need More Information
+                            </h1>
+                            <p className="text-sm md:text-base text-gray-600 max-w-xl mx-auto leading-relaxed px-2">
+                                To create the best agent for you, I need a bit more detail:
+                            </p>
+                        </div>
+
+                        {/* Context Summary */}
+                        {contextSummary && (
+                            <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                                <p className="text-sm text-blue-800">
+                                    <strong>What I understand so far:</strong> {contextSummary}
+                                </p>
+                            </div>
+                        )}
+
+                        {/* Questions */}
+                        <div className="bg-white rounded-xl md:rounded-2xl border border-gray-200 shadow-sm p-4 md:p-6 space-y-4">
+                            <div className="flex items-center gap-2 mb-2">
+                                <div className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-amber-500 shrink-0"></div>
+                                <label className="text-xs md:text-sm font-semibold text-gray-700">
+                                    Questions:
+                                </label>
+                            </div>
+                            
+                            <ul className="space-y-3">
+                                {clarificationQuestions.map((question, idx) => (
+                                    <li key={idx} className="flex items-start gap-3">
+                                        <span className="text-amber-600 font-semibold mt-1">{idx + 1}.</span>
+                                        <p className="text-sm text-gray-700 flex-1">{question}</p>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+
+                        {/* Input Section */}
+                        <div className="mt-6 bg-white rounded-xl md:rounded-2xl border border-gray-200 shadow-sm p-4 md:p-6 space-y-3 md:space-y-4">
+                            <div className="flex items-center gap-2 mb-1 md:mb-2">
+                                <div className="w-1.5 h-1.5 md:w-2 md:h-2 rounded-full bg-indigo-500 shrink-0"></div>
+                                <label className="text-xs md:text-sm font-semibold text-gray-700 truncate">
+                                    Your response:
+                                </label>
+                            </div>
+                            
+                            <div className="relative">
+                                <textarea
+                                    value={prompt}
+                                    onChange={(e) => setPrompt(e.target.value)}
+                                    placeholder="Provide more details about your requirements..."
+                                    className="w-full min-h-[120px] md:min-h-[160px] px-3 md:px-5 py-2.5 md:py-4 pb-12 md:pb-14 bg-gray-50/50 border-2 border-gray-200 rounded-lg md:rounded-xl focus:border-indigo-400 focus:ring-2 md:focus:ring-4 focus:ring-indigo-500/10 outline-none resize-none text-xs md:text-sm text-gray-900 placeholder:text-gray-400 transition-all duration-200 hover:border-gray-300 break-words"
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                                            e.preventDefault();
+                                            handleSubmitPrompt();
+                                        }
+                                    }}
+                                />
+                                <div className="absolute bottom-2 md:bottom-3 right-2 md:right-3 flex items-center gap-1 md:gap-2 text-[9px] md:text-xs text-gray-400 bg-white/80 backdrop-blur-sm px-1.5 py-0.5 rounded border border-gray-200/50 shadow-sm">
+                                    <kbd className="px-1 md:px-1.5 py-0.5 bg-gray-100 border border-gray-200 rounded text-[8px] md:text-[10px] font-mono shrink-0">
+                                        {isMac ? '⌘' : 'Ctrl'}
+                                    </kbd>
+                                    <span className="shrink-0 text-[8px] md:text-[10px]">+</span>
+                                    <kbd className="px-1 md:px-1.5 py-0.5 bg-gray-100 border border-gray-200 rounded text-[8px] md:text-[10px] font-mono shrink-0">Enter</kbd>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Action Button */}
+                        <div className="mt-4 md:mt-6">
+                            <button
+                                onClick={handleSubmitPrompt}
+                                disabled={createWorkflowMutation.isPending || !prompt.trim()}
+                                className="w-full group relative flex items-center justify-center gap-2 md:gap-3 bg-gradient-to-r from-indigo-600 to-purple-600 text-white rounded-lg md:rounded-xl py-3 md:py-4 px-4 md:px-6 font-semibold text-xs md:text-sm shadow-lg shadow-indigo-500/25 hover:shadow-xl hover:shadow-indigo-500/30 hover:from-indigo-700 hover:to-purple-700 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-lg disabled:hover:shadow-indigo-500/25 overflow-hidden touch-manipulation"
+                            >
+                                <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/10 to-white/0 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-1000"></div>
+                                {createWorkflowMutation.isPending ? (
+                                    <>
+                                        <Loader2 size={18} className="md:w-5 md:h-5 animate-spin relative z-10 shrink-0" />
+                                        <span className="relative z-10 truncate">Analyzing your response...</span>
+                                    </>
+                                ) : (
+                                    <>
+                                        <Sparkles size={18} className="md:w-5 md:h-5 relative z-10 shrink-0" />
+                                        <span className="relative z-10 truncate">Continue</span>
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        );
+    }
 
     // Initial state - prompt input
     if (!workflowId && !createWorkflowMutation.isPending) {

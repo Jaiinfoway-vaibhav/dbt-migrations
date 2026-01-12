@@ -314,9 +314,6 @@ async def send_status_update(
 
 async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
     """Process message with chat agent (no RAG)."""
-    # Lazy import agents only when needed
-    _lazy_import_agents()
-    
     if not CHAT_AGENT_AVAILABLE or ChatAgent is None:
         return ChatResponse(
             type="message",
@@ -450,9 +447,6 @@ async def process_with_analytics_agent(message: ChatMessage, db_config: Optional
 
 async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
     """Process message with intelligence query agent (uses stored Daily Briefing data - FAST)."""
-    # Lazy import agents only when needed
-    _lazy_import_agents()
-    
     if not INTELLIGENCE_AGENT_AVAILABLE or IntelligenceQueryAgent is None:
         logger.warning("Intelligence agent not available, falling back to research agent")
         return await process_with_research_agent(message)
@@ -505,9 +499,6 @@ async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
 
 async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
     """Process message with research agent (RAG + live MCP calls)."""
-    # Lazy import agents only when needed
-    _lazy_import_agents()
-    
     if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
         return ChatResponse(
             type="message",

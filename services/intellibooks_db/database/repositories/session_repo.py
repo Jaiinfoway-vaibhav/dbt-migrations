@@ -126,7 +126,7 @@ class SessionRepository:
                 
                 # Build the query
                 query = """
-                    SELECT DISTINCT s.*,
+                    SELECT s.*,
                            COUNT(DISTINCT d.id) as document_count,
                            COUNT(DISTINCT m.id) as message_count,
                            MAX(m.created_at) as last_message_at
@@ -139,7 +139,7 @@ class SessionRepository:
                     query += " WHERE " + " AND ".join(where_conditions)
                 
                 query += f"""
-                    GROUP BY s.id
+                    GROUP BY s.id, s.updated_at
                     ORDER BY COALESCE(MAX(m.created_at), s.updated_at) DESC
                     LIMIT ${param_num} OFFSET ${param_num + 1}
                 """

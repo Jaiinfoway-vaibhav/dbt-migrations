@@ -16,6 +16,8 @@ import {
   Users,
   FolderOpen,
 } from "lucide-react";
+import { setSidebarMode } from "@/lib/store/slices/studioLayoutSlice";
+import { useAppDispatch } from "@/lib/store/hooks";
 
 export type StudioAction =
   | "upload-source"
@@ -143,6 +145,7 @@ export function StudioActions({
   onActionSelect,
   className = "",
 }: StudioActionsProps) {
+  const dispatch = useAppDispatch();
   return (
     <div className={`${className}`}>
       {/* Compact grid layout for actions */}
@@ -157,6 +160,9 @@ export function StudioActions({
               key={action.id}
               onClick={() => {
                 console.log("[StudioActions] Button clicked:", action.id);
+                if(action.id === "create-agent"){
+                  dispatch(setSidebarMode("create-agent"));
+                }
                 onActionSelect(action.id);
               }}
               whileHover={{ scale: 1.02 }}

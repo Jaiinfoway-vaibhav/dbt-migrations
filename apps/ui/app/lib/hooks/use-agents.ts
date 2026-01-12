@@ -20,7 +20,7 @@ import {
     deleteAgent,
     type CredentialsRequest,
     type CreateDirectAgentRequest,
-} from "@/lib/api/agent-factory";
+} from "@/lib/api/agent_factory";
 
 // Query Keys
 export const agentKeys = {
@@ -95,8 +95,8 @@ export function useCreateWorkflow() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: ({ prompt, userId }: { prompt: string; userId?: string }) =>
-            createWorkflow(prompt, userId),
+        mutationFn: ({ prompt, userId, sessionId }: { prompt: string; userId?: string; sessionId?: string }) =>
+            createWorkflow(prompt, userId, sessionId),
         onSuccess: (data) => {
             // Invalidate workflow queries
             if (data.workflow_id) {
@@ -203,8 +203,8 @@ export function useCreateAgent() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        mutationFn: ({ workflowId, enableCitations, userId, hasKnowledgeBase }: { workflowId: string; enableCitations?: boolean; userId?: string; hasKnowledgeBase?: boolean }) =>
-            createAgentFromWorkflow(workflowId, enableCitations, userId, hasKnowledgeBase),
+        mutationFn: ({ workflowId, enableCitations, userId }: { workflowId: string; enableCitations?: boolean; userId?: string }) =>
+            createAgentFromWorkflow(workflowId, enableCitations, userId),
         onSuccess: (data) => {
             console.log("useCreateAgent: Agent created successfully", data);
             // Invalidate all agent list queries (for all users, since we don't know which user created it)

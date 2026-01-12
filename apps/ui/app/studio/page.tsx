@@ -4,7 +4,7 @@ import { useRef, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
 import { useRAGHistory } from "@/lib/hooks/use-rag-history";
-import { selectUser, selectUserId, selectIsSignedIn, selectIsLoaded } from "@/lib/store/selectors";
+import { selectUserId, selectIsSignedIn, selectIsLoaded } from "@/lib/store/selectors";
 import {
   selectIsMobile,
   selectIsTablet,
@@ -18,7 +18,6 @@ import {
   selectDocuments,
   selectUploadProgress,
   selectNotebookTitle,
-  selectIsUploading,
   selectSelectedTools,
   selectSelectedTool,
   selectSelectedSubagents,
@@ -31,7 +30,6 @@ import {
   selectConversationMessages,
   selectIsLoadingConversation,
   selectUserConversationRole,
-  selectShowUploadModal,
   selectPendingGeneration,
   selectIsInitialized,
 } from "@/lib/store/selectors/studioSelectors";
@@ -42,12 +40,10 @@ import {
   setStudioCollapsed,
   setSidebarMode,
   setSidebarWidth,
-  setStudioWidth,
   SidebarMode,
 } from "@/lib/store/slices/studioLayoutSlice";
 import {
   openModal,
-  closeModal,
 } from "@/lib/store/slices/studioModalsSlice";
 import {
   setDocuments,
@@ -60,7 +56,6 @@ import {
   setIsLoadingConversation,
 } from "@/lib/store/slices/studioSessionSlice";
 import {
-  setSelectedAgentId,
   setSelectedTool,
   setSelectedTools,
   setSelectedSubagents,
@@ -69,9 +64,8 @@ import {
   setSuggestedAgentConfig,
   setSuggestedTools,
 } from "@/lib/store/slices/studioAgentsSlice";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
-import * as Icons from "lucide-react";
 import Sidebar from "@/components/studio/Sidebar";
 import { UnifiedSidebar } from "@/components/studio/UnifiedSidebar";
 import ChatPanel from "@/components/studio/ChatPanel";
@@ -86,17 +80,16 @@ import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import { SelectedTool } from "@/components/studio/AgentBuilderExplorer";
 import { useMCPServers } from "@/lib/hooks/use-mcp";
 import { getNangoProviderKey, useNangoConnections } from "@/lib/hooks/use-nango-connections";
+import { useAvailableTools } from "@/lib/hooks/use-available-tools";
 import {
     listSessions,
     updateSessionTitle,
-    generateSessionId,
-    createSession,
     fetchDocuments,
 } from "@/lib/api/sessions";
 // Document operations are now handled by useStudioDocuments hook
 import { getRAGStats, uploadAgentFile } from "@/lib/api/rag";
-import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
-import { getAgentDetails, suggestTools } from "@/lib/api/agent-factory";
+// import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
+// import { getAgentDetails, suggestTools } from "@/lib/api/agent-factory";
 import { useStudioLayout } from "@/lib/hooks/use-studio-layout";
 import { useStudioDocuments } from "@/lib/hooks/use-studio-documents";
 import { useStudioAgents } from "@/lib/hooks/use-studio-agents";
@@ -106,23 +99,6 @@ import { createContentHandlers } from "@/lib/handlers/studio-content-handlers";
 import { setLiveTranscript } from "@/lib/store/slices/studioModalsSlice";
 import { setCurrentSessionId } from "@/lib/store/slices/studioSessionSlice";
 
-// Types for RAG integration
-interface Document {
-    id: string;
-    filename: string;
-    chunks: number;
-    uploadedAt: Date;
-    status: "processing" | "ready" | "error";
-}
-
-
-interface UploadProgress {
-    filename: string;
-    progress: number;
-    status: "uploading" | "processing" | "done" | "error";
-    error?: string;
-    chunks?: number;
-}
 
 
 // Inner component that uses WebSocket context
@@ -136,14 +112,15 @@ function KnowledgePageContent({
     const dispatch = useAppDispatch();
     const wsContext = useWebSocketContext();
     // Use Redux for user state - ensures each user has their own isolated UI
-    const user = useAppSelector(selectUser);
     const userId = useAppSelector(selectUserId);
     const isSignedIn = useAppSelector(selectIsSignedIn);
     const isLoaded = useAppSelector(selectIsLoaded);
     const router = useRouter();
-    const queryClient = useQueryClient();
     const { data: mcpServers = [] } = useMCPServers();
     const { data: nangoConnections = [] } = useNangoConnections();
+
+    // Fetch and cache available tools (MCP, custom, filesystem) in Redux
+    useAvailableTools();
 
     // Redux state - layout
     const isMobile = useAppSelector(selectIsMobile);
@@ -202,7 +179,7 @@ function KnowledgePageContent({
             }
 
             try {
-                const { getAgentDetails } = await import('@/lib/api/agent-factory');
+                const { getAgentDetails } = await import('@/lib/api/agent_factory');
                 const agentInfo = await getAgentDetails(selectedAgentId);
                 const metadata = agentInfo.metadata || {};
                 setAgentFileUploadConfig({
@@ -221,7 +198,6 @@ function KnowledgePageContent({
     const conversationMessages = useAppSelector(selectConversationMessages);
     const isLoadingConversation = useAppSelector(selectIsLoadingConversation);
     const userConversationRole = useAppSelector(selectUserConversationRole);
-    const showUploadModal = useAppSelector(selectShowUploadModal);
     const pendingGeneration = useAppSelector(selectPendingGeneration);
 
     // Meeting recording state - managed at page level so it persists when modal closes
@@ -243,8 +219,9 @@ function KnowledgePageContent({
         },
     });
 
+
     // RAG History hook for document and mind map history panels
-    const {
+    const { 
         showDocumentHistory,
         showMindMapHistory,
         toggleDocumentHistory,
@@ -253,13 +230,9 @@ function KnowledgePageContent({
         closeMindMapHistory,
     } = useRAGHistory();
 
-    // Agent document upload hook
-    const uploadAgentDocumentMutation = useUploadAgentDocument();
 
     // Use custom hooks
     const {
-        handleFileUpload,
-        handleTextUpload,
         handleDeleteDocument,
         handleClearAll,
         handleClearKnowledgeBase,
@@ -371,7 +344,6 @@ function KnowledgePageContent({
     // Content handlers
     const contentHandlers = createContentHandlers(dispatch);
     const handleItemClickFromStudio = contentHandlers.handleItemClickFromStudio;
-    const handleGenerateContent = contentHandlers.handleGenerateContent;
 
     // NOTE: All handlers (handleFileUpload, handleTextUpload, handleDeleteDocument, 
     // handleClearAll, handleClearKnowledgeBase, handleAgentSelect, handleAgentEdit, 
@@ -495,7 +467,6 @@ function KnowledgePageContent({
         }
     };
 
-
     if (!isLoaded || !isSignedIn) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-gray-50">
@@ -540,8 +511,12 @@ function KnowledgePageContent({
                     if (userId) {
                         try {
                             console.log(`[Studio] 🔍 Verifying access for conversation: ${conversationId}, userId: ${userId}`);
+                            const accessCheckHeaders: Record<string, string> = {};
+                            if (userId) {
+                                accessCheckHeaders["X-User-Id"] = userId;
+                            }
                             const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
-                                headers: { "X-User-Id": userId }
+                                headers: accessCheckHeaders
                             });
 
                             console.log(`[Studio] Access check response status: ${accessCheck.status}`);
@@ -596,7 +571,7 @@ function KnowledgePageContent({
                 )}
 
                 {/* Left Section - Sidebar + Chat (when visible) */}
-                <div className={`flex-1 flex flex-col md:flex-row overflow-hidden min-w-0 ${isMobile && showMobileSidebar ? 'pointer-events-none' : ''}`}>
+                <div className={`flex-1 flex gap-0.5 flex-col md:flex-row overflow-hidden min-w-0 ${isMobile && showMobileSidebar ? 'pointer-events-none' : ''}`}>
                     {/* Sidebar Section */}
                     {sidebarMode === "create-agent" || sidebarMode === "agents" ? (
                         // In create-agent/agents mode, sidebar takes 100% of parent width (flex: 1)
@@ -647,6 +622,7 @@ function KnowledgePageContent({
                                         // User can manually switch to agents mode when done
                                         // setSidebarMode("agents");
                                     }}
+                                    onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
                                     onToolsChange={setSelectedTools}
                                     selectedTool={selectedTool}
@@ -655,16 +631,213 @@ function KnowledgePageContent({
                                     selectedSubagents={selectedSubagents}
                                     onSubagentsChange={setSelectedSubagents}
                                     chatMessages={chatMessages}
-                                    // onNewChat={handleNewChat}
-                                    // refreshTrigger={refreshSidebarTrigger}
-                                    onSendChatMessage={handleSendChatMessage}
+                                    onSendChatMessage={async (message: string) => {
+                                        // Add user message
+                                        const userMessage = {
+                                            id: Date.now().toString(),
+                                            role: "user" as const,
+                                            content: message,
+                                            timestamp: new Date(),
+                                        };
+                                        dispatch(setChatMessages([...chatMessages, userMessage]));
+                                        dispatch(setIsProcessingChat(true));
+                                        
+                                        try {
+                                            // Call backend API to get suggestions
+                                            // Backend will fetch conversation history from DB using session_id
+                                            const { suggestTools } = await import('@/lib/api/agent_factory');
+                                            const response = await suggestTools(
+                                                {
+                                                    description: message,
+                                                    session_id: currentSessionId || undefined,
+                                                },
+                                                userId || "user-123"
+                                            );
+
+                                            // Check if this is a clarification request
+                                            // Use type assertion since TypeScript might not have the latest type
+                                            const responseAny = response as any;
+                                            const needsClarification = responseAny.needs_clarification;
+                                            const questions = responseAny.questions;
+                                            
+                                            // Log the response structure
+                                            console.log("🔧 [AgentBuilder] API Response Structure:", {
+                                                response: response,
+                                                suggested_tools_count: response.suggested_tools?.length || 0,
+                                                suggested_tools: response.suggested_tools,
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                needs_clarification: needsClarification,
+                                                questions: questions,
+                                            });
+
+                                            if (needsClarification && questions && questions.length > 0) {
+                                                console.log("🔍 [AgentBuilder] Detected clarification request:", {
+                                                    needs_clarification: needsClarification,
+                                                    questions: questions,
+                                                    message: response.message,
+                                                });
+                                                
+                                                // Add assistant message with clarification questions
+                                                // Include the user message we just added
+                                                const clarificationMessage = {
+                                                    id: (Date.now() + 1).toString(),
+                                                    role: "assistant" as const,
+                                                    content: response.message || "I need more information to suggest the right tools for your agent.",
+                                                    timestamp: new Date(),
+                                                    needsClarification: true,
+                                                    clarificationQuestions: questions,
+                                                };
+                                                
+                                                // Update chat messages: include user message + clarification message
+                                                dispatch(setChatMessages([...chatMessages, userMessage, clarificationMessage]));
+                                                dispatch(setIsProcessingChat(false));
+                                                return; // Exit early, don't process tools
+                                            }
+
+                                            // Convert suggested tools to SelectedTool format
+                                            // Enrich with OAuth requirement from server metadata
+                                            const suggestedToolsList: SelectedTool[] = response.suggested_tools.map((tool: any) => {
+                                                // Find the server metadata to check if it requires OAuth
+                                                const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+
+                                                // Get OAuth provider key from server name
+                                                const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+
+                                                // Check actual connection status
+                                                const providerKey = getNangoProviderKey(tool.server);
+                                                const isConnected = providerKey ? nangoConnections.some(
+                                                    (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                ) : false;
+
+                                                return {
+                                                    server: tool.server,
+                                                    toolName: tool.toolName,
+                                                    description: tool.description,
+                                                    inputSchema: tool.inputSchema,
+                                                    requiresOAuth: requiresOAuth,
+                                                    oauthProvider: oauthProvider,
+                                                    connected: isConnected,
+                                                };
+                                            });
+
+                                            // Convert suggested sub-agents to SelectedSubagent format
+                                            const suggestedSubagentsList: Array<{
+                                                id: string;
+                                                name: string;
+                                                description: string;
+                                                system_prompt: string;
+                                                tools: SelectedTool[];
+                                            }> = (response.suggested_subagents || []).map((subagent: any, index: number) => {
+                                                // Convert sub-agent tools to SelectedTool format
+                                                const subagentTools: SelectedTool[] = subagent.tools.map((tool: any) => {
+                                                    const serverMetadata = mcpServers.find(s => s.name === tool.server);
+                                                    const requiresOAuth = serverMetadata?.metadata?.requires_auth || tool.requiresOAuth || false;
+                                                    const oauthProvider = getNangoProviderKey(tool.server) || tool.oauthProvider;
+                                                    const providerKey = getNangoProviderKey(tool.server);
+                                                    const isConnected = providerKey ? nangoConnections.some(
+                                                        (c) => c.provider === providerKey || c.provider_config_key === providerKey
+                                                    ) : false;
+
+                                                    return {
+                                                        server: tool.server,
+                                                        toolName: tool.toolName,
+                                                        description: tool.description,
+                                                        inputSchema: tool.inputSchema,
+                                                        requiresOAuth: requiresOAuth,
+                                                        oauthProvider: oauthProvider,
+                                                        connected: isConnected,
+                                                    };
+                                                });
+
+                                                return {
+                                                    id: `suggested-subagent-${index}`,
+                                                    name: subagent.name,
+                                                    description: subagent.description,
+                                                    system_prompt: subagent.system_prompt,
+                                                    tools: subagentTools,
+                                                };
+                                            });
+
+                                            console.log("🔧 [AgentBuilder] Converted Suggested Tools:", {
+                                                count: suggestedToolsList.length,
+                                                tools: suggestedToolsList.map(t => ({
+                                                    server: t.server,
+                                                    toolName: t.toolName,
+                                                    connected: t.connected,
+                                                })),
+                                            });
+
+                                            console.log("🔧 [AgentBuilder] Converted Suggested Sub-agents:", {
+                                                count: suggestedSubagentsList.length,
+                                                subagents: suggestedSubagentsList.map(sa => ({
+                                                    name: sa.name,
+                                                    toolsCount: sa.tools.length,
+                                                    tools: sa.tools.map(t => `${t.server}:${t.toolName}`),
+                                                })),
+                                            });
+
+                                            // Update suggested agent config
+                                            console.log("🔍 [Page] Setting suggestedAgentConfig:", {
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            });
+                                            dispatch(setSuggestedAgentConfig({
+                                                agent_name: response.agent_name,
+                                                agent_description: response.agent_description,
+                                                system_prompt: response.system_prompt,
+                                            }));
+
+                                            // Update suggested tools
+                                            dispatch(setSuggestedTools(suggestedToolsList));
+                                            // Also add to selected tools (only if no sub-agents, or if main agent has tools)
+                                            // If sub-agents exist, we might want to keep main tools separate
+                                            if (suggestedToolsList.length > 0) {
+                                                dispatch(setSelectedTools(suggestedToolsList));
+                                            }
+
+                                            // Update suggested sub-agents
+                                            if (suggestedSubagentsList.length > 0) {
+                                                dispatch(setSelectedSubagents(suggestedSubagentsList));
+                                            }
+
+                                            // Add assistant message
+                                            const assistantMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: response.message,
+                                                timestamp: new Date(),
+                                                suggestedTools: suggestedToolsList,
+                                            };
+                                            // Include the user message we just added
+                                            dispatch(setChatMessages([...chatMessages, userMessage, assistantMessage]));
+                                        } catch (error) {
+                                            console.error("Failed to get suggestions:", error);
+                                            const errorMessage = {
+                                                id: (Date.now() + 1).toString(),
+                                                role: "assistant" as const,
+                                                content: "Sorry, I couldn't generate suggestions. Please try again.",
+                                                timestamp: new Date(),
+                                            };
+                                            // Include the user message we just added
+                                            dispatch(setChatMessages([...chatMessages, userMessage, errorMessage]));
+                                        } finally {
+                                            dispatch(setIsProcessingChat(false));
+                                        }
+                                    }}
                                     isProcessingChat={isProcessingChat}
                                     onConversationSelect={async (sessionId: string) => {
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (userId) {
                                             try {
+                                                const accessCheckHeaders: Record<string, string> = {};
+                                                if (userId) {
+                                                    accessCheckHeaders["X-User-Id"] = userId;
+                                                }
                                                 const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
-                                                    headers: { "X-User-Id": userId }
+                                                    headers: accessCheckHeaders
                                                 });
                                                 if (accessCheck.ok) {
                                                     dispatch(setConversationMessages([]));
@@ -698,6 +871,17 @@ function KnowledgePageContent({
                                 ease: [0.4, 0, 0.2, 1], // Custom easing for smooth animation
                             }}
                             className={`shrink-0 flex items-stretch ${isMobile ? (showMobileSidebar ? 'fixed inset-y-0 left-0 z-50 w-full md:relative md:z-auto pointer-events-auto' : 'hidden') : ''}`}
+                            style={(() => {
+                                if (isMobile || isSidebarCollapsed || sidebarMode !== "sources") {
+                                    return {};
+                                }
+                                // Only apply max-width constraint in sources mode
+                                const containerWidth = containerRef.current?.clientWidth || 1200;
+                                const maxWidth = Math.min(500, Math.floor(containerWidth * 0.5)); // Max 500px or 50% of container
+                                return {
+                                    maxWidth: `${maxWidth}px`,
+                                };
+                            })()}
                         >
                             <div className="flex-1 flex overflow-hidden">
                                 <UnifiedSidebar
@@ -709,7 +893,6 @@ function KnowledgePageContent({
                                             dispatch(setSidebarCollapsed(!isSidebarCollapsed));
                                         }
                                     }}
-                                    userId={userId || ""}
                                     sources={sourcesForSidebar}
                                     isUploading={isUploading}
                                     uploadProgress={uploadProgress}
@@ -718,6 +901,18 @@ function KnowledgePageContent({
                                     onClearAll={handleClearAll}
                                     onClearKnowledgeBase={handleClearKnowledgeBase}
                                     stats={stats}
+                                    mode={sidebarMode}
+                                    onModeChange={(x:SidebarMode) => {
+                                        dispatch(setSidebarMode(x)
+                                    )}}
+                                    userId={userId || "user-123"}
+                                    onAgentCreated={(agentId) => {
+                                        alert(`Agent created: ${agentId}`);
+                                        console.log("Agent created:", agentId);
+                                        // Optionally switch back to sources mode or show agent details
+                                        // setSidebarMode("sources");
+                                    }}
+                                    onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
                                     onToolsChange={(tools) => dispatch(setSelectedTools(tools))}
                                     selectedTool={selectedTool}
@@ -725,9 +920,7 @@ function KnowledgePageContent({
                                     suggestedTools={suggestedTools}
                                     selectedSubagents={selectedSubagents}
                                     onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
-                                    onAgentCreated={(agentId) => console.log('Agent created:', agentId)}
                                     selectedAgentId={selectedAgentId}
-                                    onAgentSelect={handleAgentSelect}
                                     onAgentEdit={handleAgentEdit}
                                     onAgentDelete={handleAgentDelete}
                                     selectedAction={selectedStudioAction as any}
@@ -746,8 +939,6 @@ function KnowledgePageContent({
                                     startResizingSidebar(e);
                                 }}
                             />
-                            {/* Debug indicator - remove after testing */}
-                            <div className="absolute top-0 left-0 w-full h-4 bg-red-500/20" title="Resize handle" />
                         </div>
                     )}
 
@@ -940,6 +1131,7 @@ function KnowledgePageContent({
                             selectedTool={selectedTool}
                             selectedTools={selectedTools}
                             selectedSubagents={selectedSubagents}
+                            onSubagentsChange={setSelectedSubagents}
                             onToolSelect={setSelectedTool}
                             suggestedAgentConfig={suggestedAgentConfig}
                             onAgentCreated={(agentId) => {
@@ -974,7 +1166,7 @@ function KnowledgePageContent({
             <ModalsContainer 
                 onQuery={handleQuery}
                 currentSessionId={currentSessionId}
-                currentUserId={userId}
+                currentUserId={userId || undefined}
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
@@ -995,8 +1187,12 @@ function KnowledgePageContent({
                         console.log("[Studio] Session updated, reloading messages and documents");
                         // Reload session messages
                         try {
+                            const headers: Record<string, string> = {};
+                            if (userId) {
+                                headers["X-User-Id"] = userId;
+                            }
                             const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
-                                headers: { "X-User-Id": userId || "" }
+                                headers
                             });
                             if (res.ok) {
                                 const data = await res.json();
@@ -1025,7 +1221,7 @@ function KnowledgePageContent({
                                 id: doc.document_id,
                                 filename: doc.filename,
                                 chunks: doc.chunks_count || 0,
-                                uploadedAt: new Date(doc.created_at || Date.now()),
+                                uploadedAt: new Date(doc.created_at || Date.now()).toDateString(),
                                 status: doc.status as "processing" | "ready" | "error",
                             }))));
                         } catch (error) {

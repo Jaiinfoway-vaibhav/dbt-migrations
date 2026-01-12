@@ -3,7 +3,7 @@
  * Allows setting, getting, and removing OAuth connection mappings for agents.
  */
 
-import { agentFactoryClient } from "./agent-factory";
+import { agentFactoryClient } from "./agent_factory";
 
 export interface AgentConnection {
     mcp_server_name: string;

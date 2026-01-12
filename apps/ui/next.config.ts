@@ -2,8 +2,7 @@ import { withSentryConfig } from "@sentry/nextjs";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  output: "standalone",
-  // Enable for Docker deployment
+  // Normal build (standalone removed for standard Next.js build)
   experimental: {
     // Optimize for production
   },

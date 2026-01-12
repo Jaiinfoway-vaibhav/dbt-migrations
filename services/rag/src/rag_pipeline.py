@@ -1369,6 +1369,12 @@ class IntelliBooksPipeline:
         # Use agent-specific vector store if agent_id is provided
         vector_store = self._get_vector_store_for_agent(agent_id)
         
+        # Log which collection documents are being added to
+        if agent_id:
+            logger.info(f"📦 Adding {len(chunks)} chunks to agent-specific collection for agent_id: {agent_id}")
+        else:
+            logger.info(f"📦 Adding {len(chunks)} chunks to default collection (no agent_id)")
+        
         # Add to vector store
         await vector_store.add_documents(chunks)
 
@@ -1494,7 +1500,17 @@ class IntelliBooksPipeline:
         vector_store = self._get_vector_store_for_agent(agent_id)
         
         # Search for relevant documents
+        # Note: When agent_id is provided, we use agent-specific collection (already isolated)
+        # When agent_id is None, we use default collection and filter results after retrieval
         search_results = await vector_store.search(query, top_k, filters)
+        
+        # When no agent_id is provided (main smart chat), filter out agent-specific documents
+        # This ensures main smart chat only sees session-based documents, not agent-specific ones
+        if agent_id is None:
+            search_results = [
+                result for result in search_results
+                if not result.metadata.get("agent_id")  # Exclude documents with agent_id in metadata
+            ]
 
         if not search_results:
             return RAGResponse(
@@ -1604,11 +1620,37 @@ Answer:"""),
             query: The search query
             top_k: Number of results to return
             filters: Optional metadata filters
-            agent_id: Optional agent ID for isolated collection
+            agent_id: Optional agent ID for isolated collection. 
+                     If None, filters OUT documents with agent_id in metadata (main smart chat isolation)
         """
         # Use agent-specific vector store if agent_id is provided
         vector_store = self._get_vector_store_for_agent(agent_id)
-        return await vector_store.search(query, top_k, filters)
+        
+        # Log which collection is being searched
+        if agent_id:
+            logger.info(f"🔍 [search] Searching agent-specific collection for agent_id: {agent_id}, query: '{query[:50]}...'")
+        else:
+            logger.info(f"🔍 [search] Searching default collection (no agent_id), query: '{query[:50]}...'")
+        
+        # Search for relevant documents
+        # Note: When agent_id is provided, we use agent-specific collection (already isolated)
+        # When agent_id is None, we use default collection and filter results after retrieval
+        search_results = await vector_store.search(query, top_k, filters)
+        
+        # When no agent_id is provided (main smart chat), filter out agent-specific documents
+        # This ensures main smart chat only sees session-based documents, not agent-specific ones
+        if agent_id is None:
+            original_count = len(search_results)
+            search_results = [
+                result for result in search_results
+                if not result.metadata.get("agent_id")  # Exclude documents with agent_id in metadata
+            ]
+            filtered_count = original_count - len(search_results)
+            if filtered_count > 0:
+                logger.info(f"🚫 [search] Filtered out {filtered_count} agent-specific documents from main smart chat results")
+        
+        logger.info(f"✅ [search] Found {len(search_results)} results after filtering")
+        return search_results
 
     async def delete_document(self, document_id: str) -> bool:
         """Delete a document from the knowledge base."""

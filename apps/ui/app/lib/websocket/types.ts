@@ -49,6 +49,13 @@ export interface WebSocketMessage {
   status?: string;
   intent?: string;
   description?: string;
+  // Approval request fields
+  approval_id?: string;
+  agent_id?: string;
+  tool_name?: string;
+  tool_arguments?: Record<string, any>;
+  expires_at?: string;
+  timeout_seconds?: number;
 }
 
 export interface WebSocketConfig {

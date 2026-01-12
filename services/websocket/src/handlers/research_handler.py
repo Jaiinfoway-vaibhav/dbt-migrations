@@ -115,7 +115,7 @@ async def process_research_message(message: ChatMessage, research_params: Option
                     import sys
                     import os
                     
-                    # Get agent-factory URL
+                    # Get agent_factory URL
                     agent_factory_url = os.getenv("AGENT_FACTORY_URL", "http://localhost:8003")
                     
                     async with httpx.AsyncClient(timeout=10.0) as client:

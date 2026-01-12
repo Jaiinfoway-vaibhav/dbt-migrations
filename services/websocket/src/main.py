@@ -42,7 +42,6 @@ from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
 from .models.routes import transcription, meetings, conversations, notifications, users, sessions_sharing
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -301,10 +300,18 @@ async def create_session(request: CreateSessionRequest):
 
 
 @app.get("/api/sessions/{session_id}")
-async def get_session(session_id: str, include_messages: bool = False):
+async def get_session(
+    session_id: str,
+    include_messages: bool = False,
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
     """Get session details with optional message history."""
     if not session_repo:
         raise HTTPException(status_code=503, detail="Session persistence not enabled")
+    
+    # Require user_id for security
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
 
     session = await session_repo.get_by_session_id(session_id)
     if not session:
@@ -376,6 +383,123 @@ async def update_session(session_id: str, request: UpdateSessionRequest):
         raise HTTPException(status_code=404, detail="Session not found")
 
     return {"success": True, "session_id": session_id, "title": request.title}
+
+
+# ============================================
+# Human-in-the-Loop (HIL) Approval Endpoints
+# ============================================
+
+@app.post("/api/approvals/{approval_id}/approve")
+async def approve_action(
+    approval_id: str,
+    reason: Optional[str] = Body(None, embed=True),
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
+    """Approve a pending action."""
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
+    from .handlers.approval_handler import handle_approval_response
+    from agent_factory.src.hil_store import get_approval
+    
+    # Get approval to check session_id
+    approval = await get_approval(approval_id)
+    if not approval:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    
+    session_id = approval["session_id"]
+    
+    success = await handle_approval_response(
+        approval_id=approval_id,
+        decision="approved",
+        user_id=user_id,
+        session_id=session_id,
+        reason=reason,
+    )
+    
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to approve action")
+    
+    return {"status": "approved", "approval_id": approval_id}
+
+
+@app.post("/api/approvals/{approval_id}/reject")
+async def reject_action(
+    approval_id: str,
+    reason: Optional[str] = Body(None, embed=True),
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
+    """Reject a pending action."""
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
+    from .handlers.approval_handler import handle_approval_response
+    from agent_factory.src.hil_store import get_approval
+    
+    approval = await get_approval(approval_id)
+    if not approval:
+        raise HTTPException(status_code=404, detail="Approval not found")
+    
+    session_id = approval["session_id"]
+    
+    success = await handle_approval_response(
+        approval_id=approval_id,
+        decision="rejected",
+        user_id=user_id,
+        session_id=session_id,
+        reason=reason,
+    )
+    
+    if not success:
+        raise HTTPException(status_code=400, detail="Failed to reject action")
+    
+    return {"status": "rejected", "approval_id": approval_id}
+
+
+@app.get("/api/approvals/pending")
+async def list_pending_approvals(
+    session_id: Optional[str] = None,
+    agent_id: Optional[str] = None,
+    user_id: Optional[str] = Header(None, alias="X-User-Id"),
+):
+    """List pending approvals, optionally filtered by session_id or agent_id."""
+    if not user_id:
+        raise HTTPException(status_code=401, detail="User ID required")
+    
+    from agent_factory.src.hil_store import get_pending_approvals
+    
+    approvals = await get_pending_approvals(
+        agent_id=agent_id,
+        session_id=session_id,
+        user_id=user_id,
+    )
+    
+    return {"approvals": approvals}
+
+
+@app.post("/api/approvals/{approval_id}/notify")
+async def notify_approval_request(
+    approval_id: str,
+    request_data: dict = Body(...),
+):
+    """
+    Internal endpoint called by agent factory to notify WebSocket service about approval request.
+    This sends the approval request to the UI via WebSocket.
+    """
+    from .handlers.approval_handler import handle_approval_request
+    
+    await handle_approval_request(
+        approval_id=approval_id,
+        agent_id=request_data.get("agent_id"),
+        user_id=request_data.get("user_id"),
+        session_id=request_data.get("session_id"),
+        tool_name=request_data.get("tool_name"),
+        tool_arguments=request_data.get("tool_arguments", {}),
+        timeout_seconds=request_data.get("timeout_seconds", 300),
+        metadata=request_data.get("metadata"),
+    )
+    
+    return {"status": "notified", "approval_id": approval_id}
 
 
 @app.delete("/api/sessions/{session_id}")
@@ -771,6 +895,24 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                         exclude=websocket,
                     )
                     logger.info(f"📤 Broadcasted assistant response to other users in session {session_id}")
+            elif message_type == "approval_response":
+                # Handle approval decision from user
+                from .handlers.approval_handler import handle_approval_response
+                approval_id = message_data.get("approval_id")
+                decision = message_data.get("decision")  # "approved" or "rejected"
+                reason = message_data.get("reason")
+                
+                if approval_id and decision:
+                    await handle_approval_response(
+                        approval_id=approval_id,
+                        decision=decision,
+                        user_id=user_id or "unknown",
+                        session_id=session_id,
+                        reason=reason,
+                    )
+                    logger.info(f"✅ Processed approval response: {approval_id} -> {decision}")
+                else:
+                    logger.warning(f"Invalid approval response: missing approval_id or decision")
             else:
                 logger.warning(f"Unknown message type: {message_type}")
                 

@@ -6,7 +6,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AgentListPanel from '../../app/components/studio/AgentListPanel';
-import type { AgentInfo } from '../../app/lib/api/agent-factory';
+import type { AgentInfo } from '../../app/lib/api/agent_factory';
 
 // Mock the hooks
 jest.mock('../../app/lib/hooks/use-agents', () => ({

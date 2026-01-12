@@ -14,11 +14,13 @@ import {
   Loader2,
   Bot,
   X,
+  Edit2,
 } from "lucide-react";
 import { useMCPServers, useMCPTools } from "@/lib/hooks/use-mcp";
 import { useMCPConnectionsStatus, getNangoProviderKey } from "@/lib/hooks/use-nango-connections";
 import { MCPServer, MCPTool } from "@/lib/api/mcp-gateway";
 import MCPServerBrowser from "./MCPServerBrowser";
+import SubagentConfigurationModal from "./components/SubagentConfigurationModal";
 
 export interface SelectedTool {
   server: string;
@@ -71,55 +73,19 @@ export default function AgentBuilderExplorer({
   const [searchQuery, setSearchQuery] = useState("");
   const [showServerBrowser, setShowServerBrowser] = useState(false);
   const [browserTargetFolder, setBrowserTargetFolder] = useState<"tools" | "subagents" | null>(null);
-  // Use ref to ensure we always have the latest browserTargetFolder in callbacks
+  const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
+  const [showSubagentModal, setShowSubagentModal] = useState(false);
   const browserTargetFolderRef = useRef<"tools" | "subagents" | null>(null);
   
-  // Keep ref in sync with state
   useEffect(() => {
     browserTargetFolderRef.current = browserTargetFolder;
-    console.log("🔍 [Explorer] browserTargetFolder state updated:", browserTargetFolder);
   }, [browserTargetFolder]);
-
-  // Log props on mount/update to debug
-  useEffect(() => {
-    console.log("🔍 [Explorer] Component props updated:", {
-      hasOnSubagentsChange: !!onSubagentsChange,
-      onSubagentsChangeType: typeof onSubagentsChange,
-      selectedSubagentsCount: selectedSubagents.length,
-      selectedToolsCount: selectedTools.length,
-      browserTargetFolder,
-    });
-  }, [onSubagentsChange, selectedSubagents, selectedTools, browserTargetFolder]);
 
   const { data: servers = [], isLoading: serversLoading } = useMCPServers();
   const { data: allTools = [], isLoading: toolsLoading } = useMCPTools();
 
-  // Log the structure of suggested tools for debugging
-  useEffect(() => {
-    if (suggestedTools.length > 0) {
-      console.log("🔧 [AgentBuilderExplorer] Suggested Tools Structure:", {
-        count: suggestedTools.length,
-        tools: suggestedTools.map(t => ({
-          server: t.server,
-          toolName: t.toolName,
-          description: t.description,
-          requiresOAuth: t.requiresOAuth,
-          connected: t.connected,
-        })),
-        groupedByServer: suggestedTools.reduce((acc, tool) => {
-          if (!acc[tool.server]) acc[tool.server] = [];
-          acc[tool.server].push(tool.toolName);
-          return acc;
-        }, {} as Record<string, string[]>),
-      });
-    }
-  }, [suggestedTools]);
-
   // Combine suggested tools and selected tools, but exclude tools that are in subagents
-  // The explorer will show selectedTools (which includes both suggested and manually added)
-  // but NOT tools that belong to subagents
   const allToolsToShow = useMemo(() => {
-    // Get all tools that are in subagents (to exclude them from Tools folder)
     const toolsInSubagents = new Set<string>();
     selectedSubagents.forEach(sa => {
       sa.tools.forEach(tool => {
@@ -127,49 +93,21 @@ export default function AgentBuilderExplorer({
       });
     });
 
-    console.log("🔍 [allToolsToShow] Computing tools to show:", {
-      selectedToolsCount: selectedTools.length,
-      selectedTools: selectedTools.map(t => `${t.server}-${t.toolName}`),
-      suggestedToolsCount: suggestedTools.length,
-      suggestedTools: suggestedTools.map(t => `${t.server}-${t.toolName}`),
-      selectedSubagentsCount: selectedSubagents.length,
-      toolsInSubagents: Array.from(toolsInSubagents),
-      subagentsDetails: selectedSubagents.map(sa => ({
-        id: sa.id,
-        name: sa.name,
-        tools: sa.tools.map(t => `${t.server}-${t.toolName}`),
-      })),
-    });
-
-    // Start with selected tools (includes manually added)
     const toolMap = new Map<string, SelectedTool>();
     selectedTools.forEach(tool => {
       const key = `${tool.server}-${tool.toolName}`;
-      // Only include if not in a subagent
       if (!toolsInSubagents.has(key)) {
         toolMap.set(key, tool);
-        console.log(`✅ [allToolsToShow] Including tool in Tools folder: ${key}`);
-      } else {
-        console.log(`❌ [allToolsToShow] Excluding tool (in subagent): ${key}`);
       }
     });
-    // Add suggested tools that aren't already in selectedTools and not in subagents
     suggestedTools.forEach(tool => {
       const key = `${tool.server}-${tool.toolName}`;
       if (!toolMap.has(key) && !toolsInSubagents.has(key)) {
         toolMap.set(key, tool);
-        console.log(`✅ [allToolsToShow] Including suggested tool: ${key}`);
-      } else {
-        console.log(`❌ [allToolsToShow] Excluding suggested tool: ${key} (already in map: ${toolMap.has(key)}, in subagent: ${toolsInSubagents.has(key)})`);
       }
     });
     
-    const result = Array.from(toolMap.values());
-    console.log("🔍 [allToolsToShow] Final result:", {
-      count: result.length,
-      tools: result.map(t => `${t.server}-${t.toolName}`),
-    });
-    return result;
+    return Array.from(toolMap.values());
   }, [selectedTools, suggestedTools, selectedSubagents]);
 
   // Get connection status for all servers
@@ -216,7 +154,6 @@ export default function AgentBuilderExplorer({
             children: [],
           };
 
-          // Add tools directly under system folder
           tools.forEach((tool) => {
             systemFolder.children!.push({
               id: `tool-system-${tool.toolName}`,
@@ -227,20 +164,11 @@ export default function AgentBuilderExplorer({
             });
           });
 
-          console.log(`🔧 [AgentBuilderExplorer] Created System Tools folder with ${tools.length} tools:`, {
-            folderId: systemFolderId,
-            toolCount: tools.length,
-            toolNames: tools.map(t => t.toolName),
-            childrenCount: systemFolder.children!.length,
-          });
-
           toolsFolder.children!.push(systemFolder);
           return;
         }
 
-        // For MCP servers, require a matching server
         if (!server) {
-          console.warn(`Server ${serverName} not found in MCP servers list`);
           return;
         }
 
@@ -330,37 +258,6 @@ export default function AgentBuilderExplorer({
 
       return filterItems(items);
     }
-
-    // Log the final explorer structure for debugging
-    const toolsFolderItem = items.find(i => i.id === "tools");
-    const subagentsFolderItem = items.find(i => i.id === "subagents");
-    console.log("🔧 [AgentBuilderExplorer] Explorer Items Structure:", {
-      totalItems: items.length,
-      toolsFolder: toolsFolderItem ? {
-        id: "tools",
-        label: toolsFolderItem.label,
-        childrenCount: toolsFolderItem.children?.length || 0,
-        children: toolsFolderItem.children?.map(c => ({
-          id: c.id,
-          type: c.type,
-          label: c.label,
-          childrenCount: c.children?.length || 0,
-          toolNames: c.type === "server" ? c.children?.map(t => t.label) : undefined,
-        })),
-      } : null,
-      subagentsFolder: subagentsFolderItem ? {
-        id: "subagents",
-        label: subagentsFolderItem.label,
-        childrenCount: subagentsFolderItem.children?.length || 0,
-        children: subagentsFolderItem.children?.map(c => ({
-          id: c.id,
-          type: c.type,
-          label: c.label,
-          childrenCount: c.children?.length || 0,
-          toolNames: c.type === "subagent" ? c.children?.map(t => t.label) : undefined,
-        })),
-      } : null,
-    });
 
     return items;
   }, [servers, allTools, expandedFolders, searchQuery, selectedTools, connectionsStatus, suggestedTools, allToolsToShow, selectedSubagents]);
@@ -487,12 +384,17 @@ export default function AgentBuilderExplorer({
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    const targetFolder = item.id as "tools" | "subagents";
-                    console.log(`🔍 [Explorer] + button clicked on folder: ${targetFolder} (${item.label})`);
-                    console.log(`🔍 [Explorer] Setting browserTargetFolder to: ${targetFolder}, onSubagentsChange exists: ${!!onSubagentsChange}`);
-                    setBrowserTargetFolder(targetFolder);
-                    browserTargetFolderRef.current = targetFolder;
-                    setShowServerBrowser(true);
+                    if (isSubagentsFolder) {
+                      // Open subagent configuration modal for creating new subagent
+                      setEditingSubagent(null);
+                      setShowSubagentModal(true);
+                    } else {
+                      // Open MCP server browser for tools
+                      const targetFolder = item.id as "tools" | "subagents";
+                      setBrowserTargetFolder(targetFolder);
+                      browserTargetFolderRef.current = targetFolder;
+                      setShowServerBrowser(true);
+                    }
                   }}
                   className="opacity-0 group-hover:opacity-100 p-1 hover:bg-gray-200 rounded transition-opacity"
                   title={`Add to ${item.label}`}
@@ -571,9 +473,7 @@ export default function AgentBuilderExplorer({
         toolName = toolData.name;
       }
 
-      // For system tools, we don't need a server object
       if (!isSystemTool && !server) {
-        console.warn(`Tool ${toolName} has no matching server, skipping render`);
         return null;
       }
 
@@ -719,16 +619,28 @@ export default function AgentBuilderExplorer({
                 <span className="text-xs text-gray-400">{item.children.length}</span>
               )}
               {onSubagentsChange && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSubagentsChange(selectedSubagents.filter(sa => sa.id !== subagent.id));
-                  }}
-                  className="opacity-0 group-hover:opacity-100 p-1 hover:bg-red-100 rounded transition-opacity"
-                  title="Remove subagent"
-                >
-                  <X size={12} className="text-red-600" />
-                </button>
+                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setEditingSubagent(subagent);
+                    }}
+                    className="p-1 hover:bg-blue-100 rounded transition-colors"
+                    title="Edit subagent"
+                  >
+                    <Edit2 size={12} className="text-blue-600" />
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSubagentsChange(selectedSubagents.filter(sa => sa.id !== subagent.id));
+                    }}
+                    className="p-1 hover:bg-red-100 rounded transition-colors"
+                    title="Remove subagent"
+                  >
+                    <X size={12} className="text-red-600" />
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -785,62 +697,28 @@ export default function AgentBuilderExplorer({
         <MCPServerBrowser
           isOpen={showServerBrowser}
           onClose={() => {
-            console.log("🔍 [Explorer] MCPServerBrowser closed, resetting browserTargetFolder");
             setShowServerBrowser(false);
             setBrowserTargetFolder(null);
           }}
           selectedTools={browserTargetFolder === "subagents" ? [] : selectedTools}
           selectedSubagents={selectedSubagents}
           onToolsChange={(newTools) => {
-            // Use ref to get the latest value (avoid closure issues)
-            const currentTargetFolder = browserTargetFolderRef.current;
-            console.log("🔍 [Explorer] MCPServerBrowser onToolsChange called:", {
-              browserTargetFolderState: browserTargetFolder,
-              browserTargetFolderRef: currentTargetFolder,
-              browserTargetFolderType: typeof browserTargetFolder,
-              browserTargetFolderEqualsSubagents: browserTargetFolder === "subagents",
-              refEqualsSubagents: currentTargetFolder === "subagents",
-              onSubagentsChangeExists: !!onSubagentsChange,
-              onSubagentsChangeType: typeof onSubagentsChange,
-              conditionCheckState: browserTargetFolder === "subagents" && onSubagentsChange,
-              conditionCheckRef: currentTargetFolder === "subagents" && onSubagentsChange,
-              newToolsCount: newTools.length,
-              newTools: newTools.map(t => `${t.server}-${t.toolName}`),
-              currentSelectedToolsCount: selectedTools.length,
-              currentSelectedTools: selectedTools.map(t => `${t.server}-${t.toolName}`),
-              currentSelectedSubagentsCount: selectedSubagents.length,
-            });
-
-            // Use ref value for condition check to avoid closure issues
-            const targetFolder = currentTargetFolder || browserTargetFolder;
+            const currentTargetFolder = browserTargetFolderRef.current || browserTargetFolder;
             
-            if (targetFolder === "tools") {
-              console.log("✅ [Explorer] Adding tools to Tools folder");
-              // Add to tools
+            if (currentTargetFolder === "tools") {
               onToolsChange(newTools);
               setExpandedFolders(prev => new Set([...prev, "tools"]));
-            } else if (targetFolder === "subagents" && onSubagentsChange) {
-              console.log("🔍 [Explorer] Processing subagents addition");
-              // Create a new subagent with the selected tools
-              // Find tools that are newly selected (not already in any subagent)
+            } else if (currentTargetFolder === "subagents" && onSubagentsChange) {
               const allExistingTools = new Set<string>();
               selectedSubagents.forEach(sa => {
                 sa.tools.forEach(t => allExistingTools.add(`${t.server}-${t.toolName}`));
               });
 
-              console.log("🔍 [Explorer] Existing tools in subagents:", Array.from(allExistingTools));
-
               const newlyAddedTools = newTools.filter(
                 (tool) => !allExistingTools.has(`${tool.server}-${tool.toolName}`)
               );
               
-              console.log("🔍 [Explorer] Newly added tools for subagents:", {
-                count: newlyAddedTools.length,
-                tools: newlyAddedTools.map(t => `${t.server}-${t.toolName}`),
-              });
-              
               if (newlyAddedTools.length > 0) {
-                // Group new tools by server
                 const toolsByServer = new Map<string, SelectedTool[]>();
                 newlyAddedTools.forEach((tool) => {
                   if (!toolsByServer.has(tool.server)) {
@@ -849,8 +727,6 @@ export default function AgentBuilderExplorer({
                   toolsByServer.get(tool.server)!.push(tool);
                 });
 
-                // Create a map of existing subagents by their primary server
-                // We identify a subagent's server by checking the server of its first tool
                 const existingSubagentsByServer = new Map<string, SelectedSubagent>();
                 selectedSubagents.forEach((subagent) => {
                   if (subagent.tools.length > 0) {
@@ -861,21 +737,16 @@ export default function AgentBuilderExplorer({
                   }
                 });
 
-                console.log("🔍 [Explorer] Existing subagents by server:", Array.from(existingSubagentsByServer.keys()));
-
-                // Update existing subagents or create new ones
                 const updatedSubagents = [...selectedSubagents];
-                toolsByServer.forEach((newTools, serverName) => {
+                toolsByServer.forEach((tools, serverName) => {
                   const existingSubagent = existingSubagentsByServer.get(serverName);
                   
                   if (existingSubagent) {
-                    // Merge tools into existing subagent (avoid duplicates)
-                    console.log(`✅ [Explorer] Found existing subagent for ${serverName}, merging ${newTools.length} tools`);
                     const existingToolKeys = new Set(
                       existingSubagent.tools.map(t => `${t.server}-${t.toolName}`)
                     );
                     
-                    const toolsToAdd = newTools.filter(
+                    const toolsToAdd = tools.filter(
                       tool => !existingToolKeys.has(`${tool.server}-${tool.toolName}`)
                     );
                     
@@ -886,53 +757,57 @@ export default function AgentBuilderExplorer({
                           ...updatedSubagents[index],
                           tools: [...updatedSubagents[index].tools, ...toolsToAdd],
                         };
-                        console.log(`✅ [Explorer] Added ${toolsToAdd.length} tools to existing subagent: ${existingSubagent.name}`);
                       }
-                    } else {
-                      console.log(`⚠️ [Explorer] All tools already exist in subagent: ${existingSubagent.name}`);
                     }
                   } else {
-                    // Create a new subagent for this server
                     const serverDisplayName = serverName.replace("-mcp", "").replace(/-/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
                     const newSubagent: SelectedSubagent = {
                       id: `subagent-${Date.now()}-${serverName}`,
                       name: `${serverDisplayName} Subagent`,
                       description: `Subagent for managing ${serverDisplayName} operations`,
                       system_prompt: `You are a specialized subagent for ${serverDisplayName}. Handle all ${serverDisplayName}-related tasks efficiently.`,
-                      tools: newTools,
+                      tools: tools,
                     };
                     updatedSubagents.push(newSubagent);
-                    console.log(`✅ [Explorer] Created new subagent: ${newSubagent.name} with ${newTools.length} tools:`, newTools.map(t => t.toolName));
                   }
-                });
-
-                console.log("🔍 [Explorer] Updating subagents:", {
-                  oldCount: selectedSubagents.length,
-                  newCount: updatedSubagents.length,
                 });
 
                 onSubagentsChange(updatedSubagents);
                 setExpandedFolders(prev => new Set([...prev, "subagents"]));
-                console.log("✅ [Explorer] Subagents updated, NOT adding to selectedTools");
-                // IMPORTANT: Don't add to selectedTools - these tools belong to subagents only
-                // We pass empty array to selectedTools prop so MCPServerBrowser doesn't think they're already selected
-              } else {
-                console.log("⚠️ [Explorer] No new tools to add to subagents (all already exist)");
               }
             } else {
-              console.log("⚠️ [Explorer] Falling back to tools - condition check failed:", {
-                targetFolder,
-                targetFolderEqualsSubagents: targetFolder === "subagents",
-                hasOnSubagentsChange: !!onSubagentsChange,
-                browserTargetFolderState: browserTargetFolder,
-                browserTargetFolderRef: currentTargetFolder,
-              });
-              // Default: add to tools (when no target folder specified, like from "Add Tool" button)
               setBrowserTargetFolder("tools");
               browserTargetFolderRef.current = "tools";
               onToolsChange(newTools);
             }
           }}
+        />
+      )}
+
+      {/* Subagent Configuration Modal - for both creating new and editing existing */}
+      {onSubagentsChange && (editingSubagent || showSubagentModal) && (
+        <SubagentConfigurationModal
+          isOpen={!!editingSubagent || showSubagentModal}
+          onClose={() => {
+            setEditingSubagent(null);
+            setShowSubagentModal(false);
+          }}
+          subagent={editingSubagent}
+          onSave={(updatedSubagent) => {
+            const index = selectedSubagents.findIndex(sa => sa.id === updatedSubagent.id);
+            if (index !== -1) {
+              // Update existing subagent
+              const updated = [...selectedSubagents];
+              updated[index] = updatedSubagent;
+              onSubagentsChange(updated);
+            } else {
+              // Add new subagent
+              onSubagentsChange([...selectedSubagents, updatedSubagent]);
+            }
+            setEditingSubagent(null);
+            setShowSubagentModal(false);
+          }}
+          existingSubagents={selectedSubagents}
         />
       )}
     </div>

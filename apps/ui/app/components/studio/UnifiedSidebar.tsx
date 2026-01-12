@@ -102,7 +102,7 @@ export function UnifiedSidebar({
   }
 
   return (
-    <div className={`h-full bg-white rounded-2xl shadow-sm border border-gray-200 flex flex-col overflow-hidden ${className}`}>
+    <div className={`h-full w-full bg-white rounded-2xl shadow-sm border border-gray-200 flex flex-col overflow-hidden ${className}`}>
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 shrink-0">
         <div className="flex items-center gap-2">

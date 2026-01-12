@@ -3,6 +3,7 @@
 import json
 import logging
 from typing import Optional, Dict, Any, List
+from datetime import datetime
 import redis.asyncio as aioredis
 from ..config import get_settings
 
@@ -224,4 +225,73 @@ async def list_all_sessions(user_id: Optional[str] = None) -> List[Dict[str, Any
     except Exception as e:
         logger.error(f"Failed to list sessions: {e}")
         return []
+
+
+async def save_interrupt_data(
+    session_id: str,
+    agent_id: str,
+    interrupt_data: Dict[str, Any],
+    approval_ids: List[str],
+    agent_instance_key: Optional[str] = None,
+    auto_approved_decisions: Optional[List[Dict[str, str]]] = None,
+    auto_approved_indices: Optional[List[int]] = None,
+) -> bool:
+    """Save interrupt data for resuming agent execution after approval.
+    
+    Args:
+        session_id: Session ID (used as thread_id)
+        agent_id: Agent ID
+        interrupt_data: Interrupt data from LangChain (action_requests, review_configs, thread_id)
+        approval_ids: List of approval IDs created for each action
+        agent_instance_key: Optional key to retrieve agent instance from cache
+        auto_approved_decisions: Optional list of auto-approved decisions (for combining with human decisions)
+        auto_approved_indices: Optional list of action indices that were auto-approved
+    
+    Note: The checkpointer preserves conversation state, so we don't need to store the original message.
+    """
+    try:
+        redis = await get_redis_client()
+        key = f"hil:interrupt:{session_id}"
+        data = {
+            "agent_id": agent_id,
+            "interrupt_data": interrupt_data,
+            "approval_ids": approval_ids,
+            "agent_instance_key": agent_instance_key,
+            "auto_approved_decisions": auto_approved_decisions or [],
+            "auto_approved_indices": auto_approved_indices or [],
+            "created_at": datetime.utcnow().isoformat(),
+        }
+        await redis.setex(key, 3600, json.dumps(data))  # Expire after 1 hour
+        logger.info(f"Saved interrupt data for session {session_id} with {len(approval_ids)} approvals, {len(auto_approved_decisions or [])} auto-approved")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to save interrupt data: {e}")
+        return False
+
+
+async def get_interrupt_data(session_id: str) -> Optional[Dict[str, Any]]:
+    """Get interrupt data for resuming agent execution."""
+    try:
+        redis = await get_redis_client()
+        key = f"hil:interrupt:{session_id}"
+        data = await redis.get(key)
+        if data:
+            return json.loads(data)
+        return None
+    except Exception as e:
+        logger.error(f"Failed to get interrupt data: {e}")
+        return None
+
+
+async def delete_interrupt_data(session_id: str) -> bool:
+    """Delete interrupt data after resuming."""
+    try:
+        redis = await get_redis_client()
+        key = f"hil:interrupt:{session_id}"
+        await redis.delete(key)
+        logger.info(f"Deleted interrupt data for session {session_id}")
+        return True
+    except Exception as e:
+        logger.error(f"Failed to delete interrupt data: {e}")
+        return False
 

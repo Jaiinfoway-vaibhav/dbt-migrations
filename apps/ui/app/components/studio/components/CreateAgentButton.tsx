@@ -1,6 +1,6 @@
 import { FC } from "react";
 import { CheckCircle2, RotateCw, FileText } from "lucide-react";
-import { createAgentDirect } from "@/lib/api/agent-factory";
+import { createAgentDirect } from "@/lib/api/agent_factory";
 import { getNangoProviderKey } from "@/lib/hooks/use-nango-connections";
 import { SelectedTool } from "../AgentBuilderExplorer";
 import { useUploadAgentDocument } from "@/lib/hooks/use-agent-documents";
@@ -24,6 +24,20 @@ interface CreateAgentButtonProps {
     enableKnowledgeBase?: boolean;
     allowFileUploads?: boolean;
     allowedFileTypes?: string[];
+    enableHIL?: boolean;
+    criticalTools?: string[];
+    hilTimeoutSeconds?: number;
+    hilApprovalMode?: "smart" | "always";
+    hilCustomRules?: Array<{
+        id: string;
+        tool_name: string;
+        field: string;
+        condition: "<" | ">" | "==" | "!=" | "contains" | "regex";
+        value: string | number;
+        action: "auto_approve" | "require_approval";
+    }>;
+    hilSmartApprovalEnabled?: boolean;
+    hilSmartApprovalConfidenceThreshold?: number;
     policyConfig?: PolicyConfig;
     llmProvider: "openrouter" | "openai" | "anthropic";
     llmModel: string;
@@ -51,6 +65,13 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
     enableKnowledgeBase = false,
     allowFileUploads = false,
     allowedFileTypes = [],
+    enableHIL = false,
+    criticalTools = [],
+    hilTimeoutSeconds = 300,
+    hilApprovalMode = "smart",
+    hilCustomRules = [],
+    hilSmartApprovalEnabled = false,
+    hilSmartApprovalConfidenceThreshold = 0.8,
     policyConfig,
     llmProvider,
     llmModel,
@@ -148,6 +169,13 @@ const CreateAgentButton: FC<CreateAgentButtonProps> = ({
                     enable_citations: enableCitations,
                     allow_file_uploads: allowFileUploads,
                     allowed_file_types: allowedFileTypes.length > 0 ? allowedFileTypes : undefined,
+                    enable_hil: enableHIL,
+                    critical_tools: enableHIL && criticalTools.length > 0 ? criticalTools : undefined,
+                    hil_timeout_seconds: enableHIL ? hilTimeoutSeconds : undefined,
+                    hil_approval_mode: enableHIL ? hilApprovalMode : undefined,
+                    hil_custom_rules: enableHIL && hilCustomRules.length > 0 ? hilCustomRules : undefined,
+                    hil_smart_approval_enabled: enableHIL ? hilSmartApprovalEnabled : undefined,
+                    hil_smart_approval_confidence_threshold: enableHIL && hilSmartApprovalEnabled ? hilSmartApprovalConfidenceThreshold : undefined,
                     policy_config: policyConfig ? {
                         enable_compliance: policyConfig.enableCompliance,
                         strict_mode: policyConfig.strictMode,

@@ -1,5 +1,7 @@
-import { FC } from "react";
-import { FileText, Upload } from "lucide-react";
+import { FC, useMemo, useEffect } from "react";
+import { FileText, Shield, Upload } from "lucide-react";
+import HILRuleBuilder, { HILCustomRule } from "./HILRuleBuilder";
+import { SelectedTool } from "../AgentBuilderExplorer";
 
 interface AgentBasicFormProps {
     agentName: string;
@@ -13,6 +15,14 @@ interface AgentBasicFormProps {
     enableKnowledgeBase?: boolean;
     allowFileUploads?: boolean;
     allowedFileTypes?: string[];
+    enableHIL?: boolean;
+    criticalTools?: string[];
+    hilTimeoutSeconds?: number;
+    hilApprovalMode?: "smart" | "always";
+    hilCustomRules?: HILCustomRule[];
+    hilSmartApprovalEnabled?: boolean;
+    hilSmartApprovalConfidenceThreshold?: number;
+    selectedTools?: SelectedTool[];
     onAgentNameChange: (value: string) => void;
     onAgentDescriptionChange: (value: string) => void;
     onSystemPromptChange: (value: string) => void;
@@ -24,6 +34,13 @@ interface AgentBasicFormProps {
     onEnableKnowledgeBaseChange?: (value: boolean) => void;
     onAllowFileUploadsChange?: (value: boolean) => void;
     onAllowedFileTypesChange?: (types: string[]) => void;
+    onEnableHILChange?: (value: boolean) => void;
+    onCriticalToolsChange?: (tools: string[]) => void;
+    onHilTimeoutSecondsChange?: (seconds: number) => void;
+    onHilApprovalModeChange?: (mode: "smart" | "always") => void;
+    onHilCustomRulesChange?: (rules: HILCustomRule[]) => void;
+    onHilSmartApprovalEnabledChange?: (enabled: boolean) => void;
+    onHilSmartApprovalConfidenceThresholdChange?: (threshold: number) => void;
     modelOptions: Record<"openrouter" | "openai" | "anthropic", Array<{ value: string; label: string }>>;
 }
 
@@ -39,6 +56,13 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     enableKnowledgeBase = false,
     allowFileUploads = false,
     allowedFileTypes = [],
+    enableHIL = false,
+    criticalTools = [],
+    hilTimeoutSeconds = 300,
+    hilApprovalMode = "smart",
+    hilCustomRules = [],
+    hilSmartApprovalEnabled = false,
+    hilSmartApprovalConfidenceThreshold = 0.8,
     onAgentNameChange,
     onAgentDescriptionChange,
     onSystemPromptChange,
@@ -50,7 +74,15 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
     onEnableKnowledgeBaseChange,
     onAllowFileUploadsChange,
     onAllowedFileTypesChange,
+    onEnableHILChange,
+    onCriticalToolsChange,
+    onHilTimeoutSecondsChange,
+    onHilApprovalModeChange,
+    onHilCustomRulesChange,
+    onHilSmartApprovalEnabledChange,
+    onHilSmartApprovalConfidenceThresholdChange,
     modelOptions,
+    selectedTools = [],
 }) => {
     const FILE_TYPE_OPTIONS = [
         { value: "pdf", label: "PDF", category: "Documents" },
@@ -75,6 +107,56 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
             : [...allowedFileTypes, fileType];
         onAllowedFileTypesChange(newTypes);
     };
+
+    // Generate dynamic tool list from selectedTools
+    const availableTools = useMemo(() => {
+        return selectedTools.map(tool => {
+            const category = tool.server === "system" 
+                ? "System" 
+                : tool.server.replace("-mcp", "").replace(/-/g, " ").replace(/\b\w/g, l => l.toUpperCase());
+            return {
+                value: tool.toolName,
+                label: tool.toolName,
+                description: tool.description,
+                server: tool.server,
+                category,
+            };
+        });
+    }, [selectedTools]);
+
+    // Group tools by category/server
+    const groupedTools = useMemo(() => {
+        const groups = new Map<string, typeof availableTools>();
+        availableTools.forEach(tool => {
+            if (!groups.has(tool.category)) {
+                groups.set(tool.category, []);
+            }
+            groups.get(tool.category)!.push(tool);
+        });
+        return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    }, [availableTools]);
+
+    // Tool options for HILRuleBuilder
+    const toolOptionsForRules = useMemo(() => {
+        return availableTools.map(tool => ({
+            value: tool.value,
+            label: tool.label,
+            description: tool.description,
+            server: tool.server,
+        }));
+    }, [availableTools]);
+
+    // Remove tools from criticalTools if they're no longer in selectedTools
+    useEffect(() => {
+        if (onCriticalToolsChange && criticalTools.length > 0) {
+            const availableToolNames = new Set(availableTools.map(t => t.value));
+            const invalidTools = criticalTools.filter(tool => !availableToolNames.has(tool));
+            if (invalidTools.length > 0) {
+                const cleanedTools = criticalTools.filter(tool => availableToolNames.has(tool));
+                onCriticalToolsChange(cleanedTools);
+            }
+        }
+    }, [availableTools, criticalTools, onCriticalToolsChange]);
     return (
         <>
             {/* Agent Name */}
@@ -312,9 +394,239 @@ const AgentBasicForm: FC<AgentBasicFormProps> = ({
                             </div>
                             {allowedFileTypes.length === 0 && (
                                 <p className="text-xs text-amber-600 mt-2">
-                                    ⚠️ No file types selected. Users won't be able to upload any files.
+                                    ⚠️ No file types selected. Users won&apos;t be able to upload any files.
                                 </p>
                             )}
+                        </div>
+                    )}
+                </div>
+            )}
+
+            {/* Human-in-the-Loop (HIL) Toggle */}
+            {onEnableHILChange !== undefined && (
+                <div className="space-y-3">
+                    <div className="flex items-center justify-between p-4 bg-gradient-to-r from-amber-50 to-orange-50 rounded-xl border border-amber-100">
+                        <div className="flex-1">
+                            <div className="flex items-center gap-2 mb-1">
+                                <Shield size={16} className="text-amber-600" />
+                                <label className="text-sm font-medium text-gray-900 cursor-pointer">
+                                    Human-in-the-Loop (HIL)
+                                </label>
+                            </div>
+                            <p className="text-xs text-gray-600">
+                                Require user approval before executing critical actions
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => onEnableHILChange?.(!enableHIL)}
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 ${
+                                enableHIL ? "bg-amber-600" : "bg-gray-300"
+                            }`}
+                            role="switch"
+                            aria-checked={enableHIL}
+                        >
+                            <span
+                                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                    enableHIL ? "translate-x-6" : "translate-x-1"
+                                }`}
+                            />
+                        </button>
+                    </div>
+
+                    {/* Critical Tools Selection */}
+                    {enableHIL && onCriticalToolsChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <div className="flex items-center justify-between mb-3">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700">
+                                        Critical Tools (Require Approval)
+                                    </label>
+                                    <p className="text-xs text-gray-600 mt-1">
+                                        Select which tools require user approval before execution
+                                    </p>
+                                </div>
+                                {criticalTools.length > 0 && (
+                                    <span className="text-xs font-medium text-amber-600 bg-amber-100 px-2 py-1 rounded">
+                                        {criticalTools.length} selected
+                                    </span>
+                                )}
+                            </div>
+                            
+                            {availableTools.length === 0 ? (
+                                <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg text-center">
+                                    <p className="text-sm text-yellow-800 mb-1">No tools available</p>
+                                    <p className="text-xs text-yellow-600">
+                                        Add tools to your agent first, then mark them as critical for HIL
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="space-y-4 max-h-96 overflow-y-auto">
+                                    {groupedTools.map(([category, tools]) => (
+                                        <div key={category} className="space-y-2">
+                                            <div className="flex items-center gap-2 pb-1 border-b border-gray-200">
+                                                <span className="text-xs font-semibold text-gray-600 uppercase tracking-wide">
+                                                    {category}
+                                                </span>
+                                                <span className="text-xs text-gray-400">
+                                                    ({tools.length} {tools.length === 1 ? 'tool' : 'tools'})
+                                                </span>
+                                            </div>
+                                            <div className="space-y-1.5 pl-2">
+                                                {tools.map((tool) => (
+                                                    <label
+                                                        key={tool.value}
+                                                        className="flex items-start gap-2 cursor-pointer p-1.5 rounded hover:bg-gray-100 transition-colors group"
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={criticalTools.includes(tool.value)}
+                                                            onChange={(e) => {
+                                                                const newTools = e.target.checked
+                                                                    ? [...criticalTools, tool.value]
+                                                                    : criticalTools.filter(t => t !== tool.value);
+                                                                onCriticalToolsChange(newTools);
+                                                            }}
+                                                            className="w-4 h-4 text-amber-600 border-gray-300 rounded focus:ring-amber-500 mt-0.5 shrink-0"
+                                                        />
+                                                        <div className="flex-1 min-w-0">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="text-sm font-medium text-gray-900">
+                                                                    {tool.label}
+                                                                </span>
+                                                                {tool.server !== "system" && (
+                                                                    <span className="text-xs text-gray-400 truncate">
+                                                                        ({tool.server.replace("-mcp", "")})
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            {tool.description && (
+                                                                <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">
+                                                                    {tool.description}
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                    </label>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            
+                            {criticalTools.length === 0 && availableTools.length > 0 && (
+                                <p className="text-xs text-amber-600 mt-3 pt-3 border-t border-gray-200">
+                                    ⚠️ No critical tools selected. HIL will not intercept any actions.
+                                </p>
+                            )}
+                        </div>
+                    )}
+
+                    {/* HIL Approval Mode */}
+                    {enableHIL && onHilApprovalModeChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Approval Mode
+                            </label>
+                            <select
+                                value={hilApprovalMode}
+                                onChange={(e) => onHilApprovalModeChange?.(e.target.value as "smart" | "always")}
+                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                            >
+                                <option value="smart">Smart (Analyze arguments, only approve critical operations)</option>
+                                <option value="always">Always (Require approval for all critical tool calls)</option>
+                            </select>
+                            <p className="text-xs text-gray-600 mt-1">
+                                {hilApprovalMode === "smart" 
+                                    ? "✅ Smart mode: Only SQL DELETE/UPDATE/INSERT, file writes, and destructive operations require approval. SELECT queries and read operations execute automatically."
+                                    : "⚠️ Always mode: All calls to critical tools require approval, even read-only operations."}
+                            </p>
+                        </div>
+                    )}
+
+                    {/* Custom Approval Rules */}
+                    {enableHIL && onHilCustomRulesChange && criticalTools.length > 0 && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <HILRuleBuilder
+                                rules={hilCustomRules}
+                                criticalTools={criticalTools}
+                                availableTools={toolOptionsForRules}
+                                onRulesChange={onHilCustomRulesChange}
+                            />
+                        </div>
+                    )}
+
+                    {/* Smart Auto-Approval */}
+                    {enableHIL && onHilSmartApprovalEnabledChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <div className="flex items-center justify-between mb-3">
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-900">
+                                        Smart Auto-Approval
+                                    </label>
+                                    <p className="text-xs text-gray-600 mt-1">
+                                        Use AI to automatically approve safe actions without human interruption
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => onHilSmartApprovalEnabledChange?.(!hilSmartApprovalEnabled)}
+                                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 ${
+                                        hilSmartApprovalEnabled ? "bg-amber-600" : "bg-gray-300"
+                                    }`}
+                                    role="switch"
+                                    aria-checked={hilSmartApprovalEnabled}
+                                >
+                                    <span
+                                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                            hilSmartApprovalEnabled ? "translate-x-6" : "translate-x-1"
+                                        }`}
+                                    />
+                                </button>
+                            </div>
+
+                            {hilSmartApprovalEnabled && onHilSmartApprovalConfidenceThresholdChange && (
+                                <div className="mt-4 pt-4 border-t border-gray-200">
+                                    <label className="block text-xs font-medium text-gray-700 mb-2">
+                                        Confidence Threshold: {(hilSmartApprovalConfidenceThreshold * 100).toFixed(0)}%
+                                    </label>
+                                    <input
+                                        type="range"
+                                        min="0.5"
+                                        max="1.0"
+                                        step="0.05"
+                                        value={hilSmartApprovalConfidenceThreshold}
+                                        onChange={(e) =>
+                                            onHilSmartApprovalConfidenceThresholdChange?.(parseFloat(e.target.value))
+                                        }
+                                        className="w-full"
+                                    />
+                                    <p className="text-xs text-gray-600 mt-1">
+                                        Higher threshold = more conservative (only very safe actions auto-approved)
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* HIL Timeout */}
+                    {enableHIL && onHilTimeoutSecondsChange && (
+                        <div className="p-4 bg-gray-50 rounded-xl border border-gray-200">
+                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                Approval Timeout (seconds)
+                            </label>
+                            <input
+                                type="number"
+                                min="60"
+                                max="3600"
+                                step="60"
+                                value={hilTimeoutSeconds}
+                                onChange={(e) => onHilTimeoutSecondsChange?.(parseInt(e.target.value) || 300)}
+                                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                            />
+                            <p className="text-xs text-gray-600 mt-1">
+                                Actions will be auto-rejected if no response is received within this time (default: 5 minutes)
+                            </p>
                         </div>
                     )}
                 </div>
