@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { SmartActivityCard } from "./SmartActivityCard";
 import { EmailComposer } from "./EmailComposer";
+import { EMAIL_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface ActivityDashboardProps {
   userId: string;
@@ -119,7 +120,7 @@ export function ActivityDashboard({ userId }: ActivityDashboardProps) {
 
   const handleSendEmail = async (emailData: any) => {
     try {
-      const response = await fetch('http://localhost:8010/api/email/send', {
+      const response = await fetch(`${EMAIL_SERVICE_URL}/api/email/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

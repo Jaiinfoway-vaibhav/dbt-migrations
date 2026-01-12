@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Mail, MessageSquare, Link2, Copy, CheckCircle2, Loader2 } from "lucide-react";
+import { EMAIL_SERVICE_URL, MESSAGE_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface ShareDocumentModalProps {
   activity: any;
@@ -48,7 +49,7 @@ export function ShareDocumentModal({ activity, userId, onClose }: ShareDocumentM
       setError(null);
 
       if (shareMethod === 'email') {
-        const response = await fetch('http://localhost:8010/api/email/send', {
+        const response = await fetch(`${EMAIL_SERVICE_URL}/api/email/send`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -72,7 +73,7 @@ export function ShareDocumentModal({ activity, userId, onClose }: ShareDocumentM
           onClose();
         }, 1500);
       } else if (shareMethod === 'slack') {
-        const response = await fetch('http://localhost:8011/api/message/send', {
+        const response = await fetch(`${MESSAGE_SERVICE_URL}/api/message/send`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

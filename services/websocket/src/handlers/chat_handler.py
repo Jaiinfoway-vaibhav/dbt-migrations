@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import uuid4, UUID
 from pathlib import Path
+from dotenv import load_dotenv
 
 from ..models.messages import ChatMessage, ChatResponse
 from ..models.db import SessionLocal, Conversation, Message
@@ -18,8 +19,11 @@ from services.agents.src.agents.chat_agent import ChatAgent
 
 logger = logging.getLogger(__name__)
 
-# Agent Factory service URL
-AGENT_FACTORY_URL = os.getenv("AGENT_FACTORY_URL", "http://localhost:8007")
+# Agent Factory service URL will be loaded from config
+load_dotenv()
+AGENT_FACTORY_URL = os.getenv("AGENT_FACTORY_URL")
+if not AGENT_FACTORY_URL:
+    raise ValueError("AGENT_FACTORY_URL is not set")
 
 # Agent instance cache: {(agent_id, user_id): {"deep_agent": ..., "checkpointer": ..., "created_at": ...}}
 # This ensures the same agent instance handles the full lifecycle (invoke → interrupt → approval → resume)
@@ -915,6 +919,19 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 
                                 logger.info(f"📋 Built {len(citations)} citations/justifications for agent response")
                             
+                            # Extract follow-up suggestions from agent response
+                            suggestions = []
+                            try:
+                                from ..utils.suggestion_extractor import extract_suggestions_from_response
+                                suggestions = extract_suggestions_from_response(
+                                    agent_response=response_content,
+                                    agent_result=agent_result_dict,
+                                    max_suggestions=5,
+                                )
+                                logger.info(f"Extracted {len(suggestions)} follow-up suggestions")
+                            except Exception as e:
+                                logger.warning(f"Failed to extract suggestions: {e}")
+                            
                             # Build metadata
                             response_metadata = {
                                 "agent_id": agent_id,
@@ -923,6 +940,10 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 "input_length": len(message.content),
                                 "response_length": len(response_content),
                             }
+                            
+                            # Add suggestions to metadata if available
+                            if suggestions:
+                                response_metadata["suggested_followups"] = suggestions
                             
                             # Include comprehensive citations/justifications if enabled
                             if enable_citations:

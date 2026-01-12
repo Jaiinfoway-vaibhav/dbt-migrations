@@ -8,7 +8,6 @@ This handler automatically determines whether to:
 Based on the user's message content and context.
 """
 
-import asyncio
 import logging
 import re
 import sys
@@ -18,7 +17,9 @@ from typing import Optional, Dict, Any, Tuple
 from uuid import uuid4
 from pathlib import Path
 from enum import Enum
-
+from pydantic import BaseModel, Field
+from langchain_core.prompts import ChatPromptTemplate
+from services.agents.src.llm_factory import create_llm_settings
 from ..models.messages import ChatMessage, ChatResponse
 from ..connection_manager import manager
 
@@ -51,6 +52,11 @@ INTELLIGENCE_AGENT_AVAILABLE = False
 
 # Track import failures to avoid repeated attempts
 _agents_import_failed = False
+
+# LLM for intent detection (lazy loaded)
+_intent_llm = None
+_llm_settings = None
+_intent_llm_available = False
 
 def _lazy_import_agents():
     """Lazy import all agents - only import when needed."""
@@ -116,6 +122,67 @@ def _lazy_import_agents():
         _agents_import_failed = True  # Mark as failed if critical agent fails
 
 
+def _init_intent_llm():
+    """Initialize LLM for intent detection."""
+    global _intent_llm, _llm_settings, _intent_llm_available
+    
+    if _intent_llm is not None:
+        return _intent_llm
+    
+    try:
+        # Import llm_factory from agents service
+        agents_service_path = project_root / "services" / "agents" / "src"
+        if str(agents_service_path) not in sys.path:
+            sys.path.insert(0, str(agents_service_path))
+        
+        _llm_settings = create_llm_settings()
+        
+        # Import LLM classes
+        provider = _llm_settings.get("provider", "openrouter")
+        api_key = _llm_settings.get("api_key", "")
+        model_name = _llm_settings.get("model", "anthropic/claude-sonnet-4")
+        base_url = _llm_settings.get("base_url")
+        
+        if not api_key:
+            logger.warning("No API key found for LLM, intent detection will use regex fallback")
+            _intent_llm_available = False
+            return None
+        
+        if provider == "openai":
+            from langchain_openai import ChatOpenAI
+            llm = ChatOpenAI(
+                model=model_name,
+                api_key=api_key,
+                temperature=0.0,  # Deterministic classification
+            )
+        elif provider == "anthropic":
+            from langchain_anthropic import ChatAnthropic
+            llm = ChatAnthropic(
+                model=model_name,
+                api_key=api_key,
+                temperature=0.0,
+            )
+        else:  # openrouter or default
+            from langchain_openai import ChatOpenAI
+            llm = ChatOpenAI(
+                model=model_name,
+                api_key=api_key,
+                base_url=base_url or "https://openrouter.ai/api/v1",
+                temperature=0.0,
+            )
+        
+        # Use structured output for deterministic classification
+        _intent_llm = llm.with_structured_output(RoutingIntentOutput)
+        _intent_llm_available = True
+        logger.info("✓ Intent detection LLM initialized successfully")
+        return _intent_llm
+        
+    except Exception as e:
+        logger.warning(f"Failed to initialize intent detection LLM: {e}. Will use regex fallback.")
+        _intent_llm_available = False
+        return None
+
+
 class MessageIntent(Enum):
     """Detected intent for a message."""
     GENERAL_CHAT = "general_chat"
@@ -125,158 +192,153 @@ class MessageIntent(Enum):
     HYBRID = "hybrid"
 
 
-# Keywords and patterns that suggest INTELLIGENCE queries (use stored data from Daily Briefing - FAST)
-# These queries can be answered using the Daily Briefing database without live MCP calls
-INTELLIGENCE_QUERY_PATTERNS = [
-    # Recent activity queries (last N days/hours)
-    r"\b(recent|today|yesterday|this week|last week|past|last \d+ (days|hours))\b.*\b(activity|activities|emails|messages|tasks|meetings)\b",
-    r"\b(what (did|have) (i|we)|what's|what is)\b.*\b(recent|today|yesterday|this week)\b",
+class RoutingIntentOutput(BaseModel):
+    """Structured routing intent detection output."""
+    intent: str = Field(description="The detected routing intent: general_chat, intelligence_query, knowledge_query, analytics_query, or hybrid")
+    confidence: float = Field(ge=0.0, le=1.0, description="Confidence score (0.0-1.0)")
+    reasoning: str = Field(description="Brief explanation for the classification")
 
-    # Priority and task queries
-    r"\b(priority|priorities|urgent|important|high priority)\b.*\b(tasks|emails|items)\b",
-    r"\b(my|show|list)\b.*\b(tasks|to-dos|action items)\b",
-    r"\b(pending|overdue|due|deadline)\b.*\b(tasks|items)\b",
 
-    # Collaboration and people queries
-    r"\b(who|collaborated|working with|team|colleagues)\b.*\b(on|about|regarding)\b",
-    r"\b(interactions|communications|messages)\b.*\b(with|from|to)\b.*\b(person|people|team)\b",
-
-    # Document and project queries (if referenced in stored activities)
-    r"\b(documents|files|attachments)\b.*\b(about|related to|regarding)\b",
-    r"\b(project|projects|client|clients)\b.*\b(mentioned|discussed|worked on)\b",
-
-    # Summary and insight queries
-    r"\b(summarize|summary|overview|recap)\b.*\b(my|today|yesterday|this week)\b",
-    r"\b(insights|trends|patterns|highlights)\b.*\b(from|in|about)\b.*\b(my (day|week|activity))\b",
-
-    # Planning queries
-    r"\b(plan|schedule|organize)\b.*\b(my|the|today)\b.*\b(day|week|time)\b",
-    r"\b(help me)\b.*\b(plan|schedule|prioritize)\b",
-
-    # Specific integrations when asking about recent data
-    r"\b(recent|today|yesterday)\b.*\b(emails|messages|meetings|calls)\b",
-    r"\b(my day|prioritize my day|daily briefing|daily summary)\b",
-]
-
-# Keywords and patterns that suggest MCP/integration queries (Gmail, GitHub, Zoho, etc.)
-# These require LIVE API calls and should use Research Agent
-MCP_INTEGRATION_PATTERNS = [
-    # Specific current/unread status (requires live call)
-    r"\b(unread|new)\b.*\b(email|mail|message)\b",
-    r"\b(current|latest|newest)\b.*\b(from|in)\b.*\b(inbox|gmail|zoho)\b",
-
-    # GitHub integration (always live)
-    r"\b(github|repo|repos|repository|repositories|pull request|pr|issue|issues)\b",
-    r"\b(my|list|show|get)\b.*\b(repos|repositories)\b",
-
-    # Calendar/meeting integrations (if asking for future or specific details)
-    r"\b(next|upcoming|scheduled)\b.*\b(meeting|event|calendar)\b",
-
-    # Slack integration (if asking for very recent/current)
-    r"\b(slack|channel|channels|dm|direct message)\b.*\b(now|currently|right now)\b",
-]
-
-# Keywords and patterns that suggest analytics/database queries
-ANALYTICS_QUERY_PATTERNS = [
-    # Database-related keywords
-    r"\b(show|display|list|get|fetch|query|select|find)\s+(me\s+)?(all|the|data|records|rows|results)\b",
-    r"\b(count|sum|total|average|avg|max|min|group by|order by)\b",
-    r"\b(table|tables|column|columns|schema|database|db)\b",
-    r"\b(top|bottom|first|last)\s+\d+\b",
-    r"\b(how many|how much|what is the|what are the)\b.*\b(in|from|of)\b",
-    r"\b(revenue|sales|orders|customers|products|users)\b.*\b(by|grouped|per|for)\b",
-    r"\b(analyze|analysis|analytics|report|insight|metric|kpi)\b",
-    r"\b(join|inner join|left join|right join|union)\b",
-    r"\b(where|having|filter|filtered)\b.*\b(and|or)\b",
-    r"\b(aggregate|aggregation|group|pivot)\b",
-]
-
-# Keywords and patterns that suggest knowledge base queries
-KNOWLEDGE_QUERY_PATTERNS = [
-    # Question words that typically need knowledge
-    r"\b(what|who|when|where|why|how|which|explain|describe|tell me about)\b.*\?",
-    r"\b(what is|what are|what was|what were|who is|who are)\b",
-
-    # Action words suggesting research/lookup
-    r"\b(find|search|look up|lookup|retrieve|get|fetch)\b",
-    r"\b(summarize|summary|overview|recap)\b",
-
-    # Reference to documents/transcripts/meetings
-    r"\b(document|file|transcript|meeting|recording|notes|source)\b",
-    r"\b(in the|from the|according to|based on)\b.*\b(document|file|transcript|meeting)\b",
-
-    # Comparative/analytical queries
-    r"\b(compare|difference|between|versus|vs)\b",
-    r"\b(list|enumerate|give me|show me|provide)\b",
-
-    # Time-based queries about content
-    r"\b(discussed|mentioned|talked about|said about|covered)\b",
-    r"\b(last|previous|recent|earlier)\b.*\b(meeting|transcript|session)\b",
-]
-
-# Patterns that suggest general chat (no RAG needed)
-GENERAL_CHAT_PATTERNS = [
-    # Greetings and pleasantries
+# Simple regex fallback patterns (only for basic greetings/acknowledgments)
+# These are kept as a lightweight fallback if LLM is unavailable
+SIMPLE_GENERAL_CHAT_PATTERNS = [
     r"^(hi|hello|hey|good morning|good afternoon|good evening|greetings)\b",
     r"^(thanks|thank you|thx|appreciate it)\b",
     r"^(bye|goodbye|see you|later|take care)\b",
-
-    # Simple acknowledgments
     r"^(ok|okay|sure|got it|understood|makes sense|i see|alright)\b",
     r"^(yes|no|maybe|perhaps)\b$",
-
-    # About the assistant itself
-    r"\b(who are you|what are you|what can you do|help me|how do you work)\b",
-
-    # Simple math or conversions (no knowledge needed)
-    r"^\d+\s*[\+\-\*\/]\s*\d+",
-
-    # Code-related that doesn't need knowledge base
-    r"^(write|create|generate)\s+(a |an )?(code|function|script|program)\b",
 ]
 
 
-def detect_intent(message: str) -> Tuple[MessageIntent, float]:
+async def detect_intent_llm(message: str) -> Optional[Tuple[MessageIntent, float]]:
     """
-    Detect the intent of a message.
+    Detect intent using LLM (intelligent approach).
+    
+    Returns:
+        Tuple of (intent, confidence) if successful, None if LLM unavailable
+    """
+    # Initialize LLM if needed
+    llm = _init_intent_llm()
+    if not llm or not _intent_llm_available:
+        return None
+    
+    try:
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", """You are an expert at classifying user messages to determine the best processing approach.
 
-    Priority order:
-    1. General chat (greetings, acknowledgments)
-    2. Intelligence queries (use stored briefing data - FAST)
-    3. MCP integration queries (require live API calls - SLOWER)
-    4. Knowledge queries (RAG/document search)
+Analyze the user's message and classify it into ONE of these routing intents:
+
+1. **general_chat**: 
+   - Simple greetings, acknowledgments, questions about the assistant itself
+   - Questions about what was ALREADY DISCUSSED in the current conversation (these can be answered from chat history)
+   - Follow-up questions about previous messages in this session
+   - General conversation that doesn't need external data lookup
+   Examples: 
+   - "Hi", "Thanks", "Who are you?", "How do you work?"
+   - "Was that completed?" (referring to something discussed earlier)
+   - "Did we finish that task?" (asking about previous conversation)
+   - "What did we decide about X?" (referring to earlier discussion)
+   - "Can you remind me what we talked about?"
+   - "Is that done yet?" (follow-up on something mentioned before)
+   - Simple math like "5+3"
+
+2. **intelligence_query**: Questions about the user's recent activities, tasks, emails, meetings, or stored briefing data that can be answered from the Daily Briefing database (FAST path - uses stored data).
+   Examples: "What did I do today?", "Show me my recent emails", "What are my priorities?", "Summarize my week", "Who did I work with?"
+
+3. **knowledge_query**: Questions that require searching documents, transcripts, or making live API calls to integrations (Gmail, GitHub, Slack, etc.). This includes research questions or queries about specific content that is NOT in the current conversation.
+   Examples: 
+   - "Search for X in documents" (searching external documents)
+   - "What's in the Q4 report?" (asking about a document not yet discussed)
+   - "Show me unread emails" (live API call needed)
+   - "List my GitHub repos" (live API call needed)
+   - "What was discussed in the meeting about project X?" (if project X wasn't just discussed)
+   NOTE: If the question is about something ALREADY mentioned in this conversation, use general_chat instead!
+
+4. **analytics_query**: Questions that require database queries, SQL, data analysis, or aggregations.
+   Examples: "Show me all orders", "Count users by country", "What's the revenue this month?", "Query the database for..."
+
+5. **hybrid**: Complex queries that might benefit from multiple approaches. Use sparingly.
+
+IMPORTANT GUIDELINES:
+- **Conversation Context**: If the user asks about something already discussed in this chat session, classify as **general_chat** (the chat agent can use conversation history)
+- **External Data Needed**: If the question requires searching external documents/databases or making API calls, use **knowledge_query** or **intelligence_query**
+- **Intelligence queries** use stored/fast data (Daily Briefing) - prefer this for recent activity questions
+- **Knowledge queries** use live API calls or document search - prefer this for specific content lookups
+- **Analytics queries** require database/SQL operations
+- **General chat** for interactions that can be answered from conversation history or don't need external data
+
+When in doubt between general_chat and knowledge_query:
+- If it's about current conversation → general_chat
+- If it requires external search/API → knowledge_query
+
+Respond with the intent, confidence (0.0-1.0), and brief reasoning."""),
+            ("human", "Classify this message: {message}"),
+        ])
+        
+        chain = prompt | llm
+        result: RoutingIntentOutput = await chain.ainvoke({"message": message})
+        
+        # Map string intent to MessageIntent enum
+        intent_map = {
+            "general_chat": MessageIntent.GENERAL_CHAT,
+            "intelligence_query": MessageIntent.INTELLIGENCE_QUERY,
+            "knowledge_query": MessageIntent.KNOWLEDGE_QUERY,
+            "analytics_query": MessageIntent.ANALYTICS_QUERY,
+            "hybrid": MessageIntent.HYBRID,
+        }
+        
+        intent = intent_map.get(result.intent.lower())
+        if not intent:
+            logger.warning(f"Unknown intent from LLM: {result.intent}, falling back")
+            return None
+        
+        logger.info(f"LLM detected intent: {intent.value} (confidence: {result.confidence:.2f}, reasoning: {result.reasoning})")
+        return intent, result.confidence
+        
+    except Exception as e:
+        logger.warning(f"LLM intent detection failed: {e}, will use fallback")
+        return None
+
+
+def detect_intent_fallback(message: str) -> Tuple[MessageIntent, float]:
+    """
+    Fallback regex-based intent detection (used when LLM is unavailable).
+    
+    Simple pattern matching for basic cases.
+    """
+    message_lower = message.lower().strip()
+    
+    # Check for simple general chat patterns
+    for pattern in SIMPLE_GENERAL_CHAT_PATTERNS:
+        if re.search(pattern, message_lower, re.IGNORECASE):
+            return MessageIntent.GENERAL_CHAT, 0.85
+    
+    # Default: Try Intelligence Agent first if available (fast path), otherwise Knowledge Query
+    if INTELLIGENCE_AGENT_AVAILABLE:
+        return MessageIntent.INTELLIGENCE_QUERY, 0.75
+    else:
+        return MessageIntent.KNOWLEDGE_QUERY, 0.75
+
+
+async def detect_intent(message: str) -> Tuple[MessageIntent, float]:
+    """
+    Detect the intent of a message using LLM (with regex fallback).
+
+    Priority:
+    1. Try LLM-based classification (intelligent, context-aware)
+    2. Fallback to simple regex patterns if LLM unavailable
 
     Returns:
         Tuple of (intent, confidence)
     """
-    message_lower = message.lower().strip()
-
-    # 1. Check for general chat patterns ONLY for simple greetings/acknowledgments
-    for pattern in GENERAL_CHAT_PATTERNS:
-        if re.search(pattern, message_lower, re.IGNORECASE):
-            return MessageIntent.GENERAL_CHAT, 0.9
-
-    # 2. Check for INTELLIGENCE queries (stored data - fast path)
-    # These can be answered using Daily Briefing database without live MCP calls
-    if INTELLIGENCE_AGENT_AVAILABLE:
-        for pattern in INTELLIGENCE_QUERY_PATTERNS:
-            if re.search(pattern, message_lower, re.IGNORECASE):
-                logger.info(f"Matched intelligence pattern: {pattern}")
-                return MessageIntent.INTELLIGENCE_QUERY, 0.95
-
-    # 3. Check for MCP integration patterns (require live calls - slower)
-    # Only use Research Agent if query specifically needs live/current data
-    for pattern in MCP_INTEGRATION_PATTERNS:
-        if re.search(pattern, message_lower, re.IGNORECASE):
-            logger.info(f"Matched MCP pattern: {pattern}")
-            return MessageIntent.KNOWLEDGE_QUERY, 0.90
-
-    # 4. For everything else, try Intelligence Agent first (if available),
-    # then fall back to Research Agent
-    if INTELLIGENCE_AGENT_AVAILABLE:
-        return MessageIntent.INTELLIGENCE_QUERY, 0.85
-    else:
-        return MessageIntent.KNOWLEDGE_QUERY, 0.85
+    # Try LLM-based detection first
+    llm_result = await detect_intent_llm(message)
+    if llm_result:
+        return llm_result
+    
+    # Fallback to simple regex patterns
+    logger.debug("Using regex fallback for intent detection")
+    return detect_intent_fallback(message)
 
 
 def get_intent_description(intent: MessageIntent) -> str:
@@ -314,6 +376,9 @@ async def send_status_update(
 
 async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
     """Process message with chat agent (no RAG)."""
+    # Lazy load agents if needed
+    _lazy_import_agents()
+    
     if not CHAT_AGENT_AVAILABLE or ChatAgent is None:
         return ChatResponse(
             type="message",
@@ -325,19 +390,6 @@ async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
             metadata={"intent": "general_chat", "rag_used": False},
         )
 
-    # Check if a specific agent is requested
-    agent_id = None
-    if message.metadata and isinstance(message.metadata, dict):
-        agent_id = message.metadata.get("agent_id")
-        if agent_id:
-            logger.info(f"Using custom agent for chat: {agent_id}")
-            # TODO: Load agent from agent-factory service and use it
-            # For now, log and use default agent
-            # Future implementation:
-            # 1. Load agent config from agent-factory service
-            # 2. Create agent instance with that config (system prompt, tools, etc.)
-            # 3. Use agent's system prompt and tools instead of default ChatAgent
-
     chat_agent = ChatAgent()
     agent_result = await chat_agent.safe_execute({
         "message": message.content,
@@ -346,6 +398,28 @@ async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
 
     if agent_result.success and agent_result.data:
         response_content = agent_result.data.get("response", "I apologize, I couldn't generate a response.")
+        
+        # Extract follow-up suggestions
+        suggestions = []
+        try:
+            from ..utils.suggestion_extractor import extract_suggestions_from_response
+            suggestions = extract_suggestions_from_response(
+                agent_response=response_content,
+                agent_result=agent_result.data if hasattr(agent_result, 'data') else None,
+                max_suggestions=5,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to extract suggestions: {e}")
+        
+        metadata = {
+            "intent": "general_chat",
+            "rag_used": False,
+            "agent_id": agent_result.metadata.get("agent_id", "chat-agent") if agent_result.metadata else "chat-agent",
+        }
+        
+        if suggestions:
+            metadata["suggested_followups"] = suggestions
+        
         return ChatResponse(
             type="message",
             content=response_content,
@@ -353,12 +427,7 @@ async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
             session_id=message.session_id,
             message_id=str(uuid4()),
             timestamp=datetime.utcnow(),
-            metadata={
-                "intent": "general_chat",
-                "rag_used": False,
-                "agent_id": agent_id or (agent_result.metadata.get("agent_id", "chat-agent") if agent_result.metadata else "chat-agent"),
-                "custom_agent_requested": agent_id is not None,
-            },
+            metadata=metadata,
         )
     else:
         return ChatResponse(
@@ -374,6 +443,9 @@ async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
 
 async def process_with_analytics_agent(message: ChatMessage, db_config: Optional[Dict[str, Any]] = None) -> ChatResponse:
     """Process message with analytics agent (database queries)."""
+    # Lazy load agents if needed
+    _lazy_import_agents()
+    
     if not ANALYTICS_AGENT_AVAILABLE or AnalyticsAgent is None:
         return ChatResponse(
             type="message",
@@ -405,6 +477,29 @@ async def process_with_analytics_agent(message: ChatMessage, db_config: Optional
             response_content = response_data.get("response", response_data.get("answer", "I couldn't generate a query."))
             sql_query = response_data.get("sql")
             query_results = response_data.get("results")
+            
+            # Extract follow-up suggestions
+            suggestions = []
+            try:
+                from ..utils.suggestion_extractor import extract_suggestions_from_response
+                suggestions = extract_suggestions_from_response(
+                    agent_response=response_content,
+                    agent_result=response_data,
+                    max_suggestions=5,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to extract suggestions: {e}")
+            
+            metadata = {
+                "intent": "analytics_query",
+                "sql": sql_query,
+                "results": query_results,
+                "row_count": query_results.get("row_count", 0) if query_results else 0,
+                "agent_id": agent_result.metadata.get("agent_id", "analytics-agent") if agent_result.metadata else "analytics-agent",
+            }
+            
+            if suggestions:
+                metadata["suggested_followups"] = suggestions
 
             return ChatResponse(
                 type="message",
@@ -413,13 +508,7 @@ async def process_with_analytics_agent(message: ChatMessage, db_config: Optional
                 session_id=message.session_id,
                 message_id=str(uuid4()),
                 timestamp=datetime.utcnow(),
-                metadata={
-                    "intent": "analytics_query",
-                    "sql": sql_query,
-                    "results": query_results,
-                    "row_count": query_results.get("row_count", 0) if query_results else 0,
-                    "agent_id": agent_result.metadata.get("agent_id", "analytics-agent") if agent_result.metadata else "analytics-agent",
-                },
+                metadata=metadata,
             )
         else:
             error_msg = agent_result.error or "Failed to process analytics query"
@@ -447,6 +536,9 @@ async def process_with_analytics_agent(message: ChatMessage, db_config: Optional
 
 async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
     """Process message with intelligence query agent (uses stored Daily Briefing data - FAST)."""
+    # Lazy load agents if needed
+    _lazy_import_agents()
+    
     if not INTELLIGENCE_AGENT_AVAILABLE or IntelligenceQueryAgent is None:
         logger.warning("Intelligence agent not available, falling back to research agent")
         return await process_with_research_agent(message)
@@ -468,22 +560,41 @@ async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
         )
 
         if result and result.get("answer"):
+            response_content = result["answer"]
+            
+            # Extract follow-up suggestions
+            suggestions = []
+            try:
+                from ..utils.suggestion_extractor import extract_suggestions_from_response
+                suggestions = extract_suggestions_from_response(
+                    agent_response=response_content,
+                    agent_result=result,
+                    max_suggestions=5,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to extract suggestions: {e}")
+            
+            metadata = {
+                "intent": "intelligence_query",
+                "query_type": result.get("query_type"),
+                "context_summary": result.get("context_summary"),
+                "sources": result.get("sources", []),
+                "sources_count": len(result.get("sources", [])),
+                "agent_id": "intelligence-query-agent",
+                "fast_path": True,  # Indicates this used stored data
+            }
+            
+            if suggestions:
+                metadata["suggested_followups"] = suggestions
+            
             return ChatResponse(
                 type="message",
-                content=result["answer"],
+                content=response_content,
                 role="assistant",
                 session_id=message.session_id,
                 message_id=str(uuid4()),
                 timestamp=datetime.utcnow(),
-                metadata={
-                    "intent": "intelligence_query",
-                    "query_type": result.get("query_type"),
-                    "context_summary": result.get("context_summary"),
-                    "sources": result.get("sources", []),
-                    "sources_count": len(result.get("sources", [])),
-                    "agent_id": "intelligence-query-agent",
-                    "fast_path": True,  # Indicates this used stored data
-                },
+                metadata=metadata,
             )
         else:
             # No data found in stored activities, fall back to live MCP search
@@ -499,6 +610,9 @@ async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
 
 async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
     """Process message with research agent (RAG + live MCP calls)."""
+    # Lazy load agents if needed
+    _lazy_import_agents()
+    
     if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
         return ChatResponse(
             type="message",
@@ -528,6 +642,33 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
         # Check if MCP tools were used (from metadata)
         mcp_used = agent_result.metadata.get("mcp_used", False) if agent_result.metadata else False
         mcp_tools = agent_result.metadata.get("mcp_tools", []) if agent_result.metadata else []
+        
+        # Extract follow-up suggestions
+        suggestions = []
+        try:
+            from ..utils.suggestion_extractor import extract_suggestions_from_response
+            suggestions = extract_suggestions_from_response(
+                agent_response=response_content,
+                agent_result=response_data,
+                max_suggestions=5,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to extract suggestions: {e}")
+        
+        metadata = {
+            "intent": "knowledge_query",
+            "rag_used": True,
+            "mcp_used": mcp_used,
+            "mcp_tools": mcp_tools,
+            "sources": sources,
+            "sources_count": len(sources),
+            "confidence": confidence,
+            "agent_id": agent_result.metadata.get("agent_id", "research-agent") if agent_result.metadata else "research-agent",
+            "fast_path": False,  # Indicates this used live MCP calls
+        }
+        
+        if suggestions:
+            metadata["suggested_followups"] = suggestions
 
         return ChatResponse(
             type="message",
@@ -536,17 +677,7 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
             session_id=message.session_id,
             message_id=str(uuid4()),
             timestamp=datetime.utcnow(),
-            metadata={
-                "intent": "knowledge_query",
-                "rag_used": True,
-                "mcp_used": mcp_used,
-                "mcp_tools": mcp_tools,
-                "sources": sources,
-                "sources_count": len(sources),
-                "confidence": confidence,
-                "agent_id": agent_result.metadata.get("agent_id", "research-agent") if agent_result.metadata else "research-agent",
-                "fast_path": False,  # Indicates this used live MCP calls
-            },
+            metadata=metadata,
         )
     else:
         # Fallback to chat agent if research fails
@@ -568,8 +699,8 @@ async def process_smart_message(
     """
     logger.info(f"Processing smart message for session {message.session_id}")
 
-    # Detect intent
-    intent, confidence = detect_intent(message.content)
+    # Detect intent (now async - uses LLM if available, falls back to regex)
+    intent, confidence = await detect_intent(message.content)
     logger.info(f"Detected intent: {intent.value} (confidence: {confidence:.2f})")
 
     # Send status update to client if websocket provided
@@ -709,14 +840,7 @@ async def handle_smart_message(
         if "type" not in message_data:
             message_data["type"] = "message"
 
-        # DEBUG: Log message_data to see if user_id is present
-        logger.info(f"🔍 DEBUG: message_data keys: {list(message_data.keys())}")
-        logger.info(f"🔍 DEBUG: message_data.user_id = {message_data.get('user_id')}")
-
         chat_message = ChatMessage(**message_data)
-
-        # DEBUG: Log chat_message to see if user_id was set
-        logger.info(f"🔍 DEBUG: chat_message.user_id = {chat_message.user_id}")
 
         # Check if a specific agent is requested - if so, route to chat_handler
         agent_id = None

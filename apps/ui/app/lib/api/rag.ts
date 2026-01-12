@@ -4,8 +4,9 @@
  */
 
 import axios, { AxiosInstance } from "axios";
+import { RAG_SERVICE_URL } from "../config/api-urls";
 
-const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+const RAG_API_URL = RAG_SERVICE_URL;
 
 // Create axios instance for RAG API
 export const ragApiClient: AxiosInstance = axios.create({

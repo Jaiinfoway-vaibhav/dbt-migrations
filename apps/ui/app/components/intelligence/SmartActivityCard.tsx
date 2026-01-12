@@ -19,6 +19,7 @@ import {
   Reply,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { EMAIL_SERVICE_URL } from "@/lib/config/api-urls";
 import { formatDistanceToNow, parseISO, isValid } from "date-fns";
 import { EmailComposer } from "./EmailComposer";
 
@@ -110,7 +111,7 @@ export function SmartActivityCard({
   const handleSendEmail = async (emailData: any) => {
     try {
       // TODO: Replace with actual API endpoint
-      const response = await fetch('http://localhost:8010/api/email/send', {
+      const response = await fetch(`${EMAIL_SERVICE_URL}/api/email/send`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

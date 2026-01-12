@@ -18,7 +18,7 @@ import {
   ListChecks,
   Mail,
   MessageSquare,
-  Video,
+    Video,
   FileText,
   Plus,
   ArrowRight,
@@ -28,6 +28,9 @@ import {
   BarChart3,
   Network,
 } from "lucide-react";
+
+import { DAILY_BRIEFING_URL, EMAIL_SERVICE_URL, TASK_SERVICE_URL, CALENDAR_SERVICE_URL, MESSAGE_SERVICE_URL } from "@/lib/config/api-urls";
+
 import { SmartActivityCard } from "./SmartActivityCard";
 import { EmailComposer } from "./EmailComposer";
 import { MessageComposer } from "./MessageComposer";
@@ -90,7 +93,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
 
       // Get activities from daily-briefing service (uses synthetic data if enabled in .env)
       const activitiesResponse = await fetch(
-        `http://localhost:8008/api/activities?user_id=${encodeURIComponent(userId)}&hours=168`
+        `${DAILY_BRIEFING_URL}/api/activities?user_id=${encodeURIComponent(userId)}&hours=168`
       );
 
       if (!activitiesResponse.ok) {
@@ -345,7 +348,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
 
   const handleSendEmail = async (emailData: any) => {
     try {
-      const response = await fetch('http://localhost:8010/api/email/send', {
+      const response = await fetch(`${EMAIL_SERVICE_URL}/api/email/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -374,7 +377,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
   const handleCompleteTask = async (taskId: string) => {
     try {
       // Call ClickUp API to mark task as complete
-      const response = await fetch('http://localhost:8012/api/tasks/complete', {
+      const response = await fetch(`${TASK_SERVICE_URL}/api/tasks/complete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -421,7 +424,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
     });
 
     try {
-      const response = await fetch('http://localhost:8013/api/calendar/bulk-add', {
+      const response = await fetch(`${CALENDAR_SERVICE_URL}/api/calendar/bulk-add`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -500,7 +503,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
 
   const handleSnooze = async (activity: any, durationMinutes: number) => {
     try {
-      const response = await fetch('http://localhost:8008/api/activities/snooze', {
+      const response = await fetch(`${DAILY_BRIEFING_URL}/api/activities/snooze`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -524,7 +527,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
 
   const handleSendMessage = async (messageData: any) => {
     try {
-      const response = await fetch('http://localhost:8011/api/message/send', {
+      const response = await fetch(`${MESSAGE_SERVICE_URL}/api/message/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -569,7 +572,7 @@ export function ActionableMyDay({ userId }: ActionableMyDayProps) {
 
       case 'mark_read':
         // Mark email as read
-        fetch('http://localhost:8010/api/email/mark-read', {
+        fetch(`${EMAIL_SERVICE_URL}/api/email/mark-read`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

@@ -6,6 +6,7 @@ import { WebSocketMessage, WebSocketStatus, WebSocketMessageType, WebSocketMessa
 import { Message } from "@/lib/chat/types";
 import ApprovalRequestModal from "@/components/studio/chat/ApprovalRequestModal";
 import { useUser } from "@clerk/nextjs";
+import { WEBSOCKET_URL, WEBSOCKET_HTTP_URL } from "../config/api-urls";
 
 // Processing status for showing what the system is doing
 interface ProcessingStatus {
@@ -63,8 +64,7 @@ export function WebSocketProvider({
   const getWebSocketUrl = useCallback((sessionId: string | null) => {
     if (!sessionId) return null;
   
-    const baseUrl =
-      process.env.NEXT_PUBLIC_WEBSOCKET_URL ?? "ws://localhost:8004";
+    const baseUrl = WEBSOCKET_URL;
   
     const url = new URL(`/ws/chat/${sessionId}`, baseUrl);
   
@@ -420,8 +420,7 @@ export function WebSocketProvider({
   // Handle approval/rejection
   const handleApprove = useCallback(async (approvalId: string, reason?: string) => {
     try {
-      const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-      const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+      const httpUrl = WEBSOCKET_HTTP_URL;
       const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/approve`, {
         method: "POST",
         headers: {
@@ -443,8 +442,7 @@ export function WebSocketProvider({
 
   const handleReject = useCallback(async (approvalId: string, reason?: string) => {
     try {
-      const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-      const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+      const httpUrl = WEBSOCKET_HTTP_URL;
       const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/reject`, {
         method: "POST",
         headers: {

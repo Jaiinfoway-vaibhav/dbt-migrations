@@ -1,5 +1,6 @@
 import { FC, useState, useEffect, useRef } from "react";
 import { X, Globe, Copy, Check, Loader2, Link as LinkIcon, Users, Trash2, Shield, UserPlus, Search } from "lucide-react";
+import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 interface User {
     id: string;
@@ -90,7 +91,7 @@ const ShareModal: FC<ShareModalProps> = ({
         try {
             // Try API first
             const res = await fetch(
-                `http://localhost:8004/api/users/search?q=${encodeURIComponent(query)}&limit=10${currentUserId ? `&exclude_user_id=${currentUserId}` : ""}`
+                `${WEBSOCKET_HTTP_URL}/api/users/search?q=${encodeURIComponent(query)}&limit=10${currentUserId ? `&exclude_user_id=${currentUserId}` : ""}`
             );
             if (res.ok) {
                 const data = await res.json();
@@ -185,7 +186,7 @@ const ShareModal: FC<ShareModalProps> = ({
         }
 
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${id}/collaborators`, {
+            const res = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${id}/collaborators`, {
                 headers: { "X-User-Id": currentUserId || "" }
             });
             if (res.ok) {
@@ -209,7 +210,7 @@ const ShareModal: FC<ShareModalProps> = ({
         setError("");
         const isEmail = newCollaboratorId.includes("@");
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators`, {
+            const res = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${sessionId}/collaborators`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -242,7 +243,7 @@ const ShareModal: FC<ShareModalProps> = ({
         if (!sessionId) return;
 
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/collaborators/${userId}`, {
+            const res = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${sessionId}/collaborators/${userId}`, {
                 method: "DELETE",
                 headers: { "X-User-Id": currentUserId || "" }
             });
@@ -271,7 +272,7 @@ const ShareModal: FC<ShareModalProps> = ({
         setError("");
 
         try {
-            const res = await fetch(`http://localhost:8004/api/sessions/${sessionId}/publish`, {
+            const res = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${sessionId}/publish`, {
                 method: "POST",
                 headers: { "X-User-Id": currentUserId || "" }
             });

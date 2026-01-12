@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AlertTriangle, TrendingUp, TrendingDown, Minus, Users, Clock, Loader2 } from 'lucide-react';
+import { GRAPH_SERVICE_URL } from "@/lib/config/api-urls";
 
 /**
  * Manager Daily Brief Component
@@ -86,7 +87,7 @@ export default function ManagerDailyBrief({ userId, teamId }: ManagerDailyBriefP
       try {
         setLoading(true);
         const response = await fetch(
-          `http://localhost:8020/api/brief/manager`,
+          `${GRAPH_SERVICE_URL}/api/brief/manager`,
           {
             method: 'POST',
             headers: {

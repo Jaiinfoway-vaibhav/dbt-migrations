@@ -27,7 +27,8 @@ interface MindMapHistoryPanelProps {
     onViewSnapshot?: (snapshot: KnowledgeGraphSnapshot) => void;
 }
 
-const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+import { RAG_SERVICE_URL } from "@/lib/config/api-urls";
+const RAG_API_URL = RAG_SERVICE_URL;
 
 const MindMapHistoryPanel: React.FC<MindMapHistoryPanelProps> = ({ sessionId, onClose, onViewSnapshot }) => {
     const { user } = useUser();

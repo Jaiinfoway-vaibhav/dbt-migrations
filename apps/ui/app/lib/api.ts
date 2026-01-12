@@ -1,6 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosError } from "axios";
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";
+import { API_BASE_URL, WEBSOCKET_HTTP_URL } from "./config/api-urls";
 
 // Create axios instance with default config
 export const apiClient: AxiosInstance = axios.create({
@@ -95,16 +94,8 @@ export async function transcribeAudio(audioBlob: Blob): Promise<string> {
   const formData = new FormData();
   formData.append("file", audioBlob, "audio.wav");
 
-  // Convert WebSocket URL to HTTP URL if needed
-  let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-  if (websocketUrl.startsWith("ws://")) {
-    websocketUrl = websocketUrl.replace("ws://", "http://");
-  } else if (websocketUrl.startsWith("wss://")) {
-    websocketUrl = websocketUrl.replace("wss://", "https://");
-  }
-  
   const response = await axios.post(
-    `${websocketUrl}/api/transcription/transcribe`,
+    `${WEBSOCKET_HTTP_URL}/api/transcription/transcribe`,
     formData,
     {
       headers: {
@@ -130,24 +121,7 @@ export async function transcribeAudio(audioBlob: Blob): Promise<string> {
  * Helper to get HTTP URL from WebSocket URL
  */
 const getHttpUrl = () => {
-  const wsUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8400";
-  // Convert ws:// to http:// and wss:// to https://
-  if (wsUrl.startsWith("ws://")) {
-    const url = wsUrl.replace("ws://", "http://");
-    if (url.includes(":8400")) {
-      return url.replace(":8400", ":8004");
-    }
-    return url;
-  } else if (wsUrl.startsWith("wss://")) {
-    const url = wsUrl.replace("wss://", "https://");
-    if (url.includes(":8400")) {
-      return url.replace(":8400", ":8004");
-    }
-    return url;
-  } else if (wsUrl.startsWith("http://") || wsUrl.startsWith("https://")) {
-    return wsUrl;
-  }
-  return "http://localhost:8004";
+  return WEBSOCKET_HTTP_URL;
 };
 
 /**

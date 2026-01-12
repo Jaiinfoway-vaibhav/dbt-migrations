@@ -18,6 +18,7 @@ import {
   Trash2,
   Loader2,
 } from "lucide-react";
+import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 interface Meeting {
   id: string;
@@ -125,13 +126,7 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
   const fetchPastMeetings = async () => {
     setIsLoadingMeetings(true);
     try {
-      // Convert WebSocket URL to HTTP URL
-      let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-      if (websocketUrl.startsWith("ws://")) {
-        websocketUrl = websocketUrl.replace("ws://", "http://");
-      } else if (websocketUrl.startsWith("wss://")) {
-        websocketUrl = websocketUrl.replace("wss://", "https://");
-      }
+      const websocketUrl = WEBSOCKET_HTTP_URL;
       
       const apiUrl = `${websocketUrl}/api/meetings/`;
       console.log("[MeetingsModal] Fetching past meetings from:", apiUrl);
@@ -639,16 +634,8 @@ function MeetingCard({ meeting, isExpanded, onToggleExpanded, currentSessionId, 
                 }
                 
                 try {
-                  // Convert WebSocket URL to HTTP URL
-                  let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-                  if (websocketUrl.startsWith("ws://")) {
-                    websocketUrl = websocketUrl.replace("ws://", "http://");
-                  } else if (websocketUrl.startsWith("wss://")) {
-                    websocketUrl = websocketUrl.replace("wss://", "https://");
-                  }
-                  
                   // Build URL with optional target_session_id query parameter
-                  let apiUrl = `${websocketUrl}/api/meetings/${meeting.id || meeting.session_id}/convert-to-chat`;
+                  let apiUrl = `${WEBSOCKET_HTTP_URL}/api/meetings/${meeting.id || meeting.session_id}/convert-to-chat`;
                   if (currentSessionId) {
                     apiUrl += `?target_session_id=${encodeURIComponent(currentSessionId)}`;
                   }

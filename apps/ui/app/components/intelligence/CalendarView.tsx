@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
+import { CALENDAR_SERVICE_URL } from "@/lib/config/api-urls";
 import {
   Calendar,
   Clock,
@@ -46,9 +47,9 @@ export function CalendarView({ userId, onClose }: CalendarViewProps) {
     setError(null);
 
     try {
-      const response = await fetch(
-        `http://localhost:8013/api/calendar/events?user_id=${userId}`
-      );
+        const response = await fetch(
+          `${CALENDAR_SERVICE_URL}/api/calendar/events?user_id=${userId}`
+        );
 
       if (!response.ok) {
         throw new Error("Failed to fetch calendar events");

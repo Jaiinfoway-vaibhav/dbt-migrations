@@ -289,6 +289,11 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                         messagesEndRef={messagesEndRef}
                         sessionId={effectiveSessionId}
                         conversationId={isUUIDConversation ? effectiveSessionId : undefined}  // Keep for backward compatibility
+                        onSuggestionClick={(suggestion: string) => {
+                            // Populate input box with suggestion so user can review/edit before sending
+                            setInput(suggestion);
+                            inputRef.current?.focus();
+                        }}
                     />
                 )}
             </div>

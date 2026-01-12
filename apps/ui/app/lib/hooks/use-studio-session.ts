@@ -11,6 +11,7 @@ import {
   setUserConversationRole,
 } from '@/lib/store/slices/studioSessionSlice';
 import { Message } from '@/lib/store/slices/studioSessionSlice';
+import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 export const useStudioSession = () => {
   const { user } = useUser();
@@ -49,7 +50,7 @@ export const useStudioSession = () => {
           headers["X-User-Id"] = user.id;
         }
         
-        const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
+        const res = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${currentSessionId}?include_messages=true`, {
           headers,
         });
 

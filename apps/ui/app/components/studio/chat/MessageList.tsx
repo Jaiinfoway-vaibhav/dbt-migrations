@@ -7,6 +7,8 @@ import "highlight.js/styles/github-dark.css";
 import { useAppSelector } from "@/lib/store/hooks";
 import { selectUserId } from "@/lib/store/selectors";
 import ApprovalRequest from "./ApprovalRequest";
+import { FollowupSuggestions } from "./FollowupSuggestions";
+import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 interface Message {
     id: string;
@@ -45,6 +47,7 @@ interface MessageListProps {
     messagesEndRef: RefObject<HTMLDivElement | null>;
     conversationId?: string;  // Deprecated: use sessionId instead
     sessionId?: string;  // Session ID for API calls (can be session-* or UUID)
+    onSuggestionClick?: (suggestion: string) => void;  // Handler for suggestion clicks
 }
 
 // Get icon and color based on intent/message type
@@ -303,6 +306,7 @@ export const MessageList: FC<MessageListProps> = ({
     messagesEndRef,
     conversationId,  // Deprecated, kept for backward compatibility
     sessionId,  // Use sessionId if provided, fallback to conversationId
+    onSuggestionClick,
 }): React.ReactElement => {
     // Use sessionId if provided, otherwise fallback to conversationId for backward compatibility
     const effectiveSessionId = sessionId || conversationId;
@@ -424,8 +428,7 @@ export const MessageList: FC<MessageListProps> = ({
         });
 
         try {
-            const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-            const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+            const httpUrl = WEBSOCKET_HTTP_URL;
             // Use sessions API instead of conversations API
             const url = `${httpUrl}/api/sessions/${effectiveSessionId}/messages/${databaseMessageId}/feedback`;
             console.log("[MessageList] Calling feedback API:", url);
@@ -515,8 +518,7 @@ export const MessageList: FC<MessageListProps> = ({
                                         metadata={message.approvalRequest.metadata}
                                         onApprove={async (approvalId, reason) => {
                                             try {
-                                                const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-                                                const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+                                                const httpUrl = WEBSOCKET_HTTP_URL;
                                                 const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/approve`, {
                                                     method: "POST",
                                                     headers: {
@@ -536,8 +538,7 @@ export const MessageList: FC<MessageListProps> = ({
                                         }}
                                         onReject={async (approvalId, reason) => {
                                             try {
-                                                const websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-                                                const httpUrl = websocketUrl.replace(/^ws/, "http").replace(/^wss/, "https");
+                                                const httpUrl = WEBSOCKET_HTTP_URL;
                                                 const response = await fetch(`${httpUrl}/api/approvals/${approvalId}/reject`, {
                                                     method: "POST",
                                                     headers: {
@@ -569,6 +570,14 @@ export const MessageList: FC<MessageListProps> = ({
                                         {message.metadata?.results ? (
                                             <QueryResultsDisplay results={message.metadata.results as Record<string, unknown>} />
                                         ) : null}
+
+                                        {/* Follow-up Suggestions */}
+                                        {message.role === "assistant" && message.metadata?.suggested_followups && Array.isArray(message.metadata.suggested_followups) && message.metadata.suggested_followups.length > 0 && (
+                                            <FollowupSuggestions
+                                                suggestions={message.metadata.suggested_followups as string[]}
+                                                onSuggestionClick={onSuggestionClick || (() => {})}
+                                            />
+                                        )}
 
                                         {((message.sources && Array.isArray(message.sources) && message.sources.length > 0) ||
                                   (message.metadata?.sources && Array.isArray(message.metadata.sources) && message.metadata.sources.length > 0) ||

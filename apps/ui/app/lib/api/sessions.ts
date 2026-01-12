@@ -3,20 +3,10 @@
  * Provides functions to interact with the WebSocket and RAG services.
  */
 
-// API Configuration - use environment variables with smart fallbacks
-const getWsApiUrl = () => {
-    const wsUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8004";
-    // Convert ws:// to http:// for REST calls
-    if (wsUrl.startsWith("ws://")) {
-        return wsUrl.replace("ws://", "http://");
-    } else if (wsUrl.startsWith("wss://")) {
-        return wsUrl.replace("wss://", "https://");
-    }
-    return wsUrl;
-};
+import { WEBSOCKET_HTTP_URL, RAG_SERVICE_URL } from "../config/api-urls";
 
-const WS_API_URL = getWsApiUrl();
-const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+const WS_API_URL = WEBSOCKET_HTTP_URL;
+const RAG_API_URL = RAG_SERVICE_URL;
 
 // Types
 export interface Session {

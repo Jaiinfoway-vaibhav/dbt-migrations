@@ -15,7 +15,8 @@ import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, L
 import { useUser } from '@clerk/nextjs';
 
 // RAG API Configuration
-const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+import { RAG_SERVICE_URL } from "@/lib/config/api-urls";
+const RAG_API_URL = RAG_SERVICE_URL;
 
 // Types for knowledge graph
 interface GraphNode {

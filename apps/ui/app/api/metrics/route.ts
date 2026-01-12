@@ -1,8 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-
-const AGENT_SERVICE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
-const RAG_SERVICE_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+import { AGENT_SERVICE_URL, RAG_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface AgentStats {
   total_agents: number;

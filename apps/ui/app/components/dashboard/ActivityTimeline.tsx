@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { format, parseISO, isValid } from 'date-fns';
+import { DAILY_BRIEFING_URL } from "@/lib/config/api-urls";
 
 interface Activity {
   activity_type: string;
@@ -28,7 +29,7 @@ export function ActivityTimeline({ userId, days }: Props) {
         setError(null);
 
         const response = await fetch(
-          `http://localhost:8008/api/activities?user_id=${encodeURIComponent(userId)}&hours=${days * 24}`
+          `${DAILY_BRIEFING_URL}/api/activities?user_id=${encodeURIComponent(userId)}&hours=${days * 24}`
         );
 
         if (!response.ok) {

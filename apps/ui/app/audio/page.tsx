@@ -19,6 +19,7 @@ import {
   ChevronLeft,
   X,
 } from "lucide-react";
+import { AGENT_SERVICE_URL, WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 interface ProcessingResult {
   transcription?: string;
@@ -89,8 +90,8 @@ export default function AudioProcessingPage() {
     setError(null);
     setResult(null);
 
-    const AGENT_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
-    const WS_API_URL = process.env.NEXT_PUBLIC_WEBSOCKET_URL?.replace("ws://", "http://").replace("wss://", "https://") || "http://localhost:8004";
+    const AGENT_API_URL = AGENT_SERVICE_URL;
+    const WS_API_URL = WEBSOCKET_HTTP_URL;
 
     try {
       // Build processing tasks based on options
