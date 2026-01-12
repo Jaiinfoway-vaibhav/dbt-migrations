@@ -106,6 +106,7 @@ const ModalsContainer: FC<ModalsContainerProps> = ({
         <ArchitectureView
           onClose={() => dispatch(closeModal('showArchitecture'))}
           agentId={agentId}
+          sessionId={currentSessionId}
           onNodeClick={(nodeId: string, nodeData: any) => {
             if (onQuery) {
               const nodeLabel = nodeData?.label || nodeId;

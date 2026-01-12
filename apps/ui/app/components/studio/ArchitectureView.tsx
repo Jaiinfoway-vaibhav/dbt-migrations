@@ -125,6 +125,7 @@ interface ArchitectureViewProps {
     onNodeClick?: (nodeId: string, nodeData: any) => void;
     graphData?: KnowledgeGraphData | null;
     agentId?: string;
+    sessionId?: string | null;
 }
 
 const ArchitectureView: React.FC<ArchitectureViewProps> = ({
@@ -134,6 +135,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     onNodeClick,
     graphData: externalGraphData,
     agentId,
+    sessionId,
 }) => {
     const { user } = useUser();
     const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['root']));
@@ -152,7 +154,8 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 user_id: user?.id || 'anonymous',
                 max_nodes: 50,
                 mode: 'auto',
-                ...(agentId ? { agent_id: agentId } : {})
+                ...(agentId ? { agent_id: agentId } : {}),
+                ...(sessionId ? { session_id: sessionId } : {})
             };
             console.log('[ArchitectureView] 📤 Sending request:', requestBody);
 
