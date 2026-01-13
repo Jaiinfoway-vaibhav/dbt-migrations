@@ -498,11 +498,45 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             config = {"configurable": {"thread_id": message.session_id}}
                             
                             # Log before invocation
-                            logger.info(f"🚀 HIL: Invoking agent {agent_id} with HIL enabled")
+                            # HIL config can be in metadata (new format) or hil_config (old format)
+                            metadata = agent_config.get('metadata', {})
+                            if isinstance(metadata, str):
+                                import json
+                                try:
+                                    metadata = json.loads(metadata)
+                                except:
+                                    metadata = {}
+                            
+                            # Check both metadata and hil_config for HIL settings
+                            hil_config_dict = agent_config.get('hil_config', {})
+                            enable_hil = metadata.get('enable_hil') or hil_config_dict.get('enable_hil', False)
+                            critical_tools = metadata.get('critical_tools') or hil_config_dict.get('critical_tools', [])
+                            
+                            # If critical_tools is empty but hil_custom_rules exist, extract tool names
+                            if not critical_tools:
+                                hil_custom_rules = metadata.get('hil_custom_rules', [])
+                                if hil_custom_rules:
+                                    tool_names_from_rules = set()
+                                    for rule in hil_custom_rules:
+                                        if isinstance(rule, dict) and "tool_name" in rule:
+                                            tool_names_from_rules.add(rule["tool_name"])
+                                    if tool_names_from_rules:
+                                        critical_tools = list(tool_names_from_rules)
+                                        logger.info(f"🔧 HIL: Extracted {len(critical_tools)} critical tools from custom rules: {critical_tools}")
+                            
+                            logger.info(f"🚀 HIL: Invoking agent {agent_id}")
                             logger.info(f"🚀 HIL: Thread ID: {message.session_id}")
                             logger.info(f"🚀 HIL: Checkpointer present: {checkpointer is not None}")
-                            logger.info(f"🚀 HIL: HIL config: {agent_config.get('hil_config', {}).get('enable_hil', False)}")
-                            logger.info(f"🚀 HIL: Critical tools: {agent_config.get('hil_config', {}).get('critical_tools', [])}")
+                            logger.info(f"🚀 HIL: HIL enabled: {enable_hil}")
+                            logger.info(f"🚀 HIL: Critical tools configured: {critical_tools}")
+                            logger.info(f"🚀 HIL: Number of critical tools: {len(critical_tools)}")
+                            
+                            if not enable_hil:
+                                logger.warning(f"⚠️ HIL: HIL is NOT enabled for this agent! Interrupts will not work.")
+                            elif not critical_tools:
+                                logger.warning(f"⚠️ HIL: HIL is enabled but NO critical tools configured! Interrupts will not trigger.")
+                            else:
+                                logger.info(f"✅ HIL: HIL is enabled with {len(critical_tools)} critical tools - interrupts should work")
                             
                             agent_result_dict = await deep_agent.ainvoke({
                                 "messages": [{"role": "user", "content": message.content}],

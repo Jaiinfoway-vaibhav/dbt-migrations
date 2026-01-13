@@ -199,6 +199,22 @@ After your initial greeting, proceed with normal conversation based on the user'
             # Get tools that should be interrupted from critical_tools config
             critical_tools = hil_config.get("critical_tools", [])
             
+            # If critical_tools is empty but hil_custom_rules exist, extract tool names from rules
+            if not critical_tools:
+                hil_custom_rules = hil_config.get("hil_custom_rules", [])
+                if hil_custom_rules:
+                    # Extract unique tool names from custom rules
+                    tool_names_from_rules = set()
+                    for rule in hil_custom_rules:
+                        if isinstance(rule, dict) and "tool_name" in rule:
+                            tool_names_from_rules.add(rule["tool_name"])
+                    
+                    if tool_names_from_rules:
+                        critical_tools = list(tool_names_from_rules)
+                        logger.info(f"🔧 HIL: Extracted {len(critical_tools)} critical tools from custom rules: {critical_tools}")
+                        # Update hil_config with extracted tools
+                        hil_config["critical_tools"] = critical_tools
+            
             if critical_tools:
                 try:
                     from .hil_middleware import create_hil_middleware
@@ -209,11 +225,11 @@ After your initial greeting, proceed with normal conversation based on the user'
                     )
                     if hil_middleware:
                         middleware.append(hil_middleware)
-                        logger.info(f"HIL middleware enabled for {len(critical_tools)} tools")
+                        logger.info(f"✅ HIL middleware enabled for {len(critical_tools)} tools: {critical_tools}")
                 except Exception as e:
                     logger.warning(f"Failed to create HIL middleware: {e}")
             else:
-                logger.info(f"HIL enabled but no critical_tools configured")
+                logger.warning(f"⚠️ HIL enabled but no critical_tools configured and no tool names found in custom rules")
 
         # 4. Configure memory backend
         backend = None

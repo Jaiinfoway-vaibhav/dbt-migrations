@@ -292,19 +292,20 @@ async def handle_approval_response(
         except Exception as e:
             logger.warning(f"⚠️ Failed to check/resume interrupt: {e}. This is OK if using HIL wrapper approach.")
         
-        # Send confirmation back to UI
-        await manager.broadcast_to_session(
-            {
-                "type": "approval_updated",
-                "approval_id": approval_id,
-                "status": decision,
-                "session_id": session_id,
-                "timestamp": datetime.utcnow().isoformat(),
-            },
-            session_id=session_id,
-        )
-    else:
-        logger.warning(f"Failed to update approval {approval_id} (not found or already resolved)")
+            # Send confirmation back to UI (only if success is True)
+            await manager.broadcast_to_session(
+                {
+                    "type": "approval_updated",
+                    "approval_id": approval_id,
+                    "status": decision,
+                    "session_id": session_id,
+                    "timestamp": datetime.utcnow().isoformat(),
+                },
+                session_id=session_id,
+            )
+        else:
+            # If success is False, log warning
+            logger.warning(f"Failed to update approval {approval_id} (not found or already resolved)")
     
     return success
 
