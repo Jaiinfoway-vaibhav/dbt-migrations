@@ -20,6 +20,10 @@ from enum import Enum
 from pydantic import BaseModel, Field
 from langchain_core.prompts import ChatPromptTemplate
 from services.agents.src.llm_factory import create_llm_settings
+from services.agents.src.agents.chat_agent import ChatAgent
+from services.agents.src.agents.research_agent import ResearchAgent
+from services.agents.src.agents.analytics_agent import AnalyticsAgent
+from services.agents.src.agents.intelligence_query_agent import IntelligenceQueryAgent
 from ..models.messages import ChatMessage, ChatResponse
 from ..connection_manager import manager
 
@@ -39,113 +43,38 @@ project_root = services_path.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-# Lazy import agents to avoid dependency issues at module load time
-ChatAgent = None
-ResearchAgent = None
-AnalyticsAgent = None
-IntelligenceQueryAgent = None
-
 CHAT_AGENT_AVAILABLE = False
 RESEARCH_AGENT_AVAILABLE = False
 ANALYTICS_AGENT_AVAILABLE = False
 INTELLIGENCE_AGENT_AVAILABLE = False
 
-# Track import failures to avoid repeated attempts
-_agents_import_failed = False
-
 # LLM for intent detection (lazy loaded)
-_intent_llm = None
-_llm_settings = None
-_intent_llm_available = False
-
-def _lazy_import_agents():
-    """Lazy import all agents - only import when needed."""
-    global ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent
-    global CHAT_AGENT_AVAILABLE, RESEARCH_AGENT_AVAILABLE, ANALYTICS_AGENT_AVAILABLE, INTELLIGENCE_AGENT_AVAILABLE
-    global _agents_import_failed
-
-    # If we've already tried and failed, don't try again
-    if _agents_import_failed:
-        return
-
-    # If all agents are already imported, return early
-    if all([ChatAgent, ResearchAgent, AnalyticsAgent, IntelligenceQueryAgent]):
-        return
-
-    # Add agents service src directory to path to enable proper package imports
-    # This allows imports like: from src.agents.chat_agent import ChatAgent
-    agents_service_parent = project_root / "services" / "agents"
-
-    if str(agents_service_parent) not in sys.path:
-        sys.path.insert(0, str(agents_service_parent))
-
-    try:
-        # Import using src.agents.* to support relative imports within agents service
-        from src.agents.chat_agent import ChatAgent as ChatAgentClass
-        ChatAgent = ChatAgentClass
-        CHAT_AGENT_AVAILABLE = True
-        logger.info("✓ ChatAgent imported successfully")
-    except Exception as e:
-        logger.warning(f"ChatAgent not available: {e}")
-        ChatAgent = None
-        CHAT_AGENT_AVAILABLE = False
-
-    try:
-        from src.agents.research_agent import ResearchAgent as ResearchAgentClass
-        ResearchAgent = ResearchAgentClass
-        RESEARCH_AGENT_AVAILABLE = True
-        logger.info("✓ ResearchAgent imported successfully")
-    except Exception as e:
-        logger.warning(f"ResearchAgent not available: {e}")
-        ResearchAgent = None
-        RESEARCH_AGENT_AVAILABLE = False
-
-    try:
-        from src.agents.analytics_agent import AnalyticsAgent as AnalyticsAgentClass
-        AnalyticsAgent = AnalyticsAgentClass
-        ANALYTICS_AGENT_AVAILABLE = True
-        logger.info("✓ AnalyticsAgent imported successfully")
-    except Exception as e:
-        logger.warning(f"AnalyticsAgent not available: {e}")
-        AnalyticsAgent = None
-        ANALYTICS_AGENT_AVAILABLE = False
-
-    try:
-        from src.agents.intelligence_query_agent import IntelligenceQueryAgent as IntelligenceQueryAgentClass
-        IntelligenceQueryAgent = IntelligenceQueryAgentClass
-        INTELLIGENCE_AGENT_AVAILABLE = True
-        logger.info("✓ IntelligenceQueryAgent imported successfully")
-    except Exception as e:
-        logger.warning(f"IntelligenceQueryAgent not available: {e}")
-        IntelligenceQueryAgent = None
-        INTELLIGENCE_AGENT_AVAILABLE = False
-        _agents_import_failed = True  # Mark as failed if critical agent fails
+INTENT_LLM = None
+INTENT_LLM_BASE = None  # Base LLM without structured output (for fallback parsing)
+LLM_SETTINGS = None
+INTENT_LLM_AVAILABLE = False
 
 
 def _init_intent_llm():
     """Initialize LLM for intent detection."""
-    global _intent_llm, _llm_settings, _intent_llm_available
+    global INTENT_LLM, INTENT_LLM_BASE, LLM_SETTINGS, INTENT_LLM_AVAILABLE
     
-    if _intent_llm is not None:
-        return _intent_llm
+    if INTENT_LLM is not None:
+        return INTENT_LLM
     
     try:
-        # Import llm_factory from agents service
-        agents_service_path = project_root / "services" / "agents" / "src"
-        if str(agents_service_path) not in sys.path:
-            sys.path.insert(0, str(agents_service_path))
         
-        _llm_settings = create_llm_settings()
+        LLM_SETTINGS = create_llm_settings()
         
         # Import LLM classes
-        provider = _llm_settings.get("provider", "openrouter")
-        api_key = _llm_settings.get("api_key", "")
-        model_name = _llm_settings.get("model", "anthropic/claude-sonnet-4")
-        base_url = _llm_settings.get("base_url")
+        provider = LLM_SETTINGS.get("provider", "openrouter")
+        api_key = LLM_SETTINGS.get("api_key", "")
+        model_name = LLM_SETTINGS.get("model", "anthropic/claude-sonnet-4")
+        base_url = LLM_SETTINGS.get("base_url")
         
         if not api_key:
             logger.warning("No API key found for LLM, intent detection will use regex fallback")
-            _intent_llm_available = False
+            INTENT_LLM_AVAILABLE = False
             return None
         
         if provider == "openai":
@@ -171,15 +100,18 @@ def _init_intent_llm():
                 temperature=0.0,
             )
         
+        # Store base LLM for fallback parsing
+        INTENT_LLM_BASE = llm
+        
         # Use structured output for deterministic classification
-        _intent_llm = llm.with_structured_output(RoutingIntentOutput)
-        _intent_llm_available = True
+        INTENT_LLM = llm.with_structured_output(RoutingIntentOutput)
+        INTENT_LLM_AVAILABLE = True
         logger.info("✓ Intent detection LLM initialized successfully")
-        return _intent_llm
+        return INTENT_LLM
         
     except Exception as e:
         logger.warning(f"Failed to initialize intent detection LLM: {e}. Will use regex fallback.")
-        _intent_llm_available = False
+        INTENT_LLM_AVAILABLE = False
         return None
 
 
@@ -219,7 +151,7 @@ async def detect_intent_llm(message: str) -> Optional[Tuple[MessageIntent, float
     """
     # Initialize LLM if needed
     llm = _init_intent_llm()
-    if not llm or not _intent_llm_available:
+    if not llm or not INTENT_LLM_AVAILABLE:
         return None
     
     try:
@@ -271,7 +203,14 @@ When in doubt between general_chat and knowledge_query:
 - If it's about current conversation → general_chat
 - If it requires external search/API → knowledge_query
 
-Respond with the intent, confidence (0.0-1.0), and brief reasoning."""),
+CRITICAL: You MUST respond with valid JSON only in this exact format:
+{{
+  "intent": "general_chat|intelligence_query|knowledge_query|analytics_query|hybrid",
+  "confidence": 0.0-1.0,
+  "reasoning": "brief explanation"
+}}
+
+Do NOT use markdown formatting. Return ONLY valid JSON."""),
             ("human", "Classify this message: {message}"),
         ])
         
@@ -296,6 +235,84 @@ Respond with the intent, confidence (0.0-1.0), and brief reasoning."""),
         return intent, result.confidence
         
     except Exception as e:
+        # If structured output fails, try to extract intent from the error message or retry with raw LLM
+        if "json_invalid" in str(e) or "Invalid JSON" in str(e):
+            logger.debug(f"Structured output failed, attempting to parse response from error or retry")
+            try:
+                import json
+                import re
+                
+                # First, try to extract from the error message itself (it contains the raw response)
+                error_str = str(e)
+                raw_text = None
+                
+                # Look for the input_value in the error message
+                input_match = re.search(r"input_value='([^']+)'", error_str)
+                if input_match:
+                    raw_text = input_match.group(1)
+                
+                # If not in error, get raw response by calling base LLM without structured output
+                if not raw_text and INTENT_LLM_BASE:
+                    try:
+                        raw_chain = prompt | INTENT_LLM_BASE
+                        raw_response = await raw_chain.ainvoke({"message": message})
+                        raw_text = raw_response.content if hasattr(raw_response, 'content') else str(raw_response)
+                    except Exception:
+                        pass  # If base LLM call fails, continue with what we have
+                
+                if raw_text:
+                    # Try to extract JSON from markdown or text
+                    # Look for JSON code blocks first
+                    json_match = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', raw_text, re.DOTALL)
+                    if json_match:
+                        json_str = json_match.group(1)
+                        parsed = json.loads(json_str)
+                    else:
+                        # Look for JSON object in text
+                        json_match = re.search(r'\{[^{}]*"intent"[^{}]*"confidence"[^{}]*\}', raw_text, re.DOTALL)
+                        if json_match:
+                            json_str = json_match.group(0)
+                            parsed = json.loads(json_str)
+                        else:
+                            # Try to extract intent from markdown format (like **Intent**: general_chat)
+                            intent_match = re.search(r'\*\*Intent\*\*:\s*(\w+)', raw_text, re.IGNORECASE)
+                            confidence_match = re.search(r'\*\*Confidence\*\*:\s*([\d.]+)', raw_text, re.IGNORECASE)
+                            
+                            if intent_match:
+                                extracted_intent = intent_match.group(1).lower()
+                                extracted_confidence = float(confidence_match.group(1)) if confidence_match else 0.75
+                                
+                                intent_map = {
+                                    "general_chat": MessageIntent.GENERAL_CHAT,
+                                    "intelligence_query": MessageIntent.INTELLIGENCE_QUERY,
+                                    "knowledge_query": MessageIntent.KNOWLEDGE_QUERY,
+                                    "analytics_query": MessageIntent.ANALYTICS_QUERY,
+                                    "hybrid": MessageIntent.HYBRID,
+                                }
+                                
+                                intent = intent_map.get(extracted_intent)
+                                if intent:
+                                    logger.info(f"Extracted intent from markdown: {intent.value} (confidence: {extracted_confidence:.2f})")
+                                    return intent, extracted_confidence
+                            raise ValueError("Could not extract intent from response")
+                    
+                    # Parse extracted JSON
+                    intent_map = {
+                        "general_chat": MessageIntent.GENERAL_CHAT,
+                        "intelligence_query": MessageIntent.INTELLIGENCE_QUERY,
+                        "knowledge_query": MessageIntent.KNOWLEDGE_QUERY,
+                        "analytics_query": MessageIntent.ANALYTICS_QUERY,
+                        "hybrid": MessageIntent.HYBRID,
+                    }
+                    intent = intent_map.get(parsed.get("intent", "").lower())
+                    confidence = float(parsed.get("confidence", 0.75))
+                    
+                    if intent:
+                        logger.info(f"Parsed intent from JSON: {intent.value} (confidence: {confidence:.2f})")
+                        return intent, confidence
+            except Exception as parse_error:
+                logger.debug(f"Failed to parse raw response: {parse_error}")
+        
         logger.warning(f"LLM intent detection failed: {e}, will use fallback")
         return None
 
@@ -376,8 +393,6 @@ async def send_status_update(
 
 async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
     """Process message with chat agent (no RAG)."""
-    # Lazy load agents if needed
-    _lazy_import_agents()
     
     if not CHAT_AGENT_AVAILABLE or ChatAgent is None:
         return ChatResponse(
@@ -443,8 +458,6 @@ async def process_with_chat_agent(message: ChatMessage) -> ChatResponse:
 
 async def process_with_analytics_agent(message: ChatMessage, db_config: Optional[Dict[str, Any]] = None) -> ChatResponse:
     """Process message with analytics agent (database queries)."""
-    # Lazy load agents if needed
-    _lazy_import_agents()
     
     if not ANALYTICS_AGENT_AVAILABLE or AnalyticsAgent is None:
         return ChatResponse(
@@ -536,8 +549,6 @@ async def process_with_analytics_agent(message: ChatMessage, db_config: Optional
 
 async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
     """Process message with intelligence query agent (uses stored Daily Briefing data - FAST)."""
-    # Lazy load agents if needed
-    _lazy_import_agents()
     
     if not INTELLIGENCE_AGENT_AVAILABLE or IntelligenceQueryAgent is None:
         logger.warning("Intelligence agent not available, falling back to research agent")
@@ -610,8 +621,6 @@ async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
 
 async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
     """Process message with research agent (RAG + live MCP calls)."""
-    # Lazy load agents if needed
-    _lazy_import_agents()
     
     if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
         return ChatResponse(

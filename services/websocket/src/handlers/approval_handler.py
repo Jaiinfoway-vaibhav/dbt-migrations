@@ -8,8 +8,22 @@ import logging
 from typing import Optional
 from datetime import datetime
 
-
 logger = logging.getLogger(__name__)
+
+# Import Phoenix tracing utilities
+try:
+    from shared.tracing.phoenix_tracer import trace_span, add_session_context, add_agent_context
+    PHOENIX_AVAILABLE = True
+except ImportError:
+    PHOENIX_AVAILABLE = False
+    # Create no-op functions if Phoenix not available
+    def trace_span(name, attributes=None):
+        from contextlib import nullcontext
+        return nullcontext()
+    def add_session_context(session_id, user_id):
+        pass
+    def add_agent_context(agent_id, agent_name=None):
+        pass
 
 
 async def handle_approval_request(
@@ -105,23 +119,37 @@ async def handle_approval_response(
     
     This is called when the user approves or rejects an action via the UI.
     """
-    # Update approval status
-    response_metadata = {}
-    if reason:
-        response_metadata["reason"] = reason
-    
-    success = await update_approval(
-        approval_id=approval_id,
-        status=decision,
-        user_id=user_id,
-        response_metadata=response_metadata if response_metadata else None,
-    )
-    
-    if success:
-        # Signal the waiting tool wrapper
-        set_approval_status(approval_id, decision)
+    # Add Phoenix span for approval decision
+    with trace_span("hil.approval_decision", {
+        "approval_id": approval_id,
+        "session_id": session_id,
+        "user_id": user_id,
+        "decision": decision,
+    }) as decision_span:
+        add_session_context(session_id, user_id)
         
-        logger.info(f"✅ Approval {approval_id} {decision} by user {user_id}")
+        # Update approval status
+        response_metadata = {}
+        if reason:
+            response_metadata["reason"] = reason
+        
+        success = await update_approval(
+            approval_id=approval_id,
+            status=decision,
+            user_id=user_id,
+            response_metadata=response_metadata if response_metadata else None,
+        )
+        
+        if success:
+            # Signal the waiting tool wrapper
+            set_approval_status(approval_id, decision)
+            
+            logger.info(f"✅ Approval {approval_id} {decision} by user {user_id}")
+            
+            if decision_span:
+                decision_span.set_attribute("hil.approval_updated", True)
+                if reason:
+                    decision_span.set_attribute("hil.approval_reason", reason[:200])  # Truncate for attribute limits
         
         # Check if this is a LangChain native interrupt that needs resuming
         try:
@@ -198,6 +226,12 @@ async def handle_approval_response(
                     logger.info(f"✅ All {len(approval_ids)} approvals resolved for session {session_id}, resuming agent execution")
                     logger.info(f"🔄 Decisions: {decisions}")
                     
+                    # Update decision span with resume trigger
+                    if decision_span:
+                        decision_span.set_attribute("hil.all_approvals_resolved", True)
+                        decision_span.set_attribute("hil.total_approvals", len(approval_ids))
+                        decision_span.set_attribute("hil.agent_id", agent_id or "unknown")
+                    
                     # Resume the agent with decisions using LangChain Command
                     try:
                         from .chat_handler import _resume_agent_execution
@@ -213,6 +247,10 @@ async def handle_approval_response(
                         if agent_result:
                             # Process the resumed agent result and send response to UI
                             logger.info(f"✅ Agent execution resumed, processing result")
+                            
+                            if decision_span:
+                                decision_span.set_attribute("hil.resume_triggered", True)
+                                decision_span.set_attribute("hil.resume_success", True)
                             
                             # Extract response from agent result
                             if isinstance(agent_result, dict):
