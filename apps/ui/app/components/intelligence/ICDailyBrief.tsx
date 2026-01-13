@@ -81,7 +81,7 @@ export default function ICDailyBrief({ userId }: ICDailyBriefProps) {
     async function fetchICBrief() {
       try {
         setLoading(true);
-        const response = await fetch(`http://localhost:8020/api/brief/ic`, {
+        const response = await fetch(`${GRAPH_SERVICE_URL}/api/brief/ic`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

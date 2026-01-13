@@ -3,6 +3,7 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Users, Briefcase, FileText, Hash, TrendingUp, Network, ZoomIn, ZoomOut, Maximize2, Search } from "lucide-react";
 import { useEffect, useState, useMemo, useRef } from "react";
+import { GRAPH_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface KnowledgeGraphProps {
   activities: any[];
@@ -367,7 +368,7 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
     async function fetchGraphStats() {
       try {
         setLoadingStats(true);
-        const response = await fetch('http://localhost:8020/api/graph/stats');
+        const response = await fetch(`${GRAPH_SERVICE_URL}/api/graph/stats`);
         if (response.ok) {
           const data = await response.json();
           const stats = data.stats || data; // Handle both {stats: {...}} and direct object
@@ -401,7 +402,7 @@ export function KnowledgeGraph({ activities, onClose }: KnowledgeGraphProps) {
     async function fetchGraphVisualization() {
       try {
         setLoadingGraph(true);
-        const response = await fetch('http://localhost:8020/api/graph/visualization?limit=30');
+        const response = await fetch(`${GRAPH_SERVICE_URL}/api/graph/visualization?limit=30`);
         if (response.ok) {
           const data = await response.json();
           console.log('🔗 Neo4j Graph Visualization Data:', data);

@@ -10,6 +10,7 @@ export interface Message {
     event?: string;
     error?: boolean;
     code?: string;
+    suggested_followups?: string[];  // Array of suggested follow-up questions/actions
     [key: string]: unknown;
   };
   approvalRequest?: {

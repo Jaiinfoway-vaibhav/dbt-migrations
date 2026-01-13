@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { DAILY_BRIEFING_URL } from "@/lib/config/api-urls";
 
 interface Collaborator {
   name: string;
@@ -26,7 +27,7 @@ export function PeopleHeatmap({ userId, days }: Props) {
         setError(null);
 
         const response = await fetch(
-          `http://localhost:8008/api/graph/collaborators?user_email=${encodeURIComponent(userId)}&days=${days}`
+          `${DAILY_BRIEFING_URL}/api/graph/collaborators?user_email=${encodeURIComponent(userId)}&days=${days}`
         );
 
         if (!response.ok) {

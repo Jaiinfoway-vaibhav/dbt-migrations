@@ -141,6 +141,15 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.error(f"Failed to connect to Redis: {e}")
 
+    # Initialize Phoenix tracing
+    try:
+        from shared.tracing.phoenix_tracer import init_phoenix_tracing, shutdown_tracing
+        init_phoenix_tracing()
+    except ImportError:
+        logger.info("Phoenix tracing not available (packages not installed)")
+    except Exception as e:
+        logger.warning(f"Failed to initialize Phoenix tracing: {e}")
+
     # Start background task for abrupt end detection
     async def check_abrupt_ends_periodically():
         while True:
@@ -163,6 +172,13 @@ async def lifespan(app: FastAPI):
 
     if settings.redis_enabled:
         await close_redis_client()
+
+    # Shutdown Phoenix tracing
+    try:
+        from shared.tracing.phoenix_tracer import shutdown_tracing
+        shutdown_tracing()
+    except Exception:
+        pass
 
     # Close database connection
     if db_pool:

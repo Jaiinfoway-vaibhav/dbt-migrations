@@ -98,6 +98,7 @@ import { useStudioSessionInit } from "@/lib/hooks/use-studio-session-init";
 import { createContentHandlers } from "@/lib/handlers/studio-content-handlers";
 import { setLiveTranscript } from "@/lib/store/slices/studioModalsSlice";
 import { setCurrentSessionId } from "@/lib/store/slices/studioSessionSlice";
+import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 
 
@@ -515,7 +516,7 @@ function KnowledgePageContent({
                             if (userId) {
                                 accessCheckHeaders["X-User-Id"] = userId;
                             }
-                            const accessCheck = await fetch(`http://localhost:8004/api/sessions/${conversationId}`, {
+                            const accessCheck = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${conversationId}`, {
                                 headers: accessCheckHeaders
                             });
 
@@ -836,7 +837,7 @@ function KnowledgePageContent({
                                                 if (userId) {
                                                     accessCheckHeaders["X-User-Id"] = userId;
                                                 }
-                                                const accessCheck = await fetch(`http://localhost:8004/api/sessions/${sessionId}`, {
+                                                const accessCheck = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${sessionId}`, {
                                                     headers: accessCheckHeaders
                                                 });
                                                 if (accessCheck.ok) {
@@ -1191,7 +1192,7 @@ function KnowledgePageContent({
                             if (userId) {
                                 headers["X-User-Id"] = userId;
                             }
-                            const res = await fetch(`http://localhost:8004/api/sessions/${currentSessionId}?include_messages=true`, {
+                            const res = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${currentSessionId}?include_messages=true`, {
                                 headers
                             });
                             if (res.ok) {

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Loader2, AlertTriangle, TrendingUp, Users, CheckCircle2, Clock, ArrowRight, AlertCircle } from 'lucide-react';
+import { GRAPH_SERVICE_URL } from "@/lib/config/api-urls";
 
 // Simple Card components
 const Card = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => (
@@ -180,7 +181,7 @@ export default function IntelligenceBrief({ userId, role, teamId }: Intelligence
 
     try {
       let url = '';
-      let options: RequestInit = {
+      const options: RequestInit = {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
@@ -188,15 +189,15 @@ export default function IntelligenceBrief({ userId, role, teamId }: Intelligence
       };
 
       if (role === 'IC') {
-        url = `http://localhost:8020/api/brief/ic`;
+        url = `${GRAPH_SERVICE_URL}/api/brief/ic`;
         options.method = 'POST';
         options.body = JSON.stringify({ user_id: userId });
       } else if (role === 'Manager' && teamId) {
-        url = `http://localhost:8020/api/brief/manager`;
+        url = `${GRAPH_SERVICE_URL}/api/brief/manager`;
         options.method = 'POST';
         options.body = JSON.stringify({ user_id: userId, team_id: teamId });
       } else if (role === 'Leadership') {
-        url = `http://localhost:8020/api/brief/leadership`;
+        url = `${GRAPH_SERVICE_URL}/api/brief/leadership`;
         options.method = 'GET';
       }
 

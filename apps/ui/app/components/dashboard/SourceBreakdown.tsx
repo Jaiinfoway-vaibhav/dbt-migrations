@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { DAILY_BRIEFING_URL } from "@/lib/config/api-urls";
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4'];
 
@@ -23,7 +24,7 @@ export function SourceBreakdown({ userId, days }: Props) {
         setError(null);
 
         const response = await fetch(
-          `http://localhost:8008/api/stats?user_id=${encodeURIComponent(userId)}&days=${days}`
+          `${DAILY_BRIEFING_URL}/api/stats?user_id=${encodeURIComponent(userId)}&days=${days}`
         );
 
         if (!response.ok) {

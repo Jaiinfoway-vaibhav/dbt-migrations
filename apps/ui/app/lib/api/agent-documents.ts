@@ -3,7 +3,9 @@
  * Handles uploading and managing documents for agent knowledge bases.
  */
 
-const RAG_API_URL = process.env.NEXT_PUBLIC_RAG_API_URL || "http://localhost:8002";
+import { RAG_SERVICE_URL } from "../config/api-urls";
+
+const RAG_API_URL = RAG_SERVICE_URL;
 
 export interface AgentDocument {
   document_id: string;

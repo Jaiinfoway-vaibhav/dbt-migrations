@@ -2261,6 +2261,15 @@ async def startup():
     logger.info("Agent Factory starting up...")
     # Initialize database schema
     await init_schema()
+    
+    # Initialize Phoenix tracing
+    try:
+        from shared.tracing.phoenix_tracer import init_phoenix_tracing, shutdown_tracing
+        init_phoenix_tracing()
+    except ImportError:
+        logger.info("Phoenix tracing not available (packages not installed)")
+    except Exception as e:
+        logger.warning(f"Failed to initialize Phoenix tracing: {e}")
 
 
 @app.on_event("shutdown")
@@ -2466,6 +2475,13 @@ async def get_seeded_claims_stats(
 @app.on_event("shutdown")
 async def shutdown_event():
     """Cleanup on shutdown."""
+    # Shutdown Phoenix tracing
+    try:
+        from shared.tracing.phoenix_tracer import shutdown_tracing
+        shutdown_tracing()
+    except Exception:
+        pass
+    
     if http_client:
         await http_client.aclose()
     await workflow.close()

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Calendar, Clock, Users, Video, Plus, Trash2 } from "lucide-react";
+import { CALENDAR_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface MeetingSchedulerModalProps {
   userId: string;
@@ -81,7 +82,7 @@ export function MeetingSchedulerModal({
       // Combine date and time into ISO 8601 format
       const startDateTime = new Date(`${startDate}T${startTime}`).toISOString();
 
-      const response = await fetch("http://localhost:8013/api/meeting/schedule", {
+        const response = await fetch(`${CALENDAR_SERVICE_URL}/api/meeting/schedule`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

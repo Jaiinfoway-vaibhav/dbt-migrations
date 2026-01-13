@@ -1,6 +1,7 @@
 import { FC, useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Bell, Loader2, MessageSquare, ExternalLink } from "lucide-react";
+import { WEBSOCKET_HTTP_URL, WEBSOCKET_URL } from "@/lib/config/api-urls";
 
 interface Notification {
     id: string;
@@ -40,7 +41,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onSess
         console.log(`[NotificationCenter] 🔍 Fetching notifications for user: ${currentUserId}`);
         setLoading(true);
         try {
-            const url = "http://localhost:8004/api/notifications/";
+            const url = `${WEBSOCKET_HTTP_URL}/api/notifications/`;
             console.log(`[NotificationCenter] Making request to: ${url}`);
             console.log(`[NotificationCenter] Headers: X-User-Id=${currentUserId}`);
             
@@ -84,7 +85,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onSess
                 return;
             }
 
-            const wsUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8004";
+            const wsUrl = WEBSOCKET_URL;
             // Use a special session ID for notifications - backend will track by user_id
             const notificationSessionId = `notifications-${currentUserId}`;
             const url = `${wsUrl}/ws/chat/${notificationSessionId}?user_id=${currentUserId}`;
@@ -171,7 +172,7 @@ const NotificationCenter: FC<NotificationCenterProps> = ({ currentUserId, onSess
 
     const markAsRead = async (id: string) => {
         try {
-            await fetch(`http://localhost:8004/api/notifications/${id}/read`, {
+            await fetch(`${WEBSOCKET_HTTP_URL}/api/notifications/${id}/read`, {
                 method: "POST",
                 headers: { "X-User-Id": currentUserId }
             });

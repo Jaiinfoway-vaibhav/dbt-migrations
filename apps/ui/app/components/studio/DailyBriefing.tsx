@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import {
     X,
     Mail,
@@ -11,30 +11,21 @@ import {
     FileText,
     Clock,
     AlertCircle,
-    ChevronRight,
     RefreshCw,
     Sparkles,
     Inbox,
     Users,
     ExternalLink,
-    Filter,
     Sun,
     Coffee,
     Zap,
     TrendingUp,
-    Bell,
-    MailOpen,
-    MessageCircle,
-    ListTodo,
-    Video,
     Loader2,
-    Settings,
     Send,
-    LayoutDashboard,
 } from "lucide-react";
-import { Spectacular3DDashboard } from "../dashboard/Spectacular3DDashboard";
 import { IntelligentMyDay } from "../intelligence/IntelligentMyDay";
 import { formatDistanceToNow, parseISO, isValid, format, subHours } from "date-fns";
+import { CONTEXT_AGGREGATOR_URL, DAILY_BRIEFING_URL } from "@/lib/config/api-urls";
 
 // Types matching Context Aggregator API
 interface Email {
@@ -182,10 +173,6 @@ export default function DailyBriefing({
     const [hours, setHours] = useState(168);
     const [refreshing, setRefreshing] = useState(false);
     const [dataSource, setDataSource] = useState<'stored' | 'live' | null>(null);
-
-    // Define constants and functions that will be used by useEffect
-    const CONTEXT_AGGREGATOR_URL = "http://localhost:8006";
-    const DAILY_BRIEFING_URL = "http://localhost:8008";
 
     const fetchContext = async (forceLive = false) => {
         if (!userId) return;

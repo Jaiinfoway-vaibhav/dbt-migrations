@@ -4,8 +4,7 @@
  */
 
 import axios, { AxiosInstance } from "axios";
-
-const AGENT_FACTORY_URL = process.env.NEXT_PUBLIC_AGENT_FACTORY_URL || "http://localhost:8007";
+import { AGENT_FACTORY_URL } from "../config/api-urls";
 
 // Create axios instance for Agent Factory API
 export const agentFactoryClient: AxiosInstance = axios.create({

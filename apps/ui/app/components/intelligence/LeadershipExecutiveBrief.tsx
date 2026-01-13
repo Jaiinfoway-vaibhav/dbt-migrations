@@ -14,6 +14,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
+import { GRAPH_SERVICE_URL } from '@/lib/config/api-urls';
 
 /**
  * Leadership Executive Brief Component
@@ -95,7 +96,7 @@ export default function LeadershipExecutiveBrief() {
     async function fetchLeadershipBrief() {
       try {
         setLoading(true);
-        const response = await fetch('http://localhost:8020/api/brief/leadership', {
+        const response = await fetch(`${GRAPH_SERVICE_URL}/api/brief/leadership`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',

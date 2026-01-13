@@ -6,6 +6,7 @@
 # - Neo4j 5.26
 # - RabbitMQ 4.0
 # - Ray (distributed computing)
+# - Phoenix (observability & tracing)
 #
 # Usage:
 #   Start infrastructure:  docker-compose up -d
@@ -114,6 +115,22 @@ services:
     networks:
       - intellibooks-network
 
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: intellibooks-phoenix
+    ports:
+      - "6006:6006"  # Phoenix UI
+      - "4317:4317"  # OTLP gRPC endpoint
+    volumes:
+      - phoenix_data:/data
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:6006" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - intellibooks-network
+
   # ============================================
   # Development Tools (profile: tools)
   # ============================================
@@ -157,6 +174,8 @@ volumes:
     name: intellibooks-neo4j-logs
   ray_data:
     name: intellibooks-ray-data
+  phoenix_data:
+    name: intellibooks-phoenix-data
 
 networks:
   intellibooks-network:

@@ -13,6 +13,7 @@ import {
   Settings,
   MoreVertical,
 } from "lucide-react";
+import { AGENT_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface Agent {
   id: string;
@@ -98,7 +99,7 @@ export default function AgentsPage() {
   // Fetch agent status from backend
   useEffect(() => {
     const fetchAgentStatus = async () => {
-      const AGENT_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
+      const AGENT_API_URL = AGENT_SERVICE_URL;
 
       try {
         const response = await fetch(`${AGENT_API_URL}/health`);

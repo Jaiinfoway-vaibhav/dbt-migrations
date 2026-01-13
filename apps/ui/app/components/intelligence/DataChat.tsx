@@ -13,6 +13,7 @@ import {
   Target,
   FileText,
 } from "lucide-react";
+import { DAILY_BRIEFING_URL } from "@/lib/config/api-urls";
 
 interface DataChatProps {
   userId: string;
@@ -54,7 +55,7 @@ export function DataChat({ userId }: DataChatProps) {
 
     try {
       // Get all activities from daily-briefing service (stored in database)
-      const contextResponse = await fetch(`http://localhost:8008/api/activities?user_id=${encodeURIComponent(userId)}&hours=168`);
+        const contextResponse = await fetch(`${DAILY_BRIEFING_URL}/api/activities?user_id=${encodeURIComponent(userId)}&hours=168`);
 
       if (!contextResponse.ok) {
         throw new Error("Failed to fetch activities from daily-briefing service");

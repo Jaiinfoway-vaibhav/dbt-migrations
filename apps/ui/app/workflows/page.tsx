@@ -12,6 +12,7 @@ import {
   ArrowRight,
   MoreVertical,
 } from "lucide-react";
+import { AGENT_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface WorkflowConfig {
   id: string;
@@ -77,7 +78,7 @@ export default function WorkflowsPage() {
   // Check agent service health to determine workflow status
   useEffect(() => {
     const fetchWorkflowStatus = async () => {
-      const AGENT_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
+      const AGENT_API_URL = AGENT_SERVICE_URL;
 
       try {
         const response = await fetch(`${AGENT_API_URL}/health`);

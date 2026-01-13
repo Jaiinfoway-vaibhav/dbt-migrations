@@ -5,23 +5,17 @@ import { useParams } from "next/navigation";
 import ChatPanel from "../../components/studio/ChatPanel";
 import { Loader2 } from "lucide-react";
 import { Message } from "../../lib/chat/types";
+import { WEBSOCKET_HTTP_URL, WEBSOCKET_URL } from "@/lib/config/api-urls";
 
 // Get API URL from environment
 const getApiUrl = () => {
-    const wsUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8004";
-    // Convert ws:// to http:// for REST calls
-    if (wsUrl.startsWith("ws://")) {
-        return wsUrl.replace("ws://", "http://");
-    } else if (wsUrl.startsWith("wss://")) {
-        return wsUrl.replace("wss://", "https://");
-    }
-    return wsUrl;
+    return WEBSOCKET_HTTP_URL;
 };
 
 // Get WebSocket URL from environment
 const getWebSocketUrl = (sessionId: string) => {
-    const baseUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "ws://localhost:8004";
     // For public share, we don't need user_id in the URL - backend will check is_public flag
+    const baseUrl = WEBSOCKET_URL.replace(/\/$/, ''); // Remove trailing slash if present
     return `${baseUrl}/ws/chat/${sessionId}`;
 };
 

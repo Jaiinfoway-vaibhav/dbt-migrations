@@ -23,6 +23,7 @@ import {
 import AgentListPanel from "./AgentListPanel";
 import EditAgentModal from "./EditAgentModal";
 import AgentBuilderExplorer, { SelectedTool, SelectedSubagent } from "./AgentBuilderExplorer";
+import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 import AgentBuilderChat from "./AgentBuilderChat";
 
 interface UploadProgress {
@@ -151,7 +152,7 @@ const Sidebar: FC<SidebarProps> = ({
 
             setIsLoadingConversations(true);
             try {
-                const response = await fetch("http://localhost:8004/api/sessions/", {
+                const response = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/`, {
                     headers: { "X-User-Id": userId }
                 });
 

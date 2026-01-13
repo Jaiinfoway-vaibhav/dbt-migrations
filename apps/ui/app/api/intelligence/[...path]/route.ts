@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const INTELLIGENCE_SERVICE_URL = process.env.INTELLIGENCE_SERVICE_URL || "http://localhost:8009";
+import { INTELLIGENCE_SERVICE_URL } from "@/lib/config/api-urls";
 
 export async function GET(
   request: NextRequest,

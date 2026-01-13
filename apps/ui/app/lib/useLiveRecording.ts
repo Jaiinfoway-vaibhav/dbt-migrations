@@ -2,6 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import axios from "axios";
+import { WEBSOCKET_HTTP_URL, WEBSOCKET_URL } from "@/lib/config/api-urls";
 
 export interface LiveRecordingState {
   isRecording: boolean;
@@ -146,12 +147,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
         formData.append("chunk_index", index.toString());
 
         // Convert WebSocket URL to HTTP URL for axios
-        let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-        if (websocketUrl.startsWith("ws://")) {
-          websocketUrl = websocketUrl.replace("ws://", "http://");
-        } else if (websocketUrl.startsWith("wss://")) {
-          websocketUrl = websocketUrl.replace("wss://", "https://");
-        }
+        const websocketUrl = WEBSOCKET_HTTP_URL;
         
         const response = await axios.post(
           `${websocketUrl}/api/meetings/${sessionIdRef.current}/chunk`,
@@ -217,10 +213,9 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       return; // Already connected
     }
 
-    const protocol = process.env.NODE_ENV === "production" ? "wss" : "ws";
-    const wsHost = process.env.NEXT_PUBLIC_WEBSOCKET_HOST || "localhost";
-    const wsPort = process.env.NEXT_PUBLIC_WEBSOCKET_PORT || "8004";
-    const wsUrl = `${protocol}://${wsHost}:${wsPort}/ws/chat/${sessionId}`;
+    // Extract base URL and append path
+    const baseUrl = WEBSOCKET_URL.replace(/\/$/, ''); // Remove trailing slash if present
+    const wsUrl = `${baseUrl}/ws/chat/${sessionId}`;
 
     try {
       const ws = new WebSocket(wsUrl);
@@ -303,21 +298,11 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       }));
 
       // Start recording session on server
-      // Convert WebSocket URL to HTTP URL for axios requests
-      let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-      
-      // If it's a WebSocket URL (ws:// or wss://), convert to HTTP/HTTPS
-      if (websocketUrl.startsWith("ws://")) {
-        websocketUrl = websocketUrl.replace("ws://", "http://");
-      } else if (websocketUrl.startsWith("wss://")) {
-        websocketUrl = websocketUrl.replace("wss://", "https://");
-      }
-      
-      const apiUrl = `${websocketUrl}/api/meetings/start`;
+      const apiUrl = `${WEBSOCKET_HTTP_URL}/api/meetings/start`;
       
       console.log(`[useLiveRecording] 🎤 Starting meeting session...`);
       console.log(`[useLiveRecording] Original URL: ${process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'not set'}`);
-      console.log(`[useLiveRecording] Converted HTTP URL: ${websocketUrl}`);
+      console.log(`[useLiveRecording] Converted HTTP URL: ${apiUrl}`);
       console.log(`[useLiveRecording] API URL: ${apiUrl}`);
       
       let response;
@@ -521,12 +506,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       if (sessionIdRef.current) {
         console.log("Stopping session on server...");
         // Convert WebSocket URL to HTTP URL for axios
-        let websocketUrl = process.env.NEXT_PUBLIC_WEBSOCKET_URL || "http://localhost:8004";
-        if (websocketUrl.startsWith("ws://")) {
-          websocketUrl = websocketUrl.replace("ws://", "http://");
-        } else if (websocketUrl.startsWith("wss://")) {
-          websocketUrl = websocketUrl.replace("wss://", "https://");
-        }
+        const websocketUrl = WEBSOCKET_HTTP_URL;
         
         const response = await axios.post(
           `${websocketUrl}/api/meetings/${sessionIdRef.current}/stop`,

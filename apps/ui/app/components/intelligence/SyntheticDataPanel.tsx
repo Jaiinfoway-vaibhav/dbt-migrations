@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Database, Trash2, RefreshCw, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
+import { DAILY_BRIEFING_URL, GRAPH_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface SyntheticDataPanelProps {
   userId: string;
@@ -24,7 +25,7 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
 
       // Call the NEW realistic work graph endpoint with both user_email and user_id
       // This ensures the generated data includes the current user as a team member
-      const response = await fetch(`http://localhost:8008/api/data/generate-realistic?user_email=${encodeURIComponent(userId)}&user_id=${encodeURIComponent(userId)}`, {
+      const response = await fetch(`${DAILY_BRIEFING_URL}/api/data/generate-realistic?user_email=${encodeURIComponent(userId)}&user_id=${encodeURIComponent(userId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
@@ -81,7 +82,7 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
       console.log('🗑️ Clearing PostgreSQL activities...');
 
       // Step 1: Clear activities from PostgreSQL (daily-briefing service)
-      const activitiesResponse = await fetch(`http://localhost:8008/api/activities/clear?user_id=${encodeURIComponent(userId)}`, {
+      const activitiesResponse = await fetch(`${DAILY_BRIEFING_URL}/api/activities/clear?user_id=${encodeURIComponent(userId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });
@@ -96,7 +97,7 @@ export function SyntheticDataPanel({ userId, onClose, onDataChanged }: Synthetic
       console.log('🗑️ Clearing Neo4j knowledge graph...');
 
       // Step 2: Clear knowledge graph from Neo4j
-      const graphResponse = await fetch(`http://localhost:8020/api/graph/clear`, {
+      const graphResponse = await fetch(`${GRAPH_SERVICE_URL}/api/graph/clear`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' }
       });

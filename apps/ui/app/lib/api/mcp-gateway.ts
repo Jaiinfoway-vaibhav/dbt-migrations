@@ -4,8 +4,7 @@
  */
 
 import axios, { AxiosInstance } from "axios";
-
-const MCP_GATEWAY_URL = process.env.NEXT_PUBLIC_MCP_GATEWAY_URL || "http://localhost:8005";
+import { MCP_GATEWAY_URL } from "../config/api-urls";
 
 // Create axios instance for MCP Gateway API
 export const mcpGatewayClient: AxiosInstance = axios.create({
