@@ -43,5 +43,16 @@ module.exports = {
       min_uptime: '10s',
       restart_delay: 4000,
     },
+    {
+      name: 'docker',
+      script: 'bash',
+      args: '-c "cd infrastructure/docker && docker compose logs -f"',
+      interpreter: 'none',
+      autorestart: true,
+      max_restarts: 10,
+      min_uptime: '10s',
+      restart_delay: 4000,
+      log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+    },
   ],
 };
