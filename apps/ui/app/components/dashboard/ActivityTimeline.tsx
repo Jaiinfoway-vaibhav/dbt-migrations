@@ -44,6 +44,12 @@ export function ActivityTimeline({ userId, days }: Props) {
 
         activities.forEach((activity) => {
           try {
+            // Safely handle timestamp - it might be null, undefined, or invalid
+            if (!activity || !activity.timestamp) {
+              console.warn('Activity missing timestamp:', activity);
+              return;
+            }
+
             const parsedDate = parseISO(activity.timestamp);
             if (!isValid(parsedDate)) {
               console.warn('Invalid timestamp:', activity.timestamp);
@@ -69,7 +75,7 @@ export function ActivityTimeline({ userId, days }: Props) {
               grouped[dateKey][type]++;
             }
           } catch (err) {
-            console.warn('Error parsing timestamp:', activity.timestamp, err);
+            console.warn('Error parsing activity:', activity, err);
           }
         });
 
