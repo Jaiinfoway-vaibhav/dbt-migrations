@@ -16,6 +16,37 @@ def serialize_for_json(obj):
     raise TypeError(f"Object of type {type(obj)} is not JSON serializable")
 
 
+def convert_sentiment_to_float(sentiment) -> Optional[float]:
+    """Convert sentiment value to float.
+
+    Args:
+        sentiment: Can be string ('positive', 'negative', 'neutral') or float
+
+    Returns:
+        Float value between -1.0 and 1.0, or None if invalid
+    """
+    if sentiment is None:
+        return 0.0  # Default to neutral
+
+    # If already a number, return it
+    if isinstance(sentiment, (int, float)):
+        return float(sentiment)
+
+    # Convert string sentiment to number
+    if isinstance(sentiment, str):
+        sentiment_lower = sentiment.lower().strip()
+        sentiment_map = {
+            'positive': 0.5,
+            'negative': -0.5,
+            'neutral': 0.0,
+            'very positive': 0.9,
+            'very negative': -0.9,
+        }
+        return sentiment_map.get(sentiment_lower, 0.0)
+
+    return 0.0  # Default fallback
+
+
 class PostgresStorage:
     """PostgreSQL storage handler."""
 
@@ -117,7 +148,7 @@ class PostgresStorage:
                             json.dumps(activity.get("entities", {}), default=serialize_for_json),
                             activity["timestamp"],
                             activity.get("priority", "normal"),
-                            activity.get("sentiment", "neutral"),
+                            convert_sentiment_to_float(activity.get("sentiment", "neutral")),
                             activity.get("searchable_content", ""),
                         )
                         count += 1
