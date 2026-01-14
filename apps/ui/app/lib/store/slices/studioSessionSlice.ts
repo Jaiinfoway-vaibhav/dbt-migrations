@@ -4,7 +4,7 @@ export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
-  timestamp: Date;
+  timestamp: string; // ISO string for Redux serialization
   metadata?: any;
   feedback?: any;
 }
@@ -45,9 +45,9 @@ const studioSessionSlice = createSlice({
       const exists = state.conversationMessages.some(m => m.id === action.payload.id);
       if (!exists) {
         state.conversationMessages.push(action.payload);
-        // Sort by timestamp
+        // Sort by timestamp (ISO strings are sortable)
         state.conversationMessages.sort((a, b) => 
-          new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
+          a.timestamp.localeCompare(b.timestamp)
         );
       }
     },

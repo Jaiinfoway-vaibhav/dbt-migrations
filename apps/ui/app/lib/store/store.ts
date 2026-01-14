@@ -32,13 +32,12 @@ export const store = configureStore({
           'studioSession/setConversationMessages',
         ],
         // Ignore these field paths in all actions
-        ignoredActionPaths: ['payload.user', 'payload.meta', 'payload.uploadedAt', 'payload.timestamp'],
+        ignoredActionPaths: ['payload.user', 'payload.meta', 'payload.uploadedAt'],
         // Ignore these paths in the state
         ignoredPaths: [
           'user.user',
           'studioDocuments.documents[].uploadedAt',
-          'studioAgents.chatMessages[].timestamp',
-          'studioSession.conversationMessages[].timestamp',
+          // Timestamps are now ISO strings (serializable), so no need to ignore
         ],
       },
     }),

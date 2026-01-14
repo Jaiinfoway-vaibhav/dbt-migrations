@@ -55,16 +55,27 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
     policyConfig,
     onPolicyConfigChange,
 }) => {
+    // Ensure all required fields have default values
+    const safePolicyConfig: PolicyConfig = {
+        enableCompliance: policyConfig?.enableCompliance ?? false,
+        strictMode: policyConfig?.strictMode ?? false,
+        logViolations: policyConfig?.logViolations ?? true,
+        enableAuditLogging: policyConfig?.enableAuditLogging ?? false,
+        prohibitedTerms: policyConfig?.prohibitedTerms ?? [],
+        customPolicies: policyConfig?.customPolicies ?? [],
+        complianceLevel: policyConfig?.complianceLevel ?? "basic",
+    };
+
     const updateConfig = (updates: Partial<PolicyConfig>) => {
-        onPolicyConfigChange({ ...policyConfig, ...updates });
+        onPolicyConfigChange({ ...safePolicyConfig, ...updates });
     };
 
     const applyTemplate = (template: keyof typeof POLICY_TEMPLATES) => {
         const templateConfig = POLICY_TEMPLATES[template];
         updateConfig({
             ...templateConfig,
-            prohibitedTerms: policyConfig.prohibitedTerms,
-            customPolicies: policyConfig.customPolicies,
+            prohibitedTerms: safePolicyConfig.prohibitedTerms,
+            customPolicies: safePolicyConfig.customPolicies,
         });
     };
 
@@ -82,9 +93,9 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
             </div>
 
             {/* Compliance Level Template Selector */}
-            <div className={`transition-all duration-300 ${!policyConfig.enableCompliance ? "opacity-50 pointer-events-none" : ""}`}>
+            <div className={`transition-all duration-300 ${!safePolicyConfig.enableCompliance ? "opacity-50 pointer-events-none" : ""}`}>
                 <label className={`block text-sm font-medium mb-3 transition-colors ${
-                    !policyConfig.enableCompliance ? "text-gray-400" : "text-gray-700"
+                    !safePolicyConfig.enableCompliance ? "text-gray-400" : "text-gray-700"
                 }`}>
                     Compliance Level
                 </label>
@@ -94,18 +105,18 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                             key={level}
                             type="button"
                             onClick={() => applyTemplate(level)}
-                            disabled={!policyConfig.enableCompliance}
+                            disabled={!safePolicyConfig.enableCompliance}
                             className={`px-3 py-2.5 text-sm font-medium rounded-lg border-2 transition-all ${
-                                !policyConfig.enableCompliance
+                                !safePolicyConfig.enableCompliance
                                     ? "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed"
-                                    : policyConfig.complianceLevel === level
+                                    : safePolicyConfig.complianceLevel === level
                                     ? "border-indigo-500 bg-indigo-50 text-indigo-700"
                                     : "border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50"
                             }`}
                         >
                             <div className="flex items-center justify-between">
                                 <span className="capitalize">{level}</span>
-                                {policyConfig.complianceLevel === level && policyConfig.enableCompliance && (
+                                {safePolicyConfig.complianceLevel === level && safePolicyConfig.enableCompliance && (
                                     <CheckCircle2 size={14} className="text-indigo-600" />
                                 )}
                             </div>
@@ -113,7 +124,7 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                     ))}
                 </div>
                 <div className={`mt-2 text-xs space-y-1 transition-colors ${
-                    !policyConfig.enableCompliance ? "text-gray-400" : "text-gray-500"
+                    !safePolicyConfig.enableCompliance ? "text-gray-400" : "text-gray-500"
                 }`}>
                     <div><strong>Basic:</strong> Compliance enabled, warnings only</div>
                     <div><strong>Standard:</strong> Strict mode, full audit logging</div>
@@ -137,16 +148,16 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                 </div>
                 <button
                     type="button"
-                    onClick={() => updateConfig({ enableCompliance: !policyConfig.enableCompliance })}
+                    onClick={() => updateConfig({ enableCompliance: !safePolicyConfig.enableCompliance })}
                     className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 ${
-                        policyConfig.enableCompliance ? "bg-indigo-600" : "bg-gray-300"
+                        safePolicyConfig.enableCompliance ? "bg-indigo-600" : "bg-gray-300"
                     }`}
                     role="switch"
-                    aria-checked={policyConfig.enableCompliance}
+                    aria-checked={safePolicyConfig.enableCompliance}
                 >
                     <span
                         className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
-                            policyConfig.enableCompliance ? "translate-x-6" : "translate-x-1"
+                            safePolicyConfig.enableCompliance ? "translate-x-6" : "translate-x-1"
                         }`}
                     />
                 </button>
@@ -154,7 +165,7 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
 
             {/* Compliance Options (always shown, but disabled when compliance is off) */}
             <div className={`space-y-4 p-4 rounded-xl border transition-all duration-300 ${
-                !policyConfig.enableCompliance
+                !safePolicyConfig.enableCompliance
                     ? "bg-gray-50 border-gray-200 opacity-50 pointer-events-none"
                     : "bg-gray-50 border-gray-200"
             }`}>
@@ -203,16 +214,16 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                         </div>
                         <button
                             type="button"
-                            onClick={() => updateConfig({ logViolations: !policyConfig.logViolations })}
+                            onClick={() => updateConfig({ logViolations: !safePolicyConfig.logViolations })}
                             className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-1 ${
-                                policyConfig.logViolations ? "bg-indigo-600" : "bg-gray-300"
+                                safePolicyConfig.logViolations ? "bg-indigo-600" : "bg-gray-300"
                             }`}
                             role="switch"
-                            aria-checked={policyConfig.logViolations}
+                            aria-checked={safePolicyConfig.logViolations}
                         >
                             <span
                                 className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
-                                    policyConfig.logViolations ? "translate-x-5" : "translate-x-0.5"
+                                    safePolicyConfig.logViolations ? "translate-x-5" : "translate-x-0.5"
                                 }`}
                             />
                         </button>
@@ -251,22 +262,22 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
 
             {/* Prohibited Terms Info */}
             <div className={`p-3 rounded-lg border transition-all duration-300 ${
-                !policyConfig.enableCompliance
+                !safePolicyConfig.enableCompliance
                     ? "bg-gray-100 border-gray-200 opacity-50"
                     : "bg-amber-50 border-amber-200"
             }`}>
                 <div className="flex items-start gap-2">
                     <AlertTriangle size={16} className={`shrink-0 mt-0.5 transition-colors ${
-                        !policyConfig.enableCompliance ? "text-gray-400" : "text-amber-600"
+                        !safePolicyConfig.enableCompliance ? "text-gray-400" : "text-amber-600"
                     }`} />
                     <div className="flex-1">
                         <p className={`text-xs font-medium mb-1 transition-colors ${
-                            !policyConfig.enableCompliance ? "text-gray-500" : "text-amber-900"
+                            !safePolicyConfig.enableCompliance ? "text-gray-500" : "text-amber-900"
                         }`}>
                             Prohibited Terms Detection
                         </p>
                         <p className={`text-xs transition-colors ${
-                            !policyConfig.enableCompliance ? "text-gray-400" : "text-amber-700"
+                            !safePolicyConfig.enableCompliance ? "text-gray-400" : "text-amber-700"
                         }`}>
                             The agent will automatically detect and flag prohibited terms such as:
                             guarantees, risk-free claims, and fair lending violations.
@@ -276,28 +287,29 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
             </div>
 
             {/* Custom Policies Section */}
-            <div className={`transition-all duration-300 ${!policyConfig.enableCompliance ? "opacity-50 pointer-events-none" : ""}`}>
+            <div className={`transition-all duration-300 ${!safePolicyConfig.enableCompliance ? "opacity-50 pointer-events-none" : ""}`}>
                 <div className="flex items-center justify-between mb-3">
                     <label className={`text-sm font-medium transition-colors ${
-                        !policyConfig.enableCompliance ? "text-gray-400" : "text-gray-700"
+                        !safePolicyConfig.enableCompliance ? "text-gray-400" : "text-gray-700"
                     }`}>
                         Custom Policies
                     </label>
                     <button
                         type="button"
                         onClick={() => {
+                            const currentPolicies = safePolicyConfig.customPolicies || [];
                             const newPolicy = {
-                                name: `Policy ${policyConfig.customPolicies.length + 1}`,
+                                name: `Policy ${currentPolicies.length + 1}`,
                                 description: "",
                                 enabled: true,
                             };
                             updateConfig({
-                                customPolicies: [...policyConfig.customPolicies, newPolicy],
+                                customPolicies: [...currentPolicies, newPolicy],
                             });
                         }}
-                        disabled={!policyConfig.enableCompliance}
+                        disabled={!safePolicyConfig.enableCompliance}
                         className={`text-xs font-medium transition-colors ${
-                            !policyConfig.enableCompliance
+                            !safePolicyConfig.enableCompliance
                                 ? "text-gray-400 cursor-not-allowed"
                                 : "text-indigo-600 hover:text-indigo-700"
                         }`}
@@ -305,23 +317,23 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                         + Add Policy
                     </button>
                 </div>
-                {policyConfig.customPolicies.length === 0 ? (
+                {(!safePolicyConfig.customPolicies || safePolicyConfig.customPolicies.length === 0) ? (
                     <div className={`p-4 border rounded-lg text-center transition-colors ${
-                        !policyConfig.enableCompliance
+                        !safePolicyConfig.enableCompliance
                             ? "bg-gray-100 border-gray-200"
                             : "bg-gray-50 border-gray-200"
                     }`}>
                         <p className={`text-xs transition-colors ${
-                            !policyConfig.enableCompliance ? "text-gray-400" : "text-gray-500"
+                            !safePolicyConfig.enableCompliance ? "text-gray-400" : "text-gray-500"
                         }`}>
                             No custom policies defined. Add policies to enforce specific rules.
                         </p>
                     </div>
                 ) : (
                     <div className="space-y-2">
-                        {policyConfig.customPolicies.map((policy, index) => (
+                        {(safePolicyConfig.customPolicies || []).map((policy, index) => (
                             <div key={index} className={`p-3 border rounded-lg transition-colors ${
-                                !policyConfig.enableCompliance
+                                !safePolicyConfig.enableCompliance
                                     ? "bg-gray-100 border-gray-200"
                                     : "bg-gray-50 border-gray-200"
                             }`}>
@@ -331,14 +343,15 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                                             type="text"
                                             value={policy.name}
                                             onChange={(e) => {
-                                                const updated = [...policyConfig.customPolicies];
+                                                const currentPolicies = safePolicyConfig.customPolicies || [];
+                                                const updated = [...currentPolicies];
                                                 updated[index].name = e.target.value;
                                                 updateConfig({ customPolicies: updated });
                                             }}
-                                            disabled={!policyConfig.enableCompliance}
+                                            disabled={!safePolicyConfig.enableCompliance}
                                             placeholder="Policy name"
                                             className={`w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-transparent mb-1 transition-colors ${
-                                                !policyConfig.enableCompliance
+                                                !safePolicyConfig.enableCompliance
                                                     ? "bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed"
                                                     : "border-gray-200"
                                             }`}
@@ -346,15 +359,16 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                                         <textarea
                                             value={policy.description}
                                             onChange={(e) => {
-                                                const updated = [...policyConfig.customPolicies];
+                                                const currentPolicies = safePolicyConfig.customPolicies || [];
+                                                const updated = [...currentPolicies];
                                                 updated[index].description = e.target.value;
                                                 updateConfig({ customPolicies: updated });
                                             }}
-                                            disabled={!policyConfig.enableCompliance}
+                                            disabled={!safePolicyConfig.enableCompliance}
                                             placeholder="Policy description..."
                                             rows={2}
                                             className={`w-full px-2 py-1 text-xs border rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-transparent resize-none transition-colors ${
-                                                !policyConfig.enableCompliance
+                                                !safePolicyConfig.enableCompliance
                                                     ? "bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed"
                                                     : "border-gray-200"
                                             }`}
@@ -364,13 +378,13 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                const updated = [...policyConfig.customPolicies];
+                                                const updated = [...safePolicyConfig.customPolicies];
                                                 updated[index].enabled = !updated[index].enabled;
                                                 updateConfig({ customPolicies: updated });
                                             }}
-                                            disabled={!policyConfig.enableCompliance}
+                                            disabled={!safePolicyConfig.enableCompliance}
                                             className={`p-1.5 rounded transition-colors ${
-                                                !policyConfig.enableCompliance
+                                                !safePolicyConfig.enableCompliance
                                                     ? "bg-gray-200 text-gray-400 cursor-not-allowed"
                                                     : policy.enabled
                                                     ? "bg-green-100 text-green-600 hover:bg-green-200"
@@ -387,12 +401,13 @@ const PolicyConfiguration: FC<PolicyConfigurationProps> = ({
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                const updated = policyConfig.customPolicies.filter((_, i) => i !== index);
+                                                const currentPolicies = safePolicyConfig.customPolicies || [];
+                                                const updated = currentPolicies.filter((_, i) => i !== index);
                                                 updateConfig({ customPolicies: updated });
                                             }}
-                                            disabled={!policyConfig.enableCompliance}
+                                            disabled={!safePolicyConfig.enableCompliance}
                                             className={`p-1.5 rounded transition-colors ${
-                                                !policyConfig.enableCompliance
+                                                !safePolicyConfig.enableCompliance
                                                     ? "bg-gray-200 text-gray-400 cursor-not-allowed"
                                                     : "bg-red-100 text-red-600 hover:bg-red-200"
                                             }`}

@@ -2,15 +2,20 @@
 RAG Evaluator
 
 High-level interface for running RAG evaluation benchmarks.
+Supports both custom evaluation metrics and MLflow GenAI evaluation.
 """
 
 import json
+import asyncio
 from dataclasses import dataclass
 from typing import List, Dict, Any, Optional, Callable
 from pathlib import Path
 import time
+import logging
 
 from .metrics import RAGMetrics, EvaluationResult
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -169,7 +174,7 @@ class RAGEvaluator:
             if progress_callback:
                 progress_callback(i + 1, len(dataset.queries))
 
-        return {
+        result_dict = {
             "dataset": dataset.name,
             "config": {
                 "top_k": top_k,
@@ -178,6 +183,42 @@ class RAGEvaluator:
             "summary": self.metrics.get_summary(),
             "results": results,
         }
+        
+        # Log evaluation to MLflow
+        try:
+            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            from shared.mlflow_utils import log_rag_evaluation
+            
+            # Initialize MLflow if not already done
+            init_mlflow()
+            
+            if is_mlflow_enabled():
+                # Extract RAG configuration (if available from pipeline)
+                rag_config = {
+                    "top_k": top_k,
+                    "dataset_name": dataset.name,
+                    "total_queries": len(dataset.queries),
+                }
+                
+                # Try to get additional config from pipeline
+                if self.pipeline:
+                    if hasattr(self.pipeline, "embedding_model"):
+                        rag_config["embedding_model"] = getattr(self.pipeline, "embedding_model", "unknown")
+                    if hasattr(self.pipeline, "chunk_size"):
+                        rag_config["chunk_size"] = getattr(self.pipeline, "chunk_size", None)
+                
+                # Log evaluation
+                mlflow_run_id = log_rag_evaluation(
+                    evaluation_result=result_dict["summary"],
+                    config=rag_config,
+                    dataset_name=dataset.name,
+                )
+                if mlflow_run_id:
+                    print(f"📊 Logged RAG evaluation to MLflow: run_id={mlflow_run_id}")
+        except Exception as e:
+            print(f"Warning: Failed to log evaluation to MLflow: {e}")
+        
+        return result_dict
 
     async def run_benchmark(
         self,
@@ -217,6 +258,64 @@ class RAGEvaluator:
         if output_path:
             with open(output_path, "w") as f:
                 json.dump(benchmark_results, f, indent=2, default=str)
+
+        # Log benchmark to MLflow
+        try:
+            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            from shared.mlflow_utils import mlflow_run_context
+            import mlflow
+            
+            # Initialize MLflow if not already done
+            init_mlflow()
+            
+            if is_mlflow_enabled():
+                # Create benchmark experiment run
+                with mlflow_run_context(
+                    run_name=f"rag_benchmark_{int(time.time())}",
+                    params={
+                        "top_k": top_k,
+                        "datasets_count": len(datasets),
+                        "datasets": [d.name for d in datasets],
+                    },
+                    tags={
+                        "evaluation_type": "rag_benchmark",
+                    },
+                ) as run:
+                    if run:
+                        # Log aggregate metrics
+                        aggregate = benchmark_results.get("aggregate", {})
+                        if aggregate:
+                            metrics_to_log = {}
+                            for metric in ["avg_relevance", "avg_answer_quality", "avg_precision", "avg_recall", "avg_mrr"]:
+                                if metric in aggregate:
+                                    metrics_to_log[metric] = aggregate[metric]
+                            
+                            # Log latency metrics
+                            latency_stats = aggregate.get("latency_stats", {})
+                            if latency_stats:
+                                if "p50" in latency_stats:
+                                    metrics_to_log["latency_p50_ms"] = latency_stats["p50"]
+                                if "p95" in latency_stats:
+                                    metrics_to_log["latency_p95_ms"] = latency_stats["p95"]
+                                if "p99" in latency_stats:
+                                    metrics_to_log["latency_p99_ms"] = latency_stats["p99"]
+                            
+                            if metrics_to_log:
+                                mlflow.log_metrics(metrics_to_log)
+                        
+                        # Store benchmark results as artifact
+                        if output_path:
+                            mlflow.log_artifact(output_path, "benchmark_results")
+                        else:
+                            # Create temporary file for artifact
+                            import tempfile
+                            with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+                                json.dump(benchmark_results, f, indent=2, default=str)
+                                mlflow.log_artifact(f.name, "benchmark_results")
+                        
+                        print(f"📊 Logged benchmark to MLflow: run_id={run.info.run_id if run else 'unknown'}")
+        except Exception as e:
+            print(f"Warning: Failed to log benchmark to MLflow: {e}")
 
         return benchmark_results
 
@@ -258,6 +357,129 @@ class RAGEvaluator:
         )
 
         return aggregated
+
+
+    def evaluate_with_mlflow_genai(
+        self,
+        dataset: List[Dict[str, Any]],
+        top_k: int = 5,
+        scorers: Optional[List] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Evaluate RAG pipeline using MLflow GenAI evaluation API.
+
+        This method uses mlflow.genai.evaluate() for systematic evaluation
+        with built-in LLM-as-a-Judge scorers. Results are automatically
+        logged to MLflow.
+
+        Args:
+            dataset: MLflow GenAI dataset format: [
+                {"inputs": {"question": "..."}, "expectations": {"expected_response": "..."}},
+                ...
+            ]
+            top_k: Number of documents to retrieve
+            scorers: Optional list of MLflow scorers (default: Correctness, Guidelines)
+
+        Returns:
+            Evaluation results dictionary if successful, None otherwise
+
+        Note: This method runs synchronously and is intended for use in
+        background workers, not during user request handling.
+        """
+        try:
+            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            import mlflow
+
+            if not is_mlflow_enabled():
+                logger.warning("MLflow not enabled, skipping GenAI evaluation")
+                return None
+
+            init_mlflow()
+
+            if not self.pipeline:
+                logger.error("RAG pipeline not available for evaluation")
+                return None
+
+            # Create predict_fn wrapper for RAG pipeline
+            # MLflow GenAI evaluate expects a synchronous function
+            # Note: This runs in background workers (separate processes),
+            # so we can use asyncio.run() directly
+            async def _async_query(question: str) -> str:
+                """Async helper to run RAG pipeline query."""
+                try:
+                    if hasattr(self.pipeline, "aquery"):
+                        result = await self.pipeline.aquery(question, top_k=top_k)
+                    elif hasattr(self.pipeline, "query"):
+                        if asyncio.iscoroutinefunction(self.pipeline.query):
+                            result = await self.pipeline.query(question, top_k=top_k)
+                        else:
+                            result = self.pipeline.query(question, top_k=top_k)
+                    else:
+                        logger.error("RAG pipeline does not have query/aquery method")
+                        return ""
+
+                    # Extract answer from result
+                    if hasattr(result, "answer"):
+                        return result.answer
+                    elif isinstance(result, dict):
+                        return result.get("answer", "")
+                    else:
+                        return str(result)
+                except Exception as e:
+                    logger.error(f"Error in async query: {e}")
+                    return f"Error: {str(e)}"
+
+            def predict_fn(inputs: Dict[str, Any]) -> str:
+                """Predict function for MLflow GenAI evaluation."""
+                # Handle both dict and string inputs
+                if isinstance(inputs, dict):
+                    question = inputs.get("question", "")
+                else:
+                    question = str(inputs)
+
+                if not question:
+                    return ""
+
+                # Run async query using asyncio.run() (safe in background workers)
+                try:
+                    return asyncio.run(_async_query(question))
+                except Exception as e:
+                    logger.error(f"Error in predict_fn: {e}")
+                    return f"Error: {str(e)}"
+
+            # Set up default scorers if not provided
+            if scorers is None:
+                try:
+                    from mlflow.genai.scorers import Correctness, Guidelines
+                    scorers = [
+                        Correctness(),
+                        Guidelines(
+                            name="relevance",
+                            guidelines="The answer should be relevant to the question",
+                        ),
+                    ]
+                except ImportError:
+                    logger.warning("MLflow GenAI scorers not available")
+                    return None
+
+            # Run MLflow GenAI evaluation
+            logger.info(f"Running MLflow GenAI evaluation on {len(dataset)} items")
+            results = mlflow.genai.evaluate(
+                data=dataset,
+                predict_fn=predict_fn,
+                scorers=scorers,
+            )
+
+            logger.info("MLflow GenAI evaluation completed")
+            return {
+                "results": results,
+                "dataset_size": len(dataset),
+                "top_k": top_k,
+            }
+
+        except Exception as e:
+            logger.error(f"Failed to run MLflow GenAI evaluation: {e}")
+            return None
 
 
 # Example datasets for common RAG evaluation

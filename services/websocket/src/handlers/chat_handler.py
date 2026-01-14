@@ -538,10 +538,128 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             else:
                                 logger.info(f"✅ HIL: HIL is enabled with {len(critical_tools)} critical tools - interrupts should work")
                             
+                            # Track execution time for MLflow metrics
+                            import time
+                            execution_start_time = time.time()
+                            
                             agent_result_dict = await deep_agent.ainvoke({
                                 "messages": [{"role": "user", "content": message.content}],
                                 "session_id": message.session_id,  # Also pass in input for tool access
                             }, config=config)
+                            
+                            # Calculate execution metrics
+                            execution_latency_ms = (time.time() - execution_start_time) * 1000
+                            
+                            # Log execution metrics to MLflow
+                            logger.info(f"📊 [MLflow] Starting execution metrics logging for agent_id={agent_id}...")
+                            try:
+                                logger.info("📊 [MLflow] Importing MLflow modules...")
+                                from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+                                from shared.mlflow_utils import log_agent_execution_metrics
+                                from opentelemetry import trace
+                                logger.info("📊 [MLflow] Successfully imported MLflow modules")
+                                
+                                # Initialize MLflow if not already done
+                                logger.info("📊 [MLflow] Initializing MLflow...")
+                                init_result = init_mlflow()
+                                logger.info(f"📊 [MLflow] Initialization result: {init_result}")
+                                
+                                mlflow_enabled_status = is_mlflow_enabled()
+                                logger.info(f"📊 [MLflow] Is enabled: {mlflow_enabled_status}")
+                                
+                                if mlflow_enabled_status:
+                                    logger.info("📊 [MLflow] MLflow is enabled, proceeding with execution metrics logging...")
+                                    
+                                    # Extract tool calls and count from agent result
+                                    tool_calls_count = 0
+                                    tool_calls_list = []
+                                    if isinstance(agent_result_dict, dict):
+                                        messages = agent_result_dict.get("messages", [])
+                                        for msg in messages:
+                                            if isinstance(msg, dict):
+                                                if "tool_calls" in msg:
+                                                    tool_calls = msg.get("tool_calls", [])
+                                                    tool_calls_count += len(tool_calls)
+                                                    # Extract tool call details
+                                                    for tc in tool_calls:
+                                                        if isinstance(tc, dict):
+                                                            tool_calls_list.append({
+                                                                "id": tc.get("id"),
+                                                                "name": tc.get("name"),
+                                                                "arguments": tc.get("arguments"),
+                                                            })
+                                                        else:
+                                                            # Handle LangChain tool call objects
+                                                            tool_calls_list.append({
+                                                                "name": getattr(tc, "name", None),
+                                                                "args": str(getattr(tc, "args", {})),
+                                                            })
+                                            elif hasattr(msg, "tool_calls"):
+                                                tool_calls = getattr(msg, "tool_calls", [])
+                                                tool_calls_count += len(tool_calls)
+                                                for tc in tool_calls:
+                                                    tool_calls_list.append({
+                                                        "name": getattr(tc, "name", None),
+                                                        "args": str(getattr(tc, "args", {})),
+                                                    })
+                                    
+                                    logger.info(f"📊 [MLflow] Tool calls count: {tool_calls_count}")
+                                    
+                                    # Extract user input
+                                    user_input_text = message.content if hasattr(message, 'content') else str(message)
+                                    
+                                    # Try to get Phoenix trace ID if available
+                                    phoenix_trace_id = None
+                                    try:
+                                        span = trace.get_current_span()
+                                        if span and span.is_recording():
+                                            span_context = span.get_span_context()
+                                            if span_context and span_context.trace_id:
+                                                phoenix_trace_id = format(span_context.trace_id, '032x')
+                                                logger.info(f"📊 [MLflow] Found Phoenix trace ID: {phoenix_trace_id}")
+                                    except Exception as e:
+                                        logger.debug(f"📊 [MLflow] Could not get Phoenix trace ID: {e}")
+                                    
+                                    # Prepare metrics
+                                    execution_metrics = {
+                                        "latency_ms": execution_latency_ms,
+                                        "tool_calls_count": tool_calls_count,
+                                        "success": 1.0,  # Will be updated if error occurs
+                                    }
+                                    logger.info(f"📊 [MLflow] Prepared metrics: {execution_metrics}")
+                                    
+                                    # Log to MLflow (as nested run if we can find parent run)
+                                    logger.info(f"📊 [MLflow] Logging execution metrics to MLflow...")
+                                    mlflow_run_id = log_agent_execution_metrics(
+                                        agent_id=agent_id,
+                                        metrics=execution_metrics,
+                                        parent_run_id=None,  # Could be enhanced to find parent run
+                                        phoenix_trace_id=phoenix_trace_id,
+                                        user_input=user_input_text,
+                                        agent_response=agent_result_dict,
+                                        tool_calls=tool_calls_list if tool_calls_list else None,
+                                        session_id=message.session_id if hasattr(message, 'session_id') else None,
+                                    )
+                                    if mlflow_run_id:
+                                        logger.info(f"📊 ✅ Logged execution metrics to MLflow: run_id={mlflow_run_id}, agent_id={agent_id}, latency={execution_latency_ms:.2f}ms")
+                                    else:
+                                        logger.warning(f"📊 ⚠️ MLflow execution logging attempted but returned no run_id for agent_id={agent_id}")
+                                else:
+                                    import os
+                                    mlflow_enabled = os.getenv("MLFLOW_ENABLED", "false")
+                                    mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "not set")
+                                    logger.warning(f"📊 ⚠️ MLflow is DISABLED. MLFLOW_ENABLED={mlflow_enabled}, MLFLOW_TRACKING_URI={mlflow_uri}")
+                                    logger.warning(f"📊 ⚠️ To enable MLflow, set MLFLOW_ENABLED=true in your .env file")
+                            except ImportError as e:
+                                logger.warning(f"📊 ⚠️ MLflow modules not available (this is OK if MLflow is not installed): {e}")
+                                import traceback
+                                logger.debug(f"📊 [MLflow] Import error details:\n{traceback.format_exc()}")
+                            except Exception as e:
+                                logger.error(f"📊 ❌ Failed to log execution metrics to MLflow: {e}", exc_info=True)
+                                import os
+                                mlflow_enabled = os.getenv("MLFLOW_ENABLED", "false")
+                                mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "not set")
+                                logger.error(f"📊 [MLflow] Config check - ENABLED: {mlflow_enabled}, URI: {mlflow_uri}")
                             
                             # Log agent result structure
                             logger.info(f"📥 HIL: Agent invocation completed")

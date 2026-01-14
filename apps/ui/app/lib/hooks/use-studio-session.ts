@@ -68,11 +68,27 @@ export const useStudioSession = () => {
           const formattedMessages: Message[] = (data.messages || []).map((msg: any) => {
             const metadata = msg.metadata || {};
             const feedback = metadata.feedback || {};
+            
+            // Convert timestamp to ISO string (handle various formats)
+            let timestampStr: string;
+            if (msg.timestamp) {
+              timestampStr = typeof msg.timestamp === 'string' 
+                ? msg.timestamp 
+                : new Date(msg.timestamp).toISOString();
+            } else if (msg.created_at) {
+              timestampStr = typeof msg.created_at === 'string'
+                ? msg.created_at
+                : new Date(msg.created_at).toISOString();
+            } else {
+              // Fallback to current time if no timestamp
+              timestampStr = new Date().toISOString();
+            }
+            
             return {
               id: msg.id || msg.message_id,
               role: msg.role,
               content: msg.content,
-              timestamp: new Date(msg.timestamp || msg.created_at),
+              timestamp: timestampStr,
               metadata: metadata,
               feedback: feedback,
             };

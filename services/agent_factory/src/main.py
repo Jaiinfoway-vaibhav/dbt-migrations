@@ -2271,6 +2271,36 @@ async def startup():
     except Exception as e:
         logger.warning(f"Failed to initialize Phoenix tracing: {e}")
 
+    # Initialize MLflow tracking
+    logger.info("📊 [MLflow] Starting MLflow initialization...")
+    try:
+        from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+        import os
+        
+        # Log environment variables before initialization
+        mlflow_enabled_env = os.getenv("MLFLOW_ENABLED", "not set")
+        mlflow_uri_env = os.getenv("MLFLOW_TRACKING_URI", "not set")
+        mlflow_exp_env = os.getenv("MLFLOW_EXPERIMENT_NAME", "not set")
+        logger.info(f"📊 [MLflow] Environment variables - ENABLED: {mlflow_enabled_env}, URI: {mlflow_uri_env}, EXPERIMENT: {mlflow_exp_env}")
+        
+        result = init_mlflow()
+        if result:
+            logger.info("📊 ✅ MLflow tracking initialized successfully")
+        else:
+            logger.warning(f"📊 ⚠️ MLflow initialization returned False. MLFLOW_ENABLED={mlflow_enabled_env}")
+            logger.warning(f"📊 ⚠️ To enable MLflow, set MLFLOW_ENABLED=true in your .env file")
+        
+        # Verify it's actually enabled
+        if is_mlflow_enabled():
+            logger.info("📊 ✅ MLflow is enabled and ready for tracking")
+        else:
+            logger.warning(f"📊 ⚠️ MLflow is NOT enabled. Check MLFLOW_ENABLED environment variable (current: {mlflow_enabled_env})")
+    except ImportError as e:
+        logger.warning(f"📊 ⚠️ MLflow not available (packages not installed): {e}")
+        logger.warning(f"📊 ⚠️ Install MLflow with: pip install mlflow>=2.10.0")
+    except Exception as e:
+        logger.error(f"📊 ❌ Failed to initialize MLflow: {e}", exc_info=True)
+
 
 @app.on_event("shutdown")
 async def shutdown():

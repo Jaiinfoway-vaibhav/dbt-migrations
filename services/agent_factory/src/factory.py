@@ -341,6 +341,76 @@ After your initial greeting, proceed with normal conversation based on the user'
             logger.info(f"🔧 Creating Deep Agent with kwargs keys: {list(create_kwargs.keys())} {list(create_kwargs.keys())}")
             deep_agent = create_deep_agent(**create_kwargs)
             logger.info(f"✅ Created Deep Agent: {agent_id}")
+            
+            # Log agent creation to MLflow
+            logger.info("📊 [MLflow] Starting agent creation logging...")
+            try:
+                # Import shared modules - need to add services path first
+                # services_path is already added at module level (line 38-40)
+                # But ensure it's in path for this import
+                services_path = Path(__file__).parent.parent.parent
+                if str(services_path) not in sys.path:
+                    sys.path.insert(0, str(services_path))
+                
+                logger.info("📊 [MLflow] Importing MLflow modules...")
+                from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+                from shared.mlflow_utils import log_agent_config
+                from opentelemetry import trace
+                logger.info("📊 [MLflow] Successfully imported MLflow modules")
+                
+                # Initialize MLflow if not already done
+                logger.info("📊 [MLflow] Initializing MLflow...")
+                mlflow_init_result = init_mlflow()
+                logger.info(f"📊 [MLflow] Initialization result: {mlflow_init_result}")
+                
+                mlflow_enabled_status = is_mlflow_enabled()
+                logger.info(f"📊 [MLflow] Is enabled: {mlflow_enabled_status}")
+                
+                if mlflow_enabled_status:
+                    logger.info("📊 [MLflow] MLflow is enabled, proceeding with logging...")
+                    # Try to get Phoenix trace ID if available
+                    phoenix_trace_id = None
+                    try:
+                        span = trace.get_current_span()
+                        if span and span.is_recording():
+                            # Extract trace ID from span context
+                            span_context = span.get_span_context()
+                            if span_context and span_context.trace_id:
+                                phoenix_trace_id = format(span_context.trace_id, '032x')
+                                logger.info(f"📊 [MLflow] Found Phoenix trace ID: {phoenix_trace_id}")
+                    except Exception as e:
+                        logger.debug(f"📊 [MLflow] Could not get Phoenix trace ID: {e}")
+                    
+                    # Log agent config to MLflow
+                    logger.info(f"📊 [MLflow] Logging agent config for agent_id={agent_id}...")
+                    mlflow_run_id = log_agent_config(
+                        agent_config=agent_config,
+                        agent_id=agent_id,
+                        user_id=user_id,
+                        phoenix_trace_id=phoenix_trace_id,
+                    )
+                    if mlflow_run_id:
+                        logger.info(f"📊 ✅ Logged agent creation to MLflow: run_id={mlflow_run_id}, agent_id={agent_id}")
+                    else:
+                        logger.warning(f"📊 ⚠️ MLflow logging attempted but returned no run_id for agent_id={agent_id}")
+                else:
+                    import os
+                    mlflow_enabled = os.getenv("MLFLOW_ENABLED", "false")
+                    mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "not set")
+                    logger.warning(f"📊 ⚠️ MLflow is DISABLED. MLFLOW_ENABLED={mlflow_enabled}, MLFLOW_TRACKING_URI={mlflow_uri}")
+                    logger.warning(f"📊 ⚠️ To enable MLflow, set MLFLOW_ENABLED=true in your .env file")
+            except ImportError as e:
+                logger.warning(f"📊 ⚠️ MLflow modules not available (this is OK if MLflow is not installed): {e}")
+                import traceback
+                logger.debug(f"📊 [MLflow] Import error details:\n{traceback.format_exc()}")
+            except Exception as e:
+                logger.error(f"📊 ❌ Failed to log agent creation to MLflow: {e}", exc_info=True)
+                # Log more details for debugging
+                import os
+                mlflow_enabled = os.getenv("MLFLOW_ENABLED", "false")
+                mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "not set")
+                logger.error(f"📊 [MLflow] Config check - ENABLED: {mlflow_enabled}, URI: {mlflow_uri}")
+            
             return {
                 "agent_id": agent_id,
                 "deep_agent": deep_agent,

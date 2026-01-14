@@ -638,7 +638,7 @@ function KnowledgePageContent({
                                             id: Date.now().toString(),
                                             role: "user" as const,
                                             content: message,
-                                            timestamp: new Date(),
+                                            timestamp: new Date().toISOString(),
                                         };
                                         dispatch(setChatMessages([...chatMessages, userMessage]));
                                         dispatch(setIsProcessingChat(true));
@@ -685,7 +685,7 @@ function KnowledgePageContent({
                                                     id: (Date.now() + 1).toString(),
                                                     role: "assistant" as const,
                                                     content: response.message || "I need more information to suggest the right tools for your agent.",
-                                                    timestamp: new Date(),
+                                                    timestamp: new Date().toISOString(),
                                                     needsClarification: true,
                                                     clarificationQuestions: questions,
                                                 };
@@ -809,7 +809,7 @@ function KnowledgePageContent({
                                                 id: (Date.now() + 1).toString(),
                                                 role: "assistant" as const,
                                                 content: response.message,
-                                                timestamp: new Date(),
+                                                timestamp: new Date().toISOString(),
                                                 suggestedTools: suggestedToolsList,
                                             };
                                             // Include the user message we just added
@@ -820,7 +820,7 @@ function KnowledgePageContent({
                                                 id: (Date.now() + 1).toString(),
                                                 role: "assistant" as const,
                                                 content: "Sorry, I couldn't generate suggestions. Please try again.",
-                                                timestamp: new Date(),
+                                                timestamp: new Date().toISOString(),
                                             };
                                             // Include the user message we just added
                                             dispatch(setChatMessages([...chatMessages, userMessage, errorMessage]));
@@ -1016,7 +1016,11 @@ function KnowledgePageContent({
                                                             id: wsMsg.id,
                                                             role: role as "user" | "assistant",
                                                             content: wsMsg.content,
-                                                            timestamp: wsMsg.timestamp,
+                                                            timestamp: wsMsg.timestamp 
+                                                                ? (typeof wsMsg.timestamp === 'string' 
+                                                                    ? wsMsg.timestamp 
+                                                                    : new Date(wsMsg.timestamp).toISOString())
+                                                                : new Date().toISOString(),
                                                             metadata: {
                                                                 ...(wsMsg.metadata || {}),
                                                                 // Preserve user_id to identify who sent the message
@@ -1036,7 +1040,7 @@ function KnowledgePageContent({
                                                 // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
                                                 merged.sort((a, b) => {
                                                     // Primary: Timestamp (chronological order)
-                                                    const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+                                                    const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
                                                     
                                                     // If timestamps differ significantly (>1ms), use timestamp
                                                     if (Math.abs(timeDiff) > 1) {
@@ -1204,7 +1208,11 @@ function KnowledgePageContent({
                                         id: msg.id || msg.message_id,
                                         role: msg.role,
                                         content: msg.content,
-                                        timestamp: new Date(msg.created_at),
+                                        timestamp: msg.created_at 
+                                            ? (typeof msg.created_at === 'string' 
+                                                ? msg.created_at 
+                                                : new Date(msg.created_at).toISOString())
+                                            : new Date().toISOString(),
                                         sources: [],
                                         metadata: metadata,
                                         feedback: feedback

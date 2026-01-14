@@ -101,19 +101,24 @@ services:
       - NEO4J_apoc_export_file_enabled=true
       - NEO4J_apoc_import_file_enabled=true
       - NEO4J_apoc_import_file_use__neo4j__config=true
+      - NEO4J_server_memory_heap_initial__size=512m
+      - NEO4J_server_memory_heap_max__size=2G
+      - NEO4J_server_memory_pagecache_size=1G
     volumes:
       - neo4j_data:/data
       - neo4j_logs:/logs
     ports:
-      - "7474:7474"
-      - "7687:7687"
+      - "7474:7474"  # HTTP
+      - "7687:7687"  # Bolt
     healthcheck:
-      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:7474" ]
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p ${NEO4J_PASSWORD:-devpassword123} 'RETURN 1' || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
+      start_period: 60s
     networks:
       - intellibooks-network
+    restart: unless-stopped
 
   phoenix:
     image: arizephoenix/phoenix:latest
@@ -125,6 +130,32 @@ services:
       - phoenix_data:/data
     healthcheck:
       test: [ "CMD", "wget", "-q", "--spider", "http://localhost:6006" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - intellibooks-network
+
+  mlflow:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow
+    container_name: intellibooks-mlflow
+    ports:
+      - "5000:5000"  # MLflow UI and API
+    environment:
+      - MLFLOW_BACKEND_STORE_URI=postgresql://admin:${DB_PASSWORD:-devpassword123}@postgres:5432/mlflow
+      - MLFLOW_DEFAULT_ARTIFACT_ROOT=file:///mlflow/artifacts
+    volumes:
+      - mlflow_artifacts:/mlflow/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # MLflow server reads from environment variables or command-line args
+    # Using environment variables is more reliable with Docker Compose
+    command: mlflow server --host 0.0.0.0 --port 5000
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:5000/health" ]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -176,6 +207,8 @@ volumes:
     name: intellibooks-ray-data
   phoenix_data:
     name: intellibooks-phoenix-data
+  mlflow_artifacts:
+    name: intellibooks-mlflow-artifacts
 
 networks:
   intellibooks-network:

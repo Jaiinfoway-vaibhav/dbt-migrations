@@ -60,7 +60,15 @@ class Settings(BaseSettings):
     hf_token: str = ""
 
     # CORS - Allow all origins in development, restrict in production
-    cors_origins: list[str] = ["http://localhost:3001", "http://localhost:3000", "http://127.0.0.1:3000", "http://127.0.0.1:3001"]
+    # Support both localhost and 127.0.0.1 for common dev ports
+    cors_origins: list[str] = [
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3000",
+        "http://127.0.0.1:3001",
+        "http://localhost:3002",
+        "http://127.0.0.1:3002",
+    ]
 
     # Database - Use PostgreSQL
     # Check DATABASE_URL first, then fall back to individual components

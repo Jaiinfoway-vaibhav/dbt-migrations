@@ -6,6 +6,9 @@ Uses the IntelliBooksPipeline with Ray, RabbitMQ, and Docker ChromaDB support.
 
 import logging
 import sys
+import json
+import subprocess
+import tempfile
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +16,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from contextlib import asynccontextmanager
+from uuid import uuid4
 import time
 
 logging.basicConfig(level=logging.INFO)
@@ -1967,6 +1971,199 @@ async def get_query_analytics(
     except Exception as e:
         logger.exception(f"Failed to get analytics: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================
+# Evaluation Endpoints (MLflow GenAI)
+# ============================================
+
+# In-memory job store (in production, use Redis or database)
+_evaluation_jobs: Dict[str, Dict[str, Any]] = {}
+
+
+@app.post("/api/rag/evaluate", tags=["Evaluation"])
+async def trigger_evaluation(
+    dataset: List[Dict[str, Any]],
+    top_k: int = 5,
+    use_mlflow_genai: bool = True,
+    dataset_name: Optional[str] = None,
+):
+    """
+    Trigger RAG evaluation in background worker.
+
+    Returns job ID immediately. Evaluation runs in background subprocess.
+    Use /api/rag/evaluate/{job_id}/status to check progress.
+
+    Args:
+        dataset: MLflow GenAI dataset format: [
+            {"inputs": {"question": "..."}, "expectations": {"expected_response": "..."}},
+            ...
+        ]
+        top_k: Number of documents to retrieve
+        use_mlflow_genai: Whether to use mlflow.genai.evaluate() (default: True)
+        dataset_name: Optional dataset name
+
+    Returns:
+        Job ID and status
+    """
+    import subprocess
+    import tempfile
+
+    job_id = str(uuid4())
+
+    # Prepare job data
+    job_data = {
+        "dataset": dataset,
+        "top_k": top_k,
+        "use_mlflow_genai": use_mlflow_genai,
+        "dataset_name": dataset_name or f"eval_{job_id[:8]}",
+    }
+
+    # Create temporary job file
+    job_file = tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False)
+    json.dump(job_data, job_file, indent=2, default=str)
+    job_file.close()
+
+    # Create output file
+    output_file = tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False)
+    output_file.close()
+
+    # Initialize job status
+    _evaluation_jobs[job_id] = {
+        "status": "running",
+        "created_at": time.time(),
+        "job_file": job_file.name,
+        "output_file": output_file.name,
+        "dataset_size": len(dataset),
+        "top_k": top_k,
+        "use_mlflow_genai": use_mlflow_genai,
+    }
+
+    # Start background worker subprocess
+    try:
+        worker_script = Path(__file__).parent.parent / "evaluation" / "worker.py"
+        
+        # Run worker in subprocess (non-blocking)
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                str(worker_script),
+                "--job-file", job_file.name,
+                "--output-file", output_file.name,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        _evaluation_jobs[job_id]["process"] = process
+        _evaluation_jobs[job_id]["process_id"] = process.pid
+
+        logger.info(f"Started evaluation job {job_id} (PID: {process.pid})")
+
+        return {
+            "success": True,
+            "job_id": job_id,
+            "status": "running",
+            "message": "Evaluation started in background",
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to start evaluation worker: {e}")
+        _evaluation_jobs[job_id]["status"] = "failed"
+        _evaluation_jobs[job_id]["error"] = str(e)
+        raise HTTPException(status_code=500, detail=f"Failed to start evaluation: {e}")
+
+
+@app.get("/api/rag/evaluate/{job_id}/status", tags=["Evaluation"])
+async def get_evaluation_status(job_id: str):
+    """
+    Get evaluation job status.
+
+    Args:
+        job_id: Job ID returned from /api/rag/evaluate
+
+    Returns:
+        Job status and results (if completed)
+    """
+    if job_id not in _evaluation_jobs:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    job = _evaluation_jobs[job_id]
+
+    # Check if process is still running
+    if "process" in job:
+        process = job["process"]
+        if process.poll() is None:
+            # Still running
+            job["status"] = "running"
+        else:
+            # Process finished
+            return_code = process.returncode
+            if return_code == 0:
+                job["status"] = "completed"
+                # Load results
+                try:
+                    with open(job["output_file"], "r") as f:
+                        job["results"] = json.load(f)
+                except Exception as e:
+                    logger.error(f"Failed to load results: {e}")
+                    job["status"] = "error"
+                    job["error"] = f"Failed to load results: {e}"
+            else:
+                job["status"] = "failed"
+                # Try to get error from stderr
+                try:
+                    stderr = process.stderr.read().decode() if process.stderr else ""
+                    job["error"] = stderr or f"Process exited with code {return_code}"
+                except:
+                    job["error"] = f"Process exited with code {return_code}"
+
+    response = {
+        "job_id": job_id,
+        "status": job["status"],
+        "created_at": job["created_at"],
+        "dataset_size": job.get("dataset_size", 0),
+        "top_k": job.get("top_k", 5),
+        "use_mlflow_genai": job.get("use_mlflow_genai", True),
+    }
+
+    if job["status"] == "completed" and "results" in job:
+        response["results"] = job["results"]
+
+    if job["status"] in ["failed", "error"] and "error" in job:
+        response["error"] = job["error"]
+
+    return response
+
+
+@app.get("/api/rag/evaluate/jobs", tags=["Evaluation"])
+async def list_evaluation_jobs(limit: int = 10):
+    """
+    List recent evaluation jobs.
+
+    Args:
+        limit: Maximum number of jobs to return
+
+    Returns:
+        List of job summaries
+    """
+    jobs = sorted(
+        _evaluation_jobs.items(),
+        key=lambda x: x[1]["created_at"],
+        reverse=True,
+    )[:limit]
+
+    return {
+        "jobs": [
+            {
+                "job_id": job_id,
+                "status": job["status"],
+                "created_at": job["created_at"],
+                "dataset_size": job.get("dataset_size", 0),
+            }
+            for job_id, job in jobs
+        ]
+    }
 
 
 if __name__ == "__main__":

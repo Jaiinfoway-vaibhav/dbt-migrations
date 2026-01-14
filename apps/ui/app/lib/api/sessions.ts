@@ -91,19 +91,48 @@ export async function createSession(
     sessionId?: string,
     userId?: string
 ): Promise<Session> {
-    const response = await fetch(`${WS_API_URL}/api/sessions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            title,
-            session_id: sessionId,
-            user_id: userId,
-        }),
-    });
-    if (!response.ok) {
-        throw new Error(`Failed to create session: ${response.statusText}`);
+    try {
+        const response = await fetch(`${WS_API_URL}/api/sessions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                title,
+                session_id: sessionId,
+                user_id: userId,
+            }),
+        });
+        
+        if (!response.ok) {
+            const errorText = await response.text();
+            console.error(`[createSession] HTTP ${response.status}: ${errorText}`);
+            throw new Error(`Failed to create session: ${response.status} ${response.statusText}`);
+        }
+        
+        const data = await response.json();
+        // Handle both response formats (with/without success wrapper)
+        if (data.success !== undefined) {
+            return {
+                session_id: data.session_id,
+                title: data.title,
+                user_id: userId,
+                document_count: 0,
+                message_count: 0,
+                is_active: true,
+                connections: 0,
+                created_at: data.created_at || new Date().toISOString(),
+                updated_at: null,
+                last_message_at: null,
+            };
+        }
+        return data;
+    } catch (error) {
+        if (error instanceof TypeError && error.message.includes("Failed to fetch")) {
+            console.error(`[createSession] Network error - WebSocket service may not be running at ${WS_API_URL}`);
+            console.error(`[createSession] Please ensure the WebSocket service is running on port 8004`);
+            throw new Error(`Cannot connect to WebSocket service at ${WS_API_URL}. Is the service running?`);
+        }
+        throw error;
     }
-    return response.json();
 }
 
 /**
