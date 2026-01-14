@@ -248,22 +248,23 @@ CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(name);
 -- ============================================
 CREATE TABLE IF NOT EXISTS document_embeddings (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    embedding_id VARCHAR(255) UNIQUE NOT NULL,
     document_id VARCHAR(255) NOT NULL,
-    chunk_id VARCHAR(255),
-    chunk_index INTEGER,
+    chunk_id VARCHAR(255) UNIQUE NOT NULL,
+    session_id VARCHAR(255),
     content TEXT NOT NULL,
     embedding vector(1536), -- OpenAI ada-002 dimension
     metadata JSONB DEFAULT '{}',
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_document_embeddings_document_id ON document_embeddings(document_id);
 CREATE INDEX IF NOT EXISTS idx_document_embeddings_chunk_id ON document_embeddings(chunk_id);
+CREATE INDEX IF NOT EXISTS idx_document_embeddings_session_id ON document_embeddings(session_id);
 
--- Vector similarity search index
-CREATE INDEX IF NOT EXISTS idx_document_embeddings_embedding
-ON document_embeddings USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
+-- Vector similarity search index (HNSW for better performance)
+CREATE INDEX IF NOT EXISTS idx_document_embeddings_hnsw
+ON document_embeddings USING hnsw (embedding vector_cosine_ops);
 
 -- ============================================
 -- 14. Chat Session Permissions Table (WebSocket Service)
