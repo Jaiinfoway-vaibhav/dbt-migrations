@@ -252,7 +252,7 @@ CREATE TABLE IF NOT EXISTS document_embeddings (
     chunk_id VARCHAR(255) UNIQUE NOT NULL,
     session_id VARCHAR(255),
     content TEXT NOT NULL,
-    embedding vector(1536), -- OpenAI ada-002 dimension
+    embedding vector(384), -- all-MiniLM-L6-v2 dimension (used by RAG service)
     metadata JSONB DEFAULT '{}',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
