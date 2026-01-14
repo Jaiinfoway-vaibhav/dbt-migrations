@@ -75,6 +75,7 @@ class PostgresStorage:
                 command_timeout=60,
                 timeout=30,  # Connection timeout
                 server_settings={'jit': 'off'}  # Disable JIT for compatibility
+                ssl='disable',  # Disable SSL for local development
             )
             logger.info("Connected to PostgreSQL")
 
