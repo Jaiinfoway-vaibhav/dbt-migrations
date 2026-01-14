@@ -26,6 +26,7 @@ class MessageRepository:
         session_id: str,
         role: str,
         content: str,
+        user_id: Optional[str] = None,
         sources: Optional[List[Dict[str, Any]]] = None,
         intent: Optional[str] = None,
         intent_confidence: Optional[float] = None,
@@ -45,19 +46,27 @@ class MessageRepository:
                     logger.error(f"Session not found: {session_id}")
                     return None
 
+                # Use user_id from session if not provided
+                if not user_id:
+                    user_id = await conn.fetchval(
+                        "SELECT user_id FROM chat_sessions WHERE id = $1",
+                        session_uuid,
+                    )
+
                 row = await conn.fetchrow(
                     """
                     INSERT INTO chat_messages (
-                        message_id, session_id, role, content, sources,
+                        message_id, session_id, user_id, role, content, sources,
                         intent, intent_confidence, rag_used,
                         processing_time_ms, metadata
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                     ON CONFLICT (message_id) DO NOTHING
                     RETURNING *
                     """,
                     message_id,
                     session_uuid,
+                    user_id,
                     role,
                     content,
                     json.dumps(sources or []),
