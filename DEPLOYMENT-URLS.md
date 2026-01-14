@@ -19,21 +19,26 @@ This document lists all accessible services and their URLs after deployment.
 ## Backend Services
 
 ### WebSocket Server
-- **Internal Port**: 8001
-- **Description**: Real-time WebSocket communication
+- **Internal Port**: 8004
+- **Description**: Real-time WebSocket communication, sessions, and notifications
 - **Status**: ✅ Running via PM2 (backend)
+- **Nginx Routes**: `/ws`, `/api/sessions`, `/api/notifications`
 
 ### Backend APIs
 All backend Python services are running via PM2 under the "backend" process:
-- RAG Service (Port 8002)
-- Agents Service (Port 8003)
-- Agent Factory (Port 8007)
-- Context Aggregator (Port 8006)
-- MCP Gateway (Port 8005)
-- Daily Briefing Service (Port 8004)
-- Intelligence Engine (Port 8008)
-- Communication Service (Port 8009)
-- Knowledge Graph Service (Port 8010)
+
+| Service | Port | Nginx Route | Description |
+|---------|------|-------------|-------------|
+| Agents Service | 8001 | `/agents/api` | Agent management and execution |
+| RAG Service | 8002 | `/rag/api` | Retrieval-Augmented Generation |
+| WebSocket Service | 8004 | `/ws`, `/api/*` | WebSocket, sessions, notifications |
+| MCP Gateway | 8005 | `/mcp/api` | Model Context Protocol gateway |
+| Context Aggregator | 8006 | - | Context aggregation (internal) |
+| Agent Factory | 8007 | `/factory/api` | Agent creation and tools |
+| Daily Briefing | 8008 | `/daily/api` | Daily briefings and activities |
+| Communication Service | 8009 | - | Communication (internal) |
+| Intelligence Engine | 8016 | `/intelligence/api` | Intelligence and insights |
+| Knowledge Graph | 8020 | `/kg/api`, `/graph/api` | Knowledge graph management |
 
 ## Infrastructure Services
 
