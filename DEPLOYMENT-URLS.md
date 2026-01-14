@@ -69,13 +69,13 @@ All backend Python services are running via PM2 under the "backend" process:
 - **Status**: ✅ Running via Docker
 
 ### RabbitMQ Management
-- **URL**: http://35.209.138.158/rabbitmq
-- **Port**: 15672 (proxied through nginx)
-- **Management Port**: 15672
+- **URL**: http://35.209.138.158:15672/
+- **Port**: 15672
 - **AMQP Port**: 5672
 - **Username**: admin
 - **Password**: devpassword123
 - **Status**: ✅ Running via Docker
+- **Note**: Access directly on port 15672 for full functionality
 
 ### Ray Dashboard (if enabled)
 - **URL**: http://35.209.138.158/ray
@@ -170,7 +170,7 @@ The following ports need to be open in your firewall:
 - 🔍 [Phoenix Observability](http://35.209.138.158:6006/)
 - 🗄️ [Neo4j Browser](http://35.209.138.158:7474/browser/)
 - 📊 [MLflow](http://35.209.138.158/mlflow)
-- 🐰 [RabbitMQ Management](http://35.209.138.158/rabbitmq)
+- 🐰 [RabbitMQ Management](http://35.209.138.158:15672/)
 
 ## Health Checks
 
