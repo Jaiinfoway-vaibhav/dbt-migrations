@@ -44,6 +44,20 @@ module.exports = {
       restart_delay: 4000,
     },
     {
+      name: 'mcp',
+      script: 'bash',
+      args: '-c "source .venv/bin/activate && pnpm mcp:all"',
+      interpreter: 'none',
+      env: {
+        NODE_ENV: 'production',
+      },
+      log_date_format: 'YYYY-MM-DD HH:mm:ss Z',
+      autorestart: true,
+      max_restarts: 10,
+      min_uptime: '10s',
+      restart_delay: 4000,
+    },
+    {
       name: 'docker',
       script: 'bash',
       args: '-c "cd infrastructure/docker && docker compose logs -f"',
