@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS activity_stream (
     sentiment FLOAT,
     priority VARCHAR(50) DEFAULT 'normal',
     status VARCHAR(50) DEFAULT 'active',
+    is_read BOOLEAN DEFAULT FALSE,
     timestamp TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ
@@ -35,6 +36,7 @@ CREATE INDEX IF NOT EXISTS idx_activity_stream_timestamp ON activity_stream(time
 CREATE INDEX IF NOT EXISTS idx_activity_stream_created_at ON activity_stream(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_status ON activity_stream(status);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_priority ON activity_stream(priority);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_is_read ON activity_stream(is_read);
 
 -- GIN index for JSONB columns for faster queries
 CREATE INDEX IF NOT EXISTS idx_activity_stream_data ON activity_stream USING GIN(data);
