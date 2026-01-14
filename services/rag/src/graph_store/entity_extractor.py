@@ -122,19 +122,15 @@ class EntityExtractor:
 
     Uses OpenRouter/OpenAI/Anthropic to extract entities and relationships
     from text chunks for building a knowledge graph.
-
-    Includes fallback to gpt-4o-mini for more reliable structured output.
     """
 
     def __init__(self):
         self.settings = get_settings()
         self._primary_client = None
-        self._fallback_client = None
         self._primary_model = None
-        self._fallback_model = None
 
     async def _init_clients(self):
-        """Initialize primary and fallback LLM clients."""
+        """Initialize LLM client."""
         if self._primary_client is not None:
             return
 
@@ -158,22 +154,6 @@ class EntityExtractor:
             self._primary_model = "claude-3-haiku-20240307"
         else:
             logger.warning("No LLM provider configured for entity extraction")
-
-        # Initialize fallback client (always use gpt-4o-mini via OpenAI or OpenRouter)
-        # gpt-4o-mini is more reliable with structured JSON output
-        if self.settings.openai_api_key:
-            from openai import AsyncOpenAI
-            self._fallback_client = AsyncOpenAI(api_key=self.settings.openai_api_key)
-            self._fallback_model = "gpt-4o-mini"
-            logger.info("Fallback entity extraction model: OpenAI gpt-4o-mini")
-        elif self.settings.openrouter_api_key:
-            from openai import AsyncOpenAI
-            self._fallback_client = AsyncOpenAI(
-                base_url="https://openrouter.ai/api/v1",
-                api_key=self.settings.openrouter_api_key,
-            )
-            self._fallback_model = "openai/gpt-4o-mini"
-            logger.info("Fallback entity extraction model: OpenRouter gpt-4o-mini")
 
     async def _get_client(self):
         """Get primary client (for backward compatibility)."""
@@ -253,55 +233,33 @@ class EntityExtractor:
 
             prompt = EXTRACTION_PROMPT.format(text=text)
 
-            # Try primary model first
-            if self._primary_client is not None:
-                is_anthropic = hasattr(self._primary_client, 'messages') and not hasattr(self._primary_client, 'chat')
+            # Try primary model
+            if self._primary_client is None:
+                logger.warning("No LLM client configured for entity extraction")
+                return [], []
 
-                for attempt in range(max_retries + 1):
-                    try:
-                        result_text = await self._call_llm(
-                            self._primary_client,
-                            self._primary_model,
-                            prompt,
-                            is_anthropic
-                        )
+            is_anthropic = hasattr(self._primary_client, 'messages') and not hasattr(self._primary_client, 'chat')
 
-                        if result_text:
-                            logger.debug(f"Primary model raw response (first 500 chars): {result_text[:500]}")
-                            entities, relationships = self._parse_extraction_result(result_text)
-                            if entities or relationships:
-                                return entities, relationships
-                            logger.warning(f"Primary model returned invalid/empty result (attempt {attempt + 1})")
-                    except Exception as e:
-                        logger.warning(f"Primary model attempt {attempt + 1} exception: {type(e).__name__}: {e}")
+            for attempt in range(max_retries + 1):
+                try:
+                    result_text = await self._call_llm(
+                        self._primary_client,
+                        self._primary_model,
+                        prompt,
+                        is_anthropic
+                    )
 
-                logger.warning(f"Primary model ({self._primary_model}) failed after {max_retries + 1} attempts, trying fallback")
+                    if result_text:
+                        logger.debug(f"Model raw response (first 500 chars): {result_text[:500]}")
+                        entities, relationships = self._parse_extraction_result(result_text)
+                        if entities or relationships:
+                            logger.info(f"Extracted {len(entities)} entities and {len(relationships)} relationships")
+                            return entities, relationships
+                        logger.warning(f"Model returned invalid/empty result (attempt {attempt + 1})")
+                except Exception as e:
+                    logger.warning(f"Model attempt {attempt + 1} exception: {type(e).__name__}: {e}")
 
-            # Fallback to gpt-4o-mini
-            if self._fallback_client is not None:
-                logger.info(f"Using fallback model: {self._fallback_model}")
-
-                for attempt in range(max_retries + 1):
-                    try:
-                        result_text = await self._call_llm(
-                            self._fallback_client,
-                            self._fallback_model,
-                            prompt,
-                            is_anthropic=False  # Fallback is always OpenAI-style
-                        )
-
-                        if result_text:
-                            logger.debug(f"Fallback model raw response (first 500 chars): {result_text[:500]}")
-                            entities, relationships = self._parse_extraction_result(result_text)
-                            if entities or relationships:
-                                logger.info(f"Fallback model succeeded: {len(entities)} entities, {len(relationships)} relationships")
-                                return entities, relationships
-                            logger.warning(f"Fallback model returned invalid/empty result (attempt {attempt + 1})")
-                    except Exception as e:
-                        logger.warning(f"Fallback model attempt {attempt + 1} exception: {type(e).__name__}: {e}")
-
-                logger.error(f"Fallback model ({self._fallback_model}) also failed after {max_retries + 1} attempts")
-
+            logger.warning(f"Model ({self._primary_model}) failed after {max_retries + 1} attempts")
             return [], []
 
         except Exception as e:
