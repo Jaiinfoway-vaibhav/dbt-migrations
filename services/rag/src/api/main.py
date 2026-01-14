@@ -877,6 +877,8 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
     If Neo4j is available, returns entity-relationship graph from Neo4j.
     Otherwise falls back to keyword-extraction based graph.
     """
+    global kg_repo, document_repo
+
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
