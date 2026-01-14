@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS activity_stream (
     priority VARCHAR(50) DEFAULT 'normal',
     status VARCHAR(50) DEFAULT 'active',
     is_read BOOLEAN DEFAULT FALSE,
+    searchable_content TEXT, -- Full-text searchable content for queries
+    metadata JSONB DEFAULT '{}', -- Additional metadata (snooze, tags, etc.)
     timestamp TIMESTAMPTZ NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ
@@ -41,6 +43,10 @@ CREATE INDEX IF NOT EXISTS idx_activity_stream_is_read ON activity_stream(is_rea
 -- GIN index for JSONB columns for faster queries
 CREATE INDEX IF NOT EXISTS idx_activity_stream_data ON activity_stream USING GIN(data);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_entities ON activity_stream USING GIN(entities);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_metadata ON activity_stream USING GIN(metadata);
+
+-- Full-text search index for searchable_content
+CREATE INDEX IF NOT EXISTS idx_activity_stream_searchable_content ON activity_stream USING GIN(to_tsvector('english', COALESCE(searchable_content, '')));
 
 -- ============================================
 -- Insights Table
