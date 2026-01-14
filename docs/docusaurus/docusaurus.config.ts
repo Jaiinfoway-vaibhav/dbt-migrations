@@ -7,8 +7,8 @@ const config: Config = {
   tagline: 'AI-Powered Knowledge Management Platform',
   favicon: 'img/favicon.ico',
 
-  url: 'https://docs.intellibooks.io',
-  baseUrl: '/',
+  url: 'http://35.209.138.158',
+  baseUrl: '/docs/',
 
   organizationName: 'intellibooks',
   projectName: 'intellibooks-studio',
