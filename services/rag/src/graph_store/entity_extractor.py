@@ -73,47 +73,32 @@ class Relationship:
             ).hexdigest()[:16]
 
 
-EXTRACTION_PROMPT = """You are analyzing a document to build a knowledge graph. Extract the main entities and their relationships.
+EXTRACTION_SYSTEM_PROMPT = """You are a precise entity extraction system for building knowledge graphs. Your task is to extract entities and relationships from text and return them in a specific JSON format.
 
-CRITICAL INSTRUCTIONS:
-- ONLY extract entities that are EXPLICITLY MENTIONED in the text below
-- Extract ACTUAL names, places, and specific things from the text
-- DO NOT extract generic category words
-- DO NOT extract instructions or meta-concepts about extraction
-- Focus on WHO, WHAT, WHERE, WHEN that appear in the text
+CRITICAL RULES:
+1. You MUST respond with ONLY valid JSON - no explanations, no markdown, no code blocks
+2. Start your response with { and end with }
+3. ALL property names MUST be in double quotes
+4. Extract ONLY entities explicitly mentioned in the provided text
+5. Focus on concrete WHO, WHAT, WHERE, WHEN from the text
+6. Do NOT extract generic categories or meta-concepts
 
-Entity Types Available:
-Person, Organization, Location, Product, Technology, Event, Date, Metric
+Entity Types: Person, Organization, Location, Product, Technology, Event, Date, Metric
+Relationship Types: RELATED_TO, PART_OF, CAUSES, WORKS_FOR, LOCATED_IN, CREATED_BY, DEPENDS_ON"""
 
-Output Format (JSON):
+EXTRACTION_USER_PROMPT = """Extract entities and relationships from this text:
+
+{text}
+
+Return ONLY this JSON structure (no other text):
 {{
     "entities": [
-        {{"name": "actual entity from text", "type": "Person", "description": "context from text", "confidence": 0.9}}
+        {{"name": "entity name from text", "type": "Person|Organization|Location|Product|Technology|Event|Date|Metric", "description": "brief context", "confidence": 0.9}}
     ],
     "relationships": [
-        {{"source": "entity1", "target": "entity2", "type": "RELATED_TO", "confidence": 0.9}}
+        {{"source": "entity1 name", "target": "entity2 name", "type": "RELATED_TO|PART_OF|CAUSES|WORKS_FOR|LOCATED_IN|CREATED_BY|DEPENDS_ON", "confidence": 0.9}}
     ]
-}}
-
-Relationship Types: RELATED_TO, PART_OF, CAUSES, WORKS_FOR, LOCATED_IN, CREATED_BY, DEPENDS_ON
-
-EXAMPLE - For text "Python is a programming language created by Guido van Rossum":
-{{
-    "entities": [
-        {{"name": "Python", "type": "Technology", "description": "Programming language", "confidence": 0.95}},
-        {{"name": "Guido van Rossum", "type": "Person", "description": "Creator of Python", "confidence": 0.95}}
-    ],
-    "relationships": [
-        {{"source": "Python", "target": "Guido van Rossum", "type": "CREATED_BY", "confidence": 0.95}}
-    ]
-}}
-
-Now extract from THIS text (extract ONLY what's in the text, not the example above):
----
-{{text}}
----
-
-JSON Output:"""
+}}"""
 
 
 class EntityExtractor:
@@ -161,26 +146,29 @@ class EntityExtractor:
         return self._primary_client
 
     async def _call_llm(
-        self, client, model: str, prompt: str, is_anthropic: bool = False
+        self, client, model: str, system_prompt: str, user_prompt: str, is_anthropic: bool = False
     ) -> Optional[str]:
         """Make an LLM call and return the response text."""
         try:
             if is_anthropic:
+                # Native Anthropic API
                 response = await client.messages.create(
                     model=model,
                     max_tokens=2000,
-                    messages=[{"role": "user", "content": prompt}]
+                    system=system_prompt,
+                    messages=[{"role": "user", "content": user_prompt}]
                 )
                 return response.content[0].text
             else:
-                # Check if model supports response_format (most OpenAI-compatible models do)
+                # OpenAI-compatible API (includes OpenRouter with Claude)
+                # Check if model supports response_format
                 supports_json_mode = "gpt" in model.lower() or "openai" in model.lower()
 
                 completion_params = {
                     "model": model,
                     "messages": [
-                        {"role": "system", "content": "You are a precise entity extraction system. You MUST output ONLY valid JSON with NO additional text, explanation, or markdown. Start your response with { and end with }. All property names MUST be enclosed in double quotes."},
-                        {"role": "user", "content": prompt}
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt}
                     ],
                     "temperature": 0.1,
                     "max_tokens": 2000,
@@ -192,15 +180,18 @@ class EntityExtractor:
 
                 response = await client.chat.completions.create(**completion_params)
                 content = response.choices[0].message.content
+
                 # Ensure we return a string
                 if content is not None:
                     if not isinstance(content, str):
                         logger.warning(f"LLM response is not a string, type: {type(content).__name__}")
                         content = str(content)
-                    logger.debug(f"LLM response ({model}): {content[:200]}...")
+                    logger.info(f"LLM response from {model} (first 300 chars): {content[:300]}")
                 return content
         except Exception as e:
             logger.warning(f"LLM call to {model} failed: {type(e).__name__}: {e}")
+            import traceback
+            logger.warning(f"Traceback: {traceback.format_exc()}")
             return None
 
     async def extract_from_text(
@@ -222,8 +213,8 @@ class EntityExtractor:
         try:
             await self._init_clients()
 
-            if self._primary_client is None and self._fallback_client is None:
-                logger.error("No LLM clients available for entity extraction")
+            if self._primary_client is None:
+                logger.error("No LLM client available for entity extraction")
                 return [], []
 
             # Truncate text if too long
@@ -231,7 +222,7 @@ class EntityExtractor:
             if len(text) > max_chars:
                 text = text[:max_chars] + "..."
 
-            prompt = EXTRACTION_PROMPT.format(text=text)
+            user_prompt = EXTRACTION_USER_PROMPT.format(text=text)
 
             # Try primary model
             if self._primary_client is None:
@@ -239,18 +230,20 @@ class EntityExtractor:
                 return [], []
 
             is_anthropic = hasattr(self._primary_client, 'messages') and not hasattr(self._primary_client, 'chat')
+            logger.info(f"Using entity extraction with model={self._primary_model}, is_anthropic={is_anthropic}")
 
             for attempt in range(max_retries + 1):
                 try:
                     result_text = await self._call_llm(
                         self._primary_client,
                         self._primary_model,
-                        prompt,
+                        EXTRACTION_SYSTEM_PROMPT,
+                        user_prompt,
                         is_anthropic
                     )
 
                     if result_text:
-                        logger.debug(f"Model raw response (first 500 chars): {result_text[:500]}")
+                        logger.info(f"Model raw response (attempt {attempt + 1}): {result_text[:1000]}")
                         entities, relationships = self._parse_extraction_result(result_text)
                         if entities or relationships:
                             logger.info(f"Extracted {len(entities)} entities and {len(relationships)} relationships")
@@ -268,6 +261,44 @@ class EntityExtractor:
             logger.error(f"Full traceback: {traceback.format_exc()}")
             return [], []
 
+    def _clean_json_string(self, text: str) -> str:
+        """Clean and extract JSON from LLM response."""
+        text = text.strip()
+
+        # Remove markdown code blocks
+        if "```json" in text:
+            text = text.split("```json")[1].split("```")[0].strip()
+            logger.info("Extracted from ```json``` block")
+        elif "```" in text:
+            text = text.split("```")[1].split("```")[0].strip()
+            logger.info("Extracted from ``` block")
+
+        # Remove any leading text before {
+        if not text.startswith("{"):
+            start_idx = text.find("{")
+            if start_idx != -1:
+                logger.info(f"Found {{ at position {start_idx}, extracting from there")
+                text = text[start_idx:]
+            else:
+                return ""
+
+        # Find matching closing brace
+        brace_count = 0
+        end_idx = -1
+        for i, char in enumerate(text):
+            if char == "{":
+                brace_count += 1
+            elif char == "}":
+                brace_count -= 1
+                if brace_count == 0:
+                    end_idx = i + 1
+                    break
+
+        if end_idx > 0:
+            text = text[:end_idx]
+
+        return text
+
     def _parse_extraction_result(
         self, result_text: str
     ) -> Tuple[List[Entity], List[Relationship]]:
@@ -278,50 +309,53 @@ class EntityExtractor:
                 logger.warning(f"_parse_extraction_result received non-string: {type(result_text).__name__}")
                 return [], []
 
-            # Try to extract JSON from the response
-            result_text = result_text.strip()
+            logger.info(f"Parsing JSON, initial length: {len(result_text)}, starts with: {result_text[:80]}")
 
-            # Handle markdown code blocks
-            if "```json" in result_text:
-                result_text = result_text.split("```json")[1].split("```")[0]
-            elif "```" in result_text:
-                result_text = result_text.split("```")[1].split("```")[0]
+            # Clean and extract JSON
+            result_text = self._clean_json_string(result_text)
 
-            # Handle truncated/incomplete JSON responses
-            result_text = result_text.strip()
-
-            # Try to find a complete JSON object
-            if not result_text.startswith("{"):
-                # If response doesn't start with {, try to find it
-                start_idx = result_text.find("{")
-                if start_idx != -1:
-                    result_text = result_text[start_idx:]
-                else:
-                    logger.warning(f"No JSON object found in response: {result_text[:100]}")
-                    return [], []
-
-            # Try to repair truncated JSON by finding matching braces
-            brace_count = 0
-            end_idx = -1
-            for i, char in enumerate(result_text):
-                if char == "{":
-                    brace_count += 1
-                elif char == "}":
-                    brace_count -= 1
-                    if brace_count == 0:
-                        end_idx = i + 1
-                        break
-
-            if end_idx > 0:
-                result_text = result_text[:end_idx]
-
-            # If JSON is clearly truncated (no closing brace), return empty
-            if result_text.count("{") != result_text.count("}"):
-                logger.warning("Truncated JSON response from LLM - skipping entity extraction for this chunk")
+            if not result_text:
+                logger.warning("No valid JSON structure found in response")
                 return [], []
 
-            data = json.loads(result_text)
+            # Check for balanced braces
+            if result_text.count("{") != result_text.count("}"):
+                logger.warning(f"Unbalanced braces - {{ {result_text.count('{')} }} {result_text.count('}')}")
+                return [], []
 
+            logger.info(f"Attempting to parse cleaned JSON of length {len(result_text)}")
+            data = json.loads(result_text)
+            logger.info("✅ JSON parsed successfully")
+
+            return self._extract_entities_from_data(data)
+
+        except json.JSONDecodeError as e:
+            logger.error(f"❌ JSON parsing failed: {e}")
+            logger.error(f"Failed text (first 500 chars): {result_text[:500] if result_text else 'empty'}")
+            if hasattr(e, 'pos') and e.pos:
+                error_context = result_text[max(0, e.pos-50):e.pos+50]
+                logger.error(f"Error context around pos {e.pos}: ...{error_context}...")
+
+            # Try one more time with aggressive cleanup
+            try:
+                # Remove any non-JSON characters and try to fix common issues
+                cleaned = result_text.replace("'", '"')  # Replace single quotes with double
+                cleaned = self._clean_json_string(cleaned)
+                if cleaned:
+                    data = json.loads(cleaned)
+                    logger.info("✅ JSON parsed successfully after cleanup")
+                    return self._extract_entities_from_data(data)
+            except:
+                pass
+
+            return [], []
+        except Exception as e:
+            logger.error(f"Error parsing extraction result: {type(e).__name__}: {e}")
+            return [], []
+
+    def _extract_entities_from_data(self, data: dict) -> Tuple[List[Entity], List[Relationship]]:
+        """Extract Entity and Relationship objects from parsed JSON data."""
+        try:
             # Validate that data is a dictionary
             if not isinstance(data, dict):
                 logger.warning(f"JSON parsed to non-dict type: {type(data).__name__}")
@@ -398,15 +432,11 @@ class EntityExtractor:
                 except Exception as rel_err:
                     logger.warning(f"Error parsing relationship: {rel_err}")
 
-            logger.info(f"Extracted {len(entities)} entities and {len(relationships)} relationships")
+            logger.info(f"✅ Extracted {len(entities)} entities and {len(relationships)} relationships")
             return entities, relationships
 
-        except json.JSONDecodeError as e:
-            logger.warning(f"Failed to parse extraction result as JSON: {e}")
-            logger.debug(f"JSON that failed to parse: {result_text[:300] if result_text else 'empty'}")
-            return [], []
         except Exception as e:
-            logger.error(f"Error parsing extraction result: {type(e).__name__}: {e}")
+            logger.error(f"Error extracting entities from data: {type(e).__name__}: {e}")
             return [], []
 
     async def extract_from_chunks(

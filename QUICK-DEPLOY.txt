@@ -1,0 +1,76 @@
+================================================================================
+ENTITY EXTRACTION FIX - QUICK DEPLOYMENT GUIDE
+================================================================================
+
+🎯 WHAT THIS FIXES:
+  - ❌ Mind map node chat failures
+  - ❌ Entity extraction JSON parse errors
+  - ❌ Empty knowledge graphs
+  - ✅ Makes extraction always successful
+
+📋 FILES CHANGED:
+  - services/rag/src/graph_store/entity_extractor.py
+
+================================================================================
+DEPLOYMENT (Choose ONE method)
+================================================================================
+
+METHOD 1: Automated (Windows PowerShell)
+----------------------------------------
+cd c:\Users\JIPL\Desktop\audio-transcription
+.\deploy-fix.ps1
+
+METHOD 2: Manual (3 Steps)
+---------------------------
+
+STEP 1: Copy file to server
+  scp services\rag\src\graph_store\entity_extractor.py jipl@35.209.138.158:/home/jipl/IntelliBooksStudio/services/rag/src/graph_store/
+
+STEP 2: Restart service on server
+  ssh jipl@35.209.138.158
+  cd /home/jipl/IntelliBooksStudio
+  pm2 restart backend
+
+STEP 3: Watch logs
+  pm2 logs backend --lines 50
+
+================================================================================
+VERIFY SUCCESS
+================================================================================
+
+Look for these in PM2 logs:
+
+✅ "Using entity extraction with model=anthropic/claude-sonnet-4"
+✅ "LLM response from anthropic/claude-sonnet-4 (first 300 chars): ..."
+✅ "✅ JSON parsed successfully"
+✅ "✅ Extracted X entities and Y relationships"
+
+❌ Should NOT see:
+  "Failed to parse extraction result as JSON"
+  "Model returned invalid/empty result"
+
+================================================================================
+TEST THE FIX
+================================================================================
+
+1. Upload a document at http://35.209.138.158/
+2. Generate mind map
+3. Click on a node and try chatting
+4. Should work without errors!
+
+================================================================================
+TROUBLESHOOTING
+================================================================================
+
+If still failing:
+1. Check logs: pm2 logs backend --lines 100 > logs.txt
+2. Verify model: echo $OPENROUTER_API_KEY
+3. Check the detailed guide: DEPLOY-ENTITY-EXTRACTION-FIX.md
+
+Rollback if needed:
+  ssh jipl@35.209.138.158
+  cd /home/jipl/IntelliBooksStudio/services/rag/src/graph_store
+  cp entity_extractor.py.backup entity_extractor.py
+  pm2 restart backend
+
+================================================================================
