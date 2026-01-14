@@ -20,10 +20,6 @@ from enum import Enum
 from pydantic import BaseModel, Field
 from langchain_core.prompts import ChatPromptTemplate
 from services.agents.src.llm_factory import create_llm_settings
-from services.agents.src.agents.chat_agent import ChatAgent
-from services.agents.src.agents.research_agent import ResearchAgent
-from services.agents.src.agents.analytics_agent import AnalyticsAgent
-from services.agents.src.agents.intelligence_query_agent import IntelligenceQueryAgent
 from ..models.messages import ChatMessage, ChatResponse
 from ..connection_manager import manager
 
@@ -47,6 +43,31 @@ CHAT_AGENT_AVAILABLE = False
 RESEARCH_AGENT_AVAILABLE = False
 ANALYTICS_AGENT_AVAILABLE = False
 INTELLIGENCE_AGENT_AVAILABLE = False
+
+
+try:
+    from services.agents.src.agents.chat_agent import ChatAgent
+    CHAT_AGENT_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"ChatAgent not available: {e}")
+
+try:
+    from services.agents.src.agents.research_agent import ResearchAgent
+    RESEARCH_AGENT_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"ResearchAgent not available: {e}")
+
+try:
+    from services.agents.src.agents.analytics_agent import AnalyticsAgent
+    ANALYTICS_AGENT_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"AnalyticsAgent not available: {e}")
+
+try:
+    from services.agents.src.agents.intelligence_query_agent import IntelligenceQueryAgent
+    INTELLIGENCE_AGENT_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"IntelligenceQueryAgent not available: {e}")
 
 # LLM for intent detection (lazy loaded)
 INTENT_LLM = None
