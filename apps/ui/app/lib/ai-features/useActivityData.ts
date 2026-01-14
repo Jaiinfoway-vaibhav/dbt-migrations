@@ -94,7 +94,7 @@ async function fetchActivityData(userId?: string): Promise<DailyBriefingResponse
 
     if (!activities || activities.length === 0) {
       console.warn("[useActivityData] No activities found. You may need to generate synthetic data first.");
-      console.warn("[useActivityData] Run: curl -X POST 'http://localhost:8015/api/activities/generate?user_id=" + userId + "&hours=168'");
+      console.warn("[useActivityData] Run: curl -X POST 'http://localhost:8008/api/activities/generate?user_id=" + userId + "&hours=168'");
     }
 
     // Group activities by type
