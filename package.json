@@ -7,7 +7,11 @@
     "build": "turbo build",
     "dev": "turbo dev",
     "dev:all": "concurrently --kill-others-on-fail=false -n ui,ws,agents,rag,agent_factory,docs,ctx,mcp-gw,briefing,intel,comm,kg -c blue,cyan,green,yellow,magenta,white,gray,red,brightCyan,brightMagenta,brightBlue,brightWhite \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent_factory\" \"pnpm dev:docs\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:daily-briefing\" \"pnpm dev:intelligence\" \"pnpm dev:communication\" \"pnpm dev:knowledge-graph\"",
+<<<<<<< Updated upstream
     "dev:backend": "concurrently --kill-others-on-fail=false -n ws,agents,rag,agent_factory,ctx,mcp-gw,briefing,intel,comm,kg -c cyan,green,yellow,magenta,gray,red,brightCyan,brightMagenta,brightBlue,brightWhite \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent_factory\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:daily-briefing\" \"pnpm dev:intelligence\" \"pnpm dev:communication\" \"pnpm dev:knowledge-graph\"",
+=======
+    "dev:backend": "concurrently --kill-others-on-fail=false -n ws,agents,rag,agent_factory,ctx,mcp-gw,briefing,intel,comm,kg -c cyan,green,yellow,magenta,gray,red,brightCyan,brightMagenta,brightBlue,brightWhite \"pnpm dev:ws\" \"pnpm dev:agents\" \"pnpm dev:rag\" \"pnpm dev:agent_factory\" \"pnpm dev:context\" \"pnpm dev:mcp-gateway\" \"pnpm dev:daily-briefing\" \"pnpm dev:intelligence\" \"pnpm dev:communication\" \"pnpm dev:knowledge-graph\"",   
+>>>>>>> Stashed changes
     "dev:docs": "pnpm --filter @intellibooks/docs start",
     "dev:context": "node scripts/run-python-service.js context-aggregator",
     "dev:mcp-gateway": "node scripts/run-python-service.js mcp-gateway",
