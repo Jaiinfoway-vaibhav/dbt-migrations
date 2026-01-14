@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS activity_stream (
     user_id VARCHAR(255) NOT NULL,
     source VARCHAR(100) NOT NULL, -- 'gmail', 'calendar', 'slack', 'github', 'manual', etc.
     activity_type VARCHAR(100) NOT NULL,
+    category VARCHAR(100), -- 'work', 'personal', 'meeting', 'email', etc.
     title TEXT,
     description TEXT,
     data JSONB DEFAULT '{}',
@@ -29,6 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_activity_stream_activity_id ON activity_stream(ac
 CREATE INDEX IF NOT EXISTS idx_activity_stream_user_id ON activity_stream(user_id);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_source ON activity_stream(source);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_type ON activity_stream(activity_type);
+CREATE INDEX IF NOT EXISTS idx_activity_stream_category ON activity_stream(category);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_timestamp ON activity_stream(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_created_at ON activity_stream(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_activity_stream_status ON activity_stream(status);
