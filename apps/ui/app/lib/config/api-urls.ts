@@ -23,7 +23,7 @@ export const MCP_GATEWAY_URL = process.env.NEXT_PUBLIC_MCP_GATEWAY_URL || "http:
 export const CONTEXT_AGGREGATOR_URL = process.env.NEXT_PUBLIC_CONTEXT_AGGREGATOR_URL || "http://localhost:8006";
 
 // Daily Briefing Service
-export const DAILY_BRIEFING_URL = process.env.NEXT_PUBLIC_DAILY_BRIEFING_URL || "http://localhost:8015";
+export const DAILY_BRIEFING_URL = process.env.NEXT_PUBLIC_DAILY_BRIEFING_URL || "http://localhost:8008";
 
 // Intelligence Service
 export const INTELLIGENCE_SERVICE_URL = process.env.NEXT_PUBLIC_INTELLIGENCE_SERVICE_URL || "http://localhost:8009";
