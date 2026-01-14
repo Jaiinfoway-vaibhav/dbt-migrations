@@ -77,11 +77,11 @@ class MessageRepository:
                     json.dumps(metadata or {}),
                 )
 
-                # Update session's last_message_at
+                # Update session's last_activity_at
                 await conn.execute(
                     """
                     UPDATE chat_sessions
-                    SET last_message_at = NOW(), updated_at = NOW()
+                    SET last_activity_at = NOW(), updated_at = NOW()
                     WHERE id = $1
                     """,
                     session_uuid,
