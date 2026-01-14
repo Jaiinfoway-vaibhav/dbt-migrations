@@ -72,17 +72,53 @@ async function fetchActivityData(userId?: string): Promise<DailyBriefingResponse
   }
 
   try {
-    const response = await axios.get<DailyBriefingResponse>(
-      `${DAILY_BRIEFING_URL}/api/briefing`,
+    console.log(`[useActivityData] Fetching from ${DAILY_BRIEFING_URL}/api/activities for user: ${userId}`);
+
+    // Fetch from the correct endpoint that exists
+    const response = await axios.get(
+      `${DAILY_BRIEFING_URL}/api/activities`,
       {
-        params: { user_id: userId },
+        params: {
+          user_id: userId,
+          hours: 168, // Get last 7 days of synthetic data
+          limit: 1000
+        },
         timeout: 10000, // 10 seconds
       }
     );
 
-    return response.data;
+    console.log(`[useActivityData] Received ${response.data.activities?.length || 0} activities`);
+
+    // Transform the response from activity_stream format to DailyBriefingResponse format
+    const { activities } = response.data;
+
+    if (!activities || activities.length === 0) {
+      console.warn("[useActivityData] No activities found. You may need to generate synthetic data first.");
+      console.warn("[useActivityData] Run: curl -X POST 'http://localhost:8015/api/activities/generate?user_id=" + userId + "&hours=168'");
+    }
+
+    // Group activities by type
+    const emails = activities.filter((a: any) => a.activity_type === 'email') || [];
+    const tasks = activities.filter((a: any) => a.activity_type === 'task') || [];
+    const meetings = activities.filter((a: any) => a.activity_type === 'meeting') || [];
+    const messages = activities.filter((a: any) => a.activity_type === 'message') || [];
+    const documents = activities.filter((a: any) => a.activity_type === 'document') || [];
+
+    console.log(`[useActivityData] Grouped: ${emails.length} emails, ${tasks.length} tasks, ${meetings.length} meetings, ${messages.length} messages, ${documents.length} documents`);
+
+    return {
+      emails,
+      tasks,
+      meetings,
+      messages,
+      documents,
+    };
   } catch (error) {
     console.error("[useActivityData] Failed to fetch activity data:", error);
+    if (axios.isAxiosError(error) && error.code === 'ECONNREFUSED') {
+      console.error("[useActivityData] Daily Briefing Service not reachable at", DAILY_BRIEFING_URL);
+      console.error("[useActivityData] Make sure the service is running: pnpm dev:backend");
+    }
     throw error;
   }
 }

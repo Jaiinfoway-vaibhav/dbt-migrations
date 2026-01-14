@@ -35,6 +35,8 @@ interface UnifiedSidebarProps {
   // Action selection
   selectedAction?: StudioAction;
   onActionSelect?: (action: StudioAction) => void;
+  // AI context integration
+  onOpenInChat?: (feature: import("@/lib/ai-features/types").AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
   className?: string;
 }
 
@@ -64,6 +66,7 @@ export function UnifiedSidebar({
   onAgentDelete,
   selectedAction: controlledSelectedAction,
   onActionSelect: controlledOnActionSelect,
+  onOpenInChat,
   className = "",
 }: UnifiedSidebarProps) {
   // Track whether we're showing the action grid or a specific action panel
@@ -169,6 +172,7 @@ export function UnifiedSidebar({
                 onAgentSelect={onAgentSelect}
                 onAgentEdit={onAgentEdit}
                 onAgentDelete={onAgentDelete}
+                onOpenInChat={onOpenInChat}
               />
             )}
           </div>

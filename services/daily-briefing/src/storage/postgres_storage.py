@@ -66,8 +66,15 @@ class PostgresStorage:
     async def connect(self):
         """Create connection pool."""
         try:
+            logger.info(f"Attempting to connect with URL: {self.database_url}")
+            # Add connection parameters for local PostgreSQL
             self.pool = await asyncpg.create_pool(
-                self.database_url, min_size=2, max_size=10, command_timeout=60
+                self.database_url,
+                min_size=1,  # Reduced pool size
+                max_size=5,
+                command_timeout=60,
+                timeout=30,  # Connection timeout
+                server_settings={'jit': 'off'}  # Disable JIT for compatibility
             )
             logger.info("Connected to PostgreSQL")
 

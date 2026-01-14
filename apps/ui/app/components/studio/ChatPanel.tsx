@@ -4,6 +4,9 @@ import { useAudioRecorder } from "@/lib/useAudioRecorder";
 import { transcribeAudio } from "@/lib/api";
 import { ChatHeader, EmptyState, MessageList, MessageInput } from "./chat";
 import DatabaseConfigModal from "./DatabaseConfigModal";
+import { AIContextCard } from "@/components/ai/AIContextCard";
+import type { AIContext } from "@/lib/ai-features/types";
+import { ActionHandlers } from "@/lib/ai-features/actionHandlers";
 
 interface Message {
     id: string;
@@ -41,6 +44,8 @@ interface ChatPanelProps {
     allowedFileTypes?: string[];
     onFileSelect?: (file: File) => void;
     isConnected?: boolean; // Allow external connection status override (for public share)
+    aiContext?: AIContext | null; // AI feature context for smart suggestions
+    onDismissAIContext?: () => void; // Callback to dismiss AI context
 }
 
 // Internal component that uses WebSocket context
@@ -61,6 +66,8 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     allowedFileTypes = [],
     onFileSelect,
     isConnected: externalIsConnected,
+    aiContext = null,
+    onDismissAIContext,
 }) => {
     const [input, setInput] = useState("");
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -275,6 +282,37 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             )}
 
             <div className="flex-1 overflow-y-auto min-h-0">
+                {/* AI Context Card */}
+                {aiContext && (
+                    <div className="px-4 pt-4">
+                        <AIContextCard
+                            context={aiContext}
+                            onQuickAction={async (action) => {
+                                console.log("[ChatPanel] Quick action clicked:", action);
+
+                                // Execute action handler
+                                const result = await ActionHandlers.executeAction(action, {
+                                    onNavigate: (feature: string, params?: any) => {
+                                        console.log("[ChatPanel] Navigate to:", feature, params);
+                                        // TODO: Implement navigation logic
+                                    },
+                                });
+
+                                // Show result in chat if successful
+                                if (result.success && result.message) {
+                                    console.log("[ChatPanel] Action result:", result.message);
+                                    // Could optionally inject result as system message
+                                }
+                            }}
+                            onSuggestionClick={(suggestion) => {
+                                setInput(suggestion);
+                                inputRef.current?.focus();
+                            }}
+                            onDismiss={onDismissAIContext}
+                        />
+                    </div>
+                )}
+
                 {showEmptyState ? (
                     <EmptyState
                         hasSources={hasSources}

@@ -6,7 +6,7 @@
     "mcp-gateway": 8005,
     "context-aggregator": 8006,
     "agent_factory": 8007,
-    "daily-briefing": 8008,
+    "daily-briefing": 8015,
     "intelligence-engine": 8016,
     "communication-service": 8010,
     "knowledge-graph": 8020,
@@ -17,7 +17,7 @@
     "docs": 3030
   },
   "infrastructure": {
-    "postgres": 5433,
+    "postgres": 5432,
     "redis": 6379,
     "neo4j": 7687,
     "rabbitmq": 5672,
@@ -36,4 +36,3 @@
     "azure-devops-mcp": 8780
   }
 }
-

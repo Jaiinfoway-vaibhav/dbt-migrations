@@ -35,10 +35,18 @@ except ImportError:
         pass
 
 # Agent Factory service URL will be loaded from config
-load_dotenv()
+# Load .env from project root
+project_root = Path(__file__).resolve().parents[4]  # Go up to project root
+env_path = project_root / ".env"
+load_dotenv(dotenv_path=env_path)
+
 AGENT_FACTORY_URL = os.getenv("AGENT_FACTORY_URL")
 if not AGENT_FACTORY_URL:
-    raise ValueError("AGENT_FACTORY_URL is not set")
+    # Default fallback
+    AGENT_FACTORY_URL = "http://localhost:8007"
+    logger.warning(f"AGENT_FACTORY_URL not set in environment, using default: {AGENT_FACTORY_URL}")
+else:
+    logger.info(f"AGENT_FACTORY_URL loaded from environment: {AGENT_FACTORY_URL}")
 
 # Agent instance cache: {(agent_id, user_id): {"deep_agent": ..., "checkpointer": ..., "created_at": ...}}
 # This ensures the same agent instance handles the full lifecycle (invoke → interrupt → approval → resume)

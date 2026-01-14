@@ -21,7 +21,7 @@ class Settings(BaseSettings):
 
     # Service config
     service_name: str = "daily-briefing"
-    port: int = 8008
+    port: int = 8015
     host: str = "0.0.0.0"
     debug: bool = False
 

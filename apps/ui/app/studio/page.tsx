@@ -98,6 +98,10 @@ import { useStudioSessionInit } from "@/lib/hooks/use-studio-session-init";
 import { createContentHandlers } from "@/lib/handlers/studio-content-handlers";
 import { setLiveTranscript } from "@/lib/store/slices/studioModalsSlice";
 import { setCurrentSessionId } from "@/lib/store/slices/studioSessionSlice";
+import { ProactiveMonitor } from "@/lib/ai-features/proactiveMonitor";
+import { ProactiveSuggestionsContainer } from "@/components/ai/ProactiveSuggestionCard";
+import { ActionHandlers } from "@/lib/ai-features/actionHandlers";
+import type { ProactiveSuggestion, QuickAction } from "@/lib/ai-features/types";
 import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 
@@ -138,6 +142,12 @@ function KnowledgePageContent({
 
     // Studio action state - controls which view is shown
     const [selectedStudioAction, setSelectedStudioAction] = useState<string>("upload-source");
+
+    // AI context state - for AI feature integration with chat
+    const [aiContext, setAIContext] = useState<import("@/lib/ai-features/types").AIContext | null>(null);
+
+    // Proactive suggestions state - for background AI monitoring
+    const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveSuggestion[]>([]);
 
     console.log("[Studio Page] Current selectedStudioAction:", selectedStudioAction);
 
@@ -245,6 +255,68 @@ function KnowledgePageContent({
         handleAgentDelete,
         handleSendChatMessage,
     } = useStudioAgents(userId || "");
+
+    // AI Context handler - opens AI feature in chat
+    const handleOpenInChat = (feature: import("@/lib/ai-features/types").AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => {
+        console.log("[Studio] Opening AI feature in chat:", feature);
+        setAIContext(context);
+        // Optionally focus input or scroll to chat
+    };
+
+    // Proactive suggestion handlers
+    const handleProactiveSuggestionAction = async (
+        suggestion: ProactiveSuggestion,
+        action: QuickAction
+    ) => {
+        console.log("[Studio] Proactive action:", suggestion.title, action.label);
+
+        // Execute action handler
+        const result = await ActionHandlers.executeAction(action, {
+            onNavigate: (feature: string, params?: any) => {
+                console.log("[Studio] Navigate to:", feature, params);
+                // Update selected action if needed
+                if (feature.startsWith("ai-")) {
+                    setSelectedStudioAction(feature);
+                }
+            },
+        });
+
+        // Show result
+        if (result.success) {
+            console.log("[Studio] Action completed:", result.message);
+        } else {
+            console.error("[Studio] Action failed:", result.message);
+        }
+    };
+
+    const handleDismissProactiveSuggestion = (suggestionId: string) => {
+        setProactiveSuggestions((prev) =>
+            prev.map((s) =>
+                s.id === suggestionId ? { ...s, dismissed: true } : s
+            )
+        );
+    };
+
+    // Start proactive monitoring when user is signed in
+    useEffect(() => {
+        if (!userId || !isSignedIn) {
+            return;
+        }
+
+        console.log("[Studio] Starting proactive monitoring for user:", userId);
+
+        // Start monitoring (checks every 5 minutes)
+        const cleanup = ProactiveMonitor.startMonitoring(
+            userId,
+            (suggestion) => {
+                console.log("[Studio] New proactive suggestion:", suggestion.title);
+                setProactiveSuggestions((prev) => [...prev, suggestion]);
+            },
+            5 * 60 * 1000 // 5 minutes
+        );
+
+        return cleanup;
+    }, [userId, isSignedIn]);
 
     // Session loading is handled by useStudioSession hook
     useStudioSession();
@@ -478,6 +550,14 @@ function KnowledgePageContent({
 
     return (
         <>
+        {/* Proactive AI Suggestions - floating cards */}
+        <ProactiveSuggestionsContainer
+            suggestions={proactiveSuggestions}
+            onAction={handleProactiveSuggestionAction}
+            onDismiss={handleDismissProactiveSuggestion}
+            maxVisible={3}
+        />
+
         <div className="flex flex-col h-screen bg-[#f8fafc] overflow-hidden text-gray-900 font-sans" ref={containerRef}>
             <Header
                 title={isUploading ? "Uploading..." : notebookTitle}
@@ -926,6 +1006,7 @@ function KnowledgePageContent({
                                     onAgentDelete={handleAgentDelete}
                                     selectedAction={selectedStudioAction as any}
                                     onActionSelect={(action) => setSelectedStudioAction(action)}
+                                    onOpenInChat={handleOpenInChat}
                                 />
                             </div>
                         </motion.div>
@@ -1070,6 +1151,8 @@ function KnowledgePageContent({
                                                 console.log(`[ChatPanel readOnly] userConversationRole=${userConversationRole}, readOnly=${readOnlyValue}`);
                                                 return readOnlyValue;
                                             })()}
+                                            aiContext={aiContext}
+                                            onDismissAIContext={() => setAIContext(null)}
                                         />
                                         )}
                                     </div>

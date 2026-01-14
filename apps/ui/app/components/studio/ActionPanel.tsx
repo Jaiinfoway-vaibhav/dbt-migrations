@@ -22,7 +22,15 @@ import {
   Trash2,
   Upload,
   FolderOpen,
+  AlertCircle,
+  Info,
+  CheckCircle,
+  Loader2,
+  MessageSquare,
+  XCircle,
 } from "lucide-react";
+import { useAIOrchestrator } from "@/lib/ai-features/useAIOrchestrator";
+import type { AIFeatureType } from "@/lib/ai-features/types";
 
 interface ActionPanelProps {
   action: StudioAction;
@@ -48,7 +56,196 @@ interface ActionPanelProps {
   onAgentSelect?: (agentId: string) => void;
   onAgentEdit?: (agentId: string) => void;
   onAgentDelete?: (agentId: string) => void;
+  // AI context integration
+  onOpenInChat?: (feature: AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
   className?: string;
+}
+
+/**
+ * AI Feature Panel Component
+ * Renders AI-powered insights for a specific feature
+ */
+interface AIFeaturePanelProps {
+  feature: AIFeatureType;
+  userId: string;
+  color: string;
+  icon: React.ElementType;
+  title: string;
+  onOpenInChat?: (feature: AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
+}
+
+function AIFeaturePanel({
+  feature,
+  userId,
+  color,
+  icon: Icon,
+  title,
+  onOpenInChat,
+}: AIFeaturePanelProps) {
+  const { prompt, isLoading, isError, error } = useAIOrchestrator({
+    userId,
+    feature,
+    enabled: true,
+  });
+
+  if (isLoading) {
+    return (
+      <div className={`space-y-3 h-full bg-gradient-to-b from-${color}-50/50 to-white p-4 rounded-lg flex items-center justify-center`}>
+        <div className="text-center">
+          <Loader2 className="w-8 h-8 mx-auto mb-3 text-gray-400 animate-spin" />
+          <p className="text-sm text-gray-600">Loading insights...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div className={`space-y-3 h-full bg-gradient-to-b from-red-50/50 to-white p-4 rounded-lg`}>
+        <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
+          <XCircle className="w-5 h-5 text-red-600" />
+          <h3 className="text-base font-bold text-gray-900">Error</h3>
+        </div>
+        <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+          <p className="text-sm text-red-800">{error?.message || "Failed to load AI insights"}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!prompt) {
+    return (
+      <div className={`space-y-3 h-full bg-gradient-to-b from-gray-50/50 to-white p-4 rounded-lg flex items-center justify-center`}>
+        <div className="text-center">
+          <Icon className="w-12 h-12 mx-auto mb-3 text-gray-400" />
+          <p className="text-sm text-gray-600">No data available</p>
+        </div>
+      </div>
+    );
+  }
+
+  const getInsightIcon = (type: string) => {
+    switch (type) {
+      case "warning":
+        return <AlertCircle className="w-4 h-4 text-amber-600" />;
+      case "error":
+        return <XCircle className="w-4 h-4 text-red-600" />;
+      case "success":
+        return <CheckCircle className="w-4 h-4 text-green-600" />;
+      default:
+        return <Info className="w-4 h-4 text-blue-600" />;
+    }
+  };
+
+  const getInsightBg = (type: string) => {
+    switch (type) {
+      case "warning":
+        return "bg-amber-50 border-amber-200";
+      case "error":
+        return "bg-red-50 border-red-200";
+      case "success":
+        return "bg-green-50 border-green-200";
+      default:
+        return "bg-blue-50 border-blue-200";
+    }
+  };
+
+  return (
+    <div className={`space-y-4 h-full bg-gradient-to-b from-${color}-50/50 to-white p-4 rounded-lg flex flex-col`}>
+      {/* Header */}
+      <div className="shrink-0">
+        <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
+          <Icon className={`w-5 h-5 text-${color}-600`} />
+          <h3 className="text-base font-bold text-gray-900">{title}</h3>
+        </div>
+
+        {/* Greeting */}
+        <div className="mt-3 p-3 bg-white rounded-lg border border-gray-200">
+          <p className="text-sm font-medium text-gray-900">{prompt.greeting}</p>
+          {prompt.analysis && (
+            <p className="text-xs text-gray-600 mt-2">{prompt.analysis}</p>
+          )}
+        </div>
+      </div>
+
+      {/* Insights */}
+      {prompt.insights.length > 0 && (
+        <div className="shrink-0 space-y-2">
+          <h4 className="text-xs font-semibold text-gray-700 uppercase tracking-wide">Insights</h4>
+          {prompt.insights.map((insight) => (
+            <div
+              key={insight.id}
+              className={`p-3 rounded-lg border ${getInsightBg(insight.type)}`}
+            >
+              <div className="flex items-start gap-2">
+                {getInsightIcon(insight.type)}
+                <p className="text-xs text-gray-800 flex-1">{insight.message}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Quick Actions */}
+      {prompt.quickActions.length > 0 && (
+        <div className="shrink-0 space-y-2">
+          <h4 className="text-xs font-semibold text-gray-700 uppercase tracking-wide">Quick Actions</h4>
+          <div className="space-y-2">
+            {prompt.quickActions.map((action) => (
+              <button
+                key={action.id}
+                className={`w-full px-3 py-2 text-left text-sm rounded-lg transition-colors ${
+                  action.variant === "primary"
+                    ? `bg-${color}-600 hover:bg-${color}-700 text-white font-medium`
+                    : action.variant === "secondary"
+                    ? `bg-white hover:bg-${color}-50 border border-${color}-200 text-gray-900`
+                    : `bg-white hover:bg-gray-50 border border-gray-200 text-gray-700`
+                }`}
+                onClick={() => console.log("Action clicked:", action.action)}
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Open in Chat Button */}
+      <div className="mt-auto pt-4 border-t border-gray-200 shrink-0">
+        <button
+          onClick={() => {
+            if (onOpenInChat) {
+              const context: import("@/lib/ai-features/types").AIContext = {
+                feature,
+                prompt,
+                activityData: { emails: [], tasks: [], meetings: [], messages: [], documents: [], stats: { unreadEmails: 0, urgentEmails: 0, totalTasks: 0, urgentTasks: 0, upcomingMeetings: 0, todaysMeetings: 0, unreadMessages: 0, recentDocuments: 0 }, timestamp: Date.now() },
+                timestamp: Date.now(),
+              };
+              onOpenInChat(feature, context);
+            }
+          }}
+          className={`w-full px-4 py-2.5 bg-${color}-600 hover:bg-${color}-700 text-white text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2`}
+        >
+          <MessageSquare className="w-4 h-4" />
+          Open in Chat
+        </button>
+
+        {/* Suggestions */}
+        {prompt.suggestions.length > 0 && (
+          <div className="mt-3">
+            <p className="text-xs text-gray-500 mb-2">Try asking:</p>
+            <div className="space-y-1">
+              {prompt.suggestions.slice(0, 3).map((suggestion, idx) => (
+                <p key={idx} className="text-xs text-gray-600 italic">
+                  "{suggestion}"
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function ActionPanel({
@@ -74,6 +271,7 @@ export function ActionPanel({
   onAgentSelect,
   onAgentEdit,
   onAgentDelete,
+  onOpenInChat,
   className = "",
 }: ActionPanelProps) {
   console.log("[ActionPanel] ===== RENDERING =====");
@@ -316,141 +514,74 @@ export function ActionPanel({
 
       case "ai-day-planner":
         return (
-          <div className="space-y-3 h-full bg-gradient-to-b from-purple-50/50 to-white p-4 rounded-lg">
-            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-              <Sparkles className="w-5 h-5 text-purple-600" />
-              <h3 className="text-base font-bold text-gray-900">Plan My Day</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              AI-powered daily planning and task prioritization.
-            </p>
-            <div className="bg-gradient-to-r from-purple-50 to-pink-50 p-4 rounded-lg border border-purple-200">
-              <p className="text-xs text-gray-700 mb-3">Quick Actions:</p>
-              <div className="space-y-2">
-                <button className="w-full px-3 py-2 bg-white hover:bg-purple-50 text-left text-sm border border-purple-200 rounded-lg transition-colors">
-                  📅 View Today's Schedule
-                </button>
-                <button className="w-full px-3 py-2 bg-white hover:bg-purple-50 text-left text-sm border border-purple-200 rounded-lg transition-colors">
-                  ✅ Get Task Priorities
-                </button>
-                <button className="w-full px-3 py-2 bg-white hover:bg-purple-50 text-left text-sm border border-purple-200 rounded-lg transition-colors">
-                  💡 AI Suggestions
-                </button>
-              </div>
-            </div>
-          </div>
+          <AIFeaturePanel
+            feature="ai-day-planner"
+            userId={userId}
+            color="purple"
+            icon={Sparkles}
+            title="AI Day Planner"
+            onOpenInChat={onOpenInChat}
+          />
         );
 
       case "ai-meeting-assistant":
         return (
-          <div className="space-y-3 h-full bg-gradient-to-b from-green-50/50 to-white p-4 rounded-lg">
-            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-              <Video className="w-5 h-5 text-green-600" />
-              <h3 className="text-base font-bold text-gray-900">Schedule Meeting</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              Find optimal meeting times and schedule with participants.
-            </p>
-            <div className="bg-green-50 p-4 rounded-lg border border-green-200">
-              <p className="text-xs text-gray-700 mb-2">
-                Use chat to schedule meetings with natural language.
-              </p>
-              <div className="text-xs text-gray-600 space-y-1 mt-3">
-                <p>Try: "Schedule a meeting with John next week"</p>
-                <p>Or: "Find time for a 30min call tomorrow"</p>
-              </div>
-            </div>
-          </div>
+          <AIFeaturePanel
+            feature="ai-meeting-assistant"
+            userId={userId}
+            color="green"
+            icon={Video}
+            title="AI Meeting Assistant"
+            onOpenInChat={onOpenInChat}
+          />
         );
 
       case "ai-calendar-brain":
         return (
-          <div className="space-y-3 h-full bg-gradient-to-b from-orange-50/50 to-white p-4 rounded-lg">
-            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-              <Calendar className="w-5 h-5 text-orange-600" />
-              <h3 className="text-base font-bold text-gray-900">Calendar</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              View upcoming events and manage your schedule.
-            </p>
-            <div className="bg-orange-50 p-4 rounded-lg border border-orange-200">
-              <p className="text-xs text-gray-700 mb-2">
-                Calendar integration coming soon. Use chat to query your schedule.
-              </p>
-              <div className="text-xs text-gray-600 space-y-1 mt-3">
-                <p>Try: "What's on my calendar today?"</p>
-                <p>Or: "Show me next week's meetings"</p>
-              </div>
-            </div>
-          </div>
+          <AIFeaturePanel
+            feature="ai-calendar-brain"
+            userId={userId}
+            color="orange"
+            icon={Calendar}
+            title="AI Calendar Brain"
+            onOpenInChat={onOpenInChat}
+          />
         );
 
       case "ai-email-concierge":
         return (
-          <div className="space-y-3 h-full bg-gradient-to-b from-pink-50/50 to-white p-4 rounded-lg">
-            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-              <Mail className="w-5 h-5 text-pink-600" />
-              <h3 className="text-base font-bold text-gray-900">Email Summary</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              Get AI-generated summaries of your emails and important messages.
-            </p>
-            <div className="bg-pink-50 p-4 rounded-lg border border-pink-200">
-              <p className="text-xs text-gray-700 mb-2">
-                Email integration coming soon. Use chat to query your emails.
-              </p>
-              <div className="text-xs text-gray-600 space-y-1 mt-3">
-                <p>Try: "Summarize unread emails"</p>
-                <p>Or: "What did Sarah say about the project?"</p>
-              </div>
-            </div>
-          </div>
+          <AIFeaturePanel
+            feature="ai-email-concierge"
+            userId={userId}
+            color="pink"
+            icon={Mail}
+            title="AI Email Concierge"
+            onOpenInChat={onOpenInChat}
+          />
         );
 
       case "ai-task-commander":
         return (
-          <div className="space-y-3 h-full bg-gradient-to-b from-indigo-50/50 to-white p-4 rounded-lg">
-            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-              <CheckSquare className="w-5 h-5 text-indigo-600" />
-              <h3 className="text-base font-bold text-gray-900">Task Priority</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              AI-powered task prioritization based on deadlines and importance.
-            </p>
-            <div className="bg-indigo-50 p-4 rounded-lg border border-indigo-200">
-              <p className="text-xs text-gray-700 mb-2">
-                Task management coming soon. Use chat for task queries.
-              </p>
-              <div className="text-xs text-gray-600 space-y-1 mt-3">
-                <p>Try: "What should I focus on today?"</p>
-                <p>Or: "Show my high priority tasks"</p>
-              </div>
-            </div>
-          </div>
+          <AIFeaturePanel
+            feature="ai-task-commander"
+            userId={userId}
+            color="indigo"
+            icon={CheckSquare}
+            title="AI Task Commander"
+            onOpenInChat={onOpenInChat}
+          />
         );
 
       case "ai-knowledge-navigator":
         return (
-          <div className="space-y-3 h-full bg-gradient-to-b from-teal-50/50 to-white p-4 rounded-lg">
-            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
-              <Network className="w-5 h-5 text-teal-600" />
-              <h3 className="text-base font-bold text-gray-900">Knowledge Graph</h3>
-            </div>
-            <p className="text-sm text-gray-600">
-              Visualize connections between documents, entities, and concepts.
-            </p>
-            <div className="bg-teal-50 p-4 rounded-lg border border-teal-200">
-              <p className="text-xs text-gray-700 mb-3">
-                View the knowledge graph in the Studio Panel (right side) by clicking the "Mind Map" button.
-              </p>
-              <button
-                onClick={() => alert("Open the Studio Panel on the right and click 'Mind Map' to view your knowledge graph!")}
-                className="w-full px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium rounded-lg transition-colors"
-              >
-                Open Knowledge Graph →
-              </button>
-            </div>
-          </div>
+          <AIFeaturePanel
+            feature="ai-knowledge-navigator"
+            userId={userId}
+            color="teal"
+            icon={Network}
+            title="AI Knowledge Navigator"
+            onOpenInChat={onOpenInChat}
+          />
         );
 
       case "intelligence":
