@@ -6,7 +6,9 @@ This document summarizes all fixes that have been pushed to the repository and n
 ## Git Status
 - **Branch**: feature/mcp-rag-infra-ui-devsecops
 - **Latest Commits**:
-  - `d38be01` - Fix missing user_id in message persistence
+  - `cd29d6b` - Add user_id parameter to MessageRepository.create()
+  - `d996c00` - Add comprehensive server deployment summary
+  - `d38be01` - Fix missing user_id in message persistence (WebSocket handler)
   - `c9ac0c9` - Add processing_time_ms column to chat_messages schema
   - `e25274b` - Add missing columns to chat_messages table schema
   - `76107e4` - Fix entity extraction JSON parsing for Claude Sonnet 4
@@ -104,9 +106,13 @@ INFO: ✅ Saved assistant message to chat_messages
   - `processing_time_ms` (INTEGER) - ⚠️ **NEEDS TO BE ADDED**
 
 ### 3. User ID Persistence (✅ Code Fixed, Needs Deployment)
-- **Issue**: WebSocket service not passing user_id when saving messages
-- **Fix**: Added `user_id` parameter to `message_repo.create()` call
-- **File**: services/websocket/src/handlers/smart_handler.py:818
+- **Issue**: WebSocket service and MessageRepository not handling user_id correctly
+- **Fix**:
+  - Added `user_id` parameter to `message_repo.create()` call in WebSocket handler
+  - Updated MessageRepository.create() to accept and use user_id parameter
+- **Files**:
+  - services/websocket/src/handlers/smart_handler.py:818
+  - services/intellibooks_db/database/repositories/message_repo.py:29,59
 - **Status**: ⚠️ Code committed, needs to be pulled and deployed
 
 ## Files Modified
@@ -127,6 +133,12 @@ INFO: ✅ Saved assistant message to chat_messages
    - Fixed user_id not being passed to database
    - Status: ⚠️ Code committed, needs deployment
 
+4. **services/intellibooks_db/database/repositories/message_repo.py**
+   - Added user_id parameter to create() method
+   - Include user_id in INSERT statement
+   - Fallback to session's user_id if not provided
+   - Status: ⚠️ Code committed, needs deployment
+
 ## Verification Checklist
 
 After deployment, verify:
@@ -137,6 +149,8 @@ After deployment, verify:
 - [ ] Logs show entity extraction working (✅ Extracted X entities)
 - [ ] Logs show no "processing_time_ms" errors
 - [ ] Logs show no "user_id" NULL errors
+- [ ] Logs show no "unexpected keyword argument 'user_id'" errors
+- [ ] Messages being persisted successfully (✅ Saved user/assistant message)
 - [ ] Mind map node chat works without initialization errors
 - [ ] Messages are being persisted successfully
 - [ ] Neo4j graph is being populated with entities
