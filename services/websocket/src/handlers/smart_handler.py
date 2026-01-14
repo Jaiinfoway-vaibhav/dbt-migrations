@@ -815,6 +815,7 @@ async def persist_message(
             result = await message_repo.create(
                 message_id=message_id,
                 session_id=session_id,
+                user_id=user_id,
                 role=role,
                 content=content,
                 sources=sources,
