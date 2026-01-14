@@ -6,6 +6,8 @@ This document summarizes all fixes that have been pushed to the repository and n
 ## Git Status
 - **Branch**: feature/mcp-rag-infra-ui-devsecops
 - **Latest Commits**:
+  - `00a04c3` - Fix sentiment data type mismatch in activity storage
+  - `6f66fe1` - Fix last_message_at column name (should be last_activity_at)
   - `cd29d6b` - Add user_id parameter to MessageRepository.create()
   - `d996c00` - Add comprehensive server deployment summary
   - `d38be01` - Fix missing user_id in message persistence (WebSocket handler)
@@ -89,6 +91,17 @@ INFO: ✅ Saved assistant message to chat_messages
 5. Try chatting with the node
 6. **Should work without "research service is currently initializing" error**
 
+### 6. Test My Day Dashboard
+
+1. Generate synthetic data (or wait for real activity data)
+2. Navigate to My Day dashboard
+3. Verify activities are displayed
+4. Check logs for successful activity storage:
+   ```bash
+   pm2 logs backend | grep "Stored.*activities"
+   ```
+   Should show "Stored 17/17 activities" (not "Stored 0/17 activities")
+
 ## What Was Fixed
 
 ### 1. Entity Extraction (✅ Already Deployed & Working)
@@ -115,6 +128,24 @@ INFO: ✅ Saved assistant message to chat_messages
   - services/intellibooks_db/database/repositories/message_repo.py:29,59
 - **Status**: ⚠️ Code committed, needs to be pulled and deployed
 
+### 4. Column Name Mismatch (✅ Code Fixed, Needs Deployment)
+- **Issue**: Code tried to update `last_message_at` but column is actually named `last_activity_at`
+- **Fix**: Updated message_repo.py line 84 to use correct column name
+- **Files**:
+  - services/intellibooks_db/database/repositories/message_repo.py:84
+- **Status**: ⚠️ Code committed, needs to be pulled and deployed
+
+### 5. Sentiment Data Type Mismatch (✅ Code Fixed, Needs Deployment)
+- **Issue**: Activity storage passing string sentiment values ('positive', 'negative', 'neutral') but database expects FLOAT
+- **Impact**: All synthetic activities failed to store (0/17), causing My Day dashboard to show no data
+- **Fix**:
+  - Created `convert_sentiment_to_float()` helper function
+  - Maps sentiment strings to numeric values: 'positive'→0.5, 'negative'→-0.5, 'neutral'→0.0
+  - Applied conversion at line 151 of postgres_storage.py
+- **Files**:
+  - services/daily-briefing/src/storage/postgres_storage.py:19-47,151
+- **Status**: ⚠️ Code committed, needs to be pulled and deployed
+
 ## Files Modified
 
 1. **services/rag/src/graph_store/entity_extractor.py**
@@ -137,6 +168,12 @@ INFO: ✅ Saved assistant message to chat_messages
    - Added user_id parameter to create() method
    - Include user_id in INSERT statement
    - Fallback to session's user_id if not provided
+   - Fixed column name: last_activity_at (was last_message_at)
+   - Status: ⚠️ Code committed, needs deployment
+
+5. **services/daily-briefing/src/storage/postgres_storage.py**
+   - Added convert_sentiment_to_float() helper function (lines 19-47)
+   - Applied conversion to sentiment values before database insertion (line 151)
    - Status: ⚠️ Code committed, needs deployment
 
 ## Verification Checklist
@@ -150,10 +187,14 @@ After deployment, verify:
 - [ ] Logs show no "processing_time_ms" errors
 - [ ] Logs show no "user_id" NULL errors
 - [ ] Logs show no "unexpected keyword argument 'user_id'" errors
+- [ ] Logs show no "last_message_at" column errors
 - [ ] Messages being persisted successfully (✅ Saved user/assistant message)
 - [ ] Mind map node chat works without initialization errors
 - [ ] Messages are being persisted successfully
 - [ ] Neo4j graph is being populated with entities
+- [ ] Synthetic data generation stores all activities (17/17, not 0/17)
+- [ ] My Day dashboard displays activity data
+- [ ] No sentiment data type errors in logs
 
 ## Rollback Plan
 
@@ -162,7 +203,7 @@ If issues occur after deployment:
 ```bash
 # Rollback code
 cd /home/Lenovo/IntelliBooksStudio
-git checkout HEAD~3  # Go back 3 commits
+git checkout HEAD~6  # Go back 6 commits (to before sentiment fix)
 
 # Restart service
 pm2 restart backend
@@ -188,20 +229,50 @@ After all fixes are deployed:
 4. ✅ Messages being saved to database with all required fields
 5. ✅ No database constraint violations
 6. ✅ Performance metrics being tracked (processing_time_ms)
+7. ✅ Synthetic data generation storing all activities successfully
+8. ✅ My Day dashboard displaying activity data with sentiment values
 
-## Timeline
+## Summary of Changes
 
-- **Code Changes**: ✅ Complete (4 commits pushed)
-- **Database Schema**: ⚠️ 1 column needs manual addition (1 minute)
-- **Code Deployment**: ⚠️ Git pull + PM2 restart (2 minutes)
-- **Testing**: ⏱️ 5 minutes
-- **Total**: ~10 minutes
+- **Code Changes**: ✅ Complete (8 commits pushed)
+  - Entity extraction fixes
+  - Database schema updates
+  - User ID persistence fixes
+  - Column name corrections
+  - Sentiment data type conversion
+- **Database Schema**: ⚠️ 1 column needs manual addition
+  - `processing_time_ms` to chat_messages table
+- **Code Deployment**: ⚠️ Git pull + PM2 restart required
+- **Expected Deployment Time**: ~10 minutes total
 
-## Support
+## Support & Debugging
 
 If issues persist:
 
-1. Check PM2 logs: `pm2 logs backend --lines 200 > /tmp/backend-logs.txt`
-2. Verify database columns: `docker exec -i intellibooks-postgres psql -U admin -d intellibooks -c "\d chat_messages"`
-3. Check entity extraction: `pm2 logs backend | grep "Extracted.*entities"`
-4. Share logs and error messages for further debugging
+1. **Check PM2 logs**:
+   ```bash
+   pm2 logs backend --lines 200 > /tmp/backend-logs.txt
+   ```
+
+2. **Verify database columns**:
+   ```bash
+   docker exec -i intellibooks-postgres psql -U admin -d intellibooks -c "\d chat_messages"
+   docker exec -i intellibooks-postgres psql -U admin -d intellibooks -c "\d activity_stream"
+   ```
+
+3. **Check entity extraction**:
+   ```bash
+   pm2 logs backend | grep "Extracted.*entities"
+   ```
+
+4. **Check activity storage**:
+   ```bash
+   pm2 logs backend | grep "Stored.*activities"
+   ```
+
+5. **Check for specific errors**:
+   ```bash
+   pm2 logs backend --err | tail -50
+   ```
+
+6. Share logs and error messages for further debugging
