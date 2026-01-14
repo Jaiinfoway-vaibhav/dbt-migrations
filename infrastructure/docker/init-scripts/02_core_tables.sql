@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     tool_calls JSONB DEFAULT '[]',
     tool_results JSONB DEFAULT '[]',
     metadata JSONB DEFAULT '{}',
+    intent_confidence FLOAT DEFAULT NULL,
+    rag_used BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
@@ -66,6 +68,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id ON chat_messages(session
 CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id ON chat_messages(user_id);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_role ON chat_messages(role);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_intent_confidence ON chat_messages(intent_confidence) WHERE intent_confidence IS NOT NULL;
 
 -- ============================================
 -- Documents Table
