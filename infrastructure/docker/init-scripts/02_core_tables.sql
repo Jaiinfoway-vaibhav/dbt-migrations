@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     metadata JSONB DEFAULT '{}',
     intent_confidence FLOAT DEFAULT NULL,
     rag_used BOOLEAN DEFAULT FALSE,
+    processing_time_ms INTEGER DEFAULT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
