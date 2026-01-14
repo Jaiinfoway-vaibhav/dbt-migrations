@@ -317,6 +317,29 @@ export default function DailyBriefing({
         const now = new Date();
         const periodStart = subHours(now, hours);
 
+        // Helper to safely get timestamp
+        const safeTimestamp = (activity: any): string => {
+            try {
+                const ts = activity?.timestamp;
+                if (!ts) return new Date().toISOString();
+
+                // If it's already a valid ISO string, return it
+                if (typeof ts === 'string' && ts.includes('T')) {
+                    const testDate = new Date(ts);
+                    if (!isNaN(testDate.getTime())) return ts;
+                }
+
+                // Try to parse and convert
+                const parsed = new Date(ts);
+                if (!isNaN(parsed.getTime())) return parsed.toISOString();
+
+                // Fallback to current time
+                return new Date().toISOString();
+            } catch {
+                return new Date().toISOString();
+            }
+        };
+
         return {
             user_id: userId,
             generated_at: now.toISOString(),
@@ -332,7 +355,7 @@ export default function DailyBriefing({
                     recipients: a?.data?.recipients ||
                                (Array.isArray(a?.metadata?.to) ? a.metadata.to.map((r: any) => r?.email || r).filter(Boolean) : []),
                     snippet: a?.data?.snippet || a?.metadata?.body_preview || a?.summary || '',
-                    timestamp: a?.timestamp || new Date().toISOString(),
+                    timestamp: safeTimestamp(a),
                     is_read: a?.is_read !== undefined ? a.is_read : !(a?.metadata?.unread),
                     has_attachments: a?.data?.has_attachments || a?.metadata?.has_attachments || false,
                     labels: Array.isArray(a?.data?.labels) ? a.data.labels : (Array.isArray(a?.metadata?.labels) ? a.metadata.labels : []),
@@ -345,7 +368,7 @@ export default function DailyBriefing({
                     channel: a?.data?.channel || a?.metadata?.channel || '',
                     sender: a?.data?.sender || a?.metadata?.user?.name || '',
                     content: a?.data?.content || a?.metadata?.text || a?.summary || '',
-                    timestamp: a?.timestamp || new Date().toISOString(),
+                    timestamp: safeTimestamp(a),
                     thread_id: a?.data?.thread_id || a?.metadata?.thread_ts,
                     reactions: a?.data?.reactions ||
                               (Array.isArray(a?.metadata?.reactions) ? a.metadata.reactions.map((r: any) => r?.emoji).filter(Boolean) : []),
@@ -362,7 +385,7 @@ export default function DailyBriefing({
                     due_date: a?.data?.due_date || a?.metadata?.due_date,
                     project: a?.data?.project || a?.metadata?.project,
                     sprint: a?.data?.sprint || a?.metadata?.sprint,
-                    updated_at: a?.timestamp || new Date().toISOString(),
+                    updated_at: safeTimestamp(a),
                 })),
             meetings: safeActivities
                 .filter((a) => a?.activity_type === 'meeting')
@@ -370,7 +393,7 @@ export default function DailyBriefing({
                     id: a?.activity_id || a?.id || '',
                     source: a?.source || 'unknown',
                     title: a?.data?.title || a?.metadata?.title || a?.summary || '',
-                    start_time: a?.data?.start_time || a?.metadata?.start_time || a?.timestamp || new Date().toISOString(),
+                    start_time: a?.data?.start_time || a?.metadata?.start_time || safeTimestamp(a),
                     end_time: a?.data?.end_time || a?.metadata?.end_time,
                     duration_minutes: a?.data?.duration_minutes || a?.metadata?.duration_minutes || 0,
                     participants: a?.data?.participants ||
@@ -387,7 +410,7 @@ export default function DailyBriefing({
                     name: a?.data?.name || a?.metadata?.title || a?.summary || '',
                     type: a?.data?.type || a?.metadata?.file_type || '',
                     modified_by: a?.data?.modified_by || a?.metadata?.author || '',
-                    modified_at: a?.timestamp || new Date().toISOString(),
+                    modified_at: safeTimestamp(a),
                     url: a?.data?.url || a?.metadata?.url,
                     size_bytes: a?.data?.size_bytes || a?.metadata?.file_size || 0,
                 })),
