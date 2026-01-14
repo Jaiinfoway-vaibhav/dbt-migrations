@@ -314,7 +314,7 @@ export function ActionPanel({
           </div>
         );
 
-      case "plan-my-day":
+      case "ai-day-planner":
         return (
           <div className="space-y-3 h-full bg-gradient-to-b from-purple-50/50 to-white p-4 rounded-lg">
             <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
@@ -341,7 +341,7 @@ export function ActionPanel({
           </div>
         );
 
-      case "schedule-meeting":
+      case "ai-meeting-assistant":
         return (
           <div className="space-y-3 h-full bg-gradient-to-b from-green-50/50 to-white p-4 rounded-lg">
             <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
@@ -363,7 +363,7 @@ export function ActionPanel({
           </div>
         );
 
-      case "view-calendar":
+      case "ai-calendar-brain":
         return (
           <div className="space-y-3 h-full bg-gradient-to-b from-orange-50/50 to-white p-4 rounded-lg">
             <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
@@ -385,7 +385,7 @@ export function ActionPanel({
           </div>
         );
 
-      case "summarize-emails":
+      case "ai-email-concierge":
         return (
           <div className="space-y-3 h-full bg-gradient-to-b from-pink-50/50 to-white p-4 rounded-lg">
             <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
@@ -407,7 +407,7 @@ export function ActionPanel({
           </div>
         );
 
-      case "prioritize-tasks":
+      case "ai-task-commander":
         return (
           <div className="space-y-3 h-full bg-gradient-to-b from-indigo-50/50 to-white p-4 rounded-lg">
             <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
@@ -429,7 +429,7 @@ export function ActionPanel({
           </div>
         );
 
-      case "knowledge-graph":
+      case "ai-knowledge-navigator":
         return (
           <div className="space-y-3 h-full bg-gradient-to-b from-teal-50/50 to-white p-4 rounded-lg">
             <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
