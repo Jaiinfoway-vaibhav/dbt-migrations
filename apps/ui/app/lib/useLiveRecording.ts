@@ -357,7 +357,14 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
 
       // Check if browser supports getUserMedia
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("getUserMedia: Your browser does not support microphone access. Please use a modern browser like Chrome, Firefox, or Edge.");
+        const isHttps = window.location.protocol === 'https:';
+        const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+        if (!isHttps && !isLocalhost) {
+          throw new Error("getUserMedia: Microphone access requires HTTPS. Please access the application via HTTPS (https://...) instead of HTTP. For development, you can use localhost.");
+        } else {
+          throw new Error("getUserMedia: Your browser does not support microphone access. Please use a modern browser like Chrome, Firefox, or Edge.");
+        }
       }
 
       // Get microphone access
