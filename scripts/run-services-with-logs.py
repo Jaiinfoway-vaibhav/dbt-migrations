@@ -6,6 +6,7 @@ This script:
 - Runs all services defined in package.json's dev:all
 - Captures stdout/stderr from each service
 - Writes logs to individual files per service
+- Clears previous logs when starting services
 - Handles graceful shutdown on Ctrl+C
 - Checks and kills processes on ports if needed
 
@@ -209,6 +210,11 @@ class ServiceSupervisor:
         # Get log file path
         log_file = LOGS_DIR / f"{service_name}.log"
         self.log_files[name] = log_file
+        
+        # Clear previous logs by truncating the file
+        if log_file.exists():
+            log_file.unlink()  # Delete the old log file
+        log_file.touch()  # Create a new empty log file
         
         # Check port if it's a Python service
         if config["type"] == "python" and service_name in ports.get("services", {}):

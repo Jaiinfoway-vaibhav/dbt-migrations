@@ -8,7 +8,7 @@ import {
   setGlobalChatMessages 
 } from '@/lib/store/slices/studioSessionSlice';
 import { listSessions, createNewSession, getGlobalChatMessages } from '@/lib/api/sessions';
-import ports from '@/../../../packages/core/ports.json';
+import { WEBSOCKET_HTTP_URL } from '@/lib/config/api-urls';
 
 export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, isSignedIn: boolean) => {
   const dispatch = useAppDispatch();
@@ -31,7 +31,7 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
         const loadFromUrl = async () => {
           try {
             console.log(`[Studio] 🔍 Checking access for session from URL: ${sessionId}, userId: ${userId}`);
-            const accessCheck = await fetch(`http://localhost:${ports.services.websocket}/api/sessions/${sessionId}`, {
+            const accessCheck = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${sessionId}`, {
               headers: { "X-User-Id": userId }
             });
             if (accessCheck.ok) {
@@ -90,7 +90,7 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
         if (sessionId) {
           try {
             console.log(`[Studio] 🔍 Checking access for session: ${sessionId}, userId: ${userId}`);
-            const accessCheck = await fetch(`http://localhost:${ports.services.websocket}/api/sessions/${sessionId}`, {
+            const accessCheck = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${sessionId}`, {
               headers: { "X-User-Id": userId }
             });
             if (accessCheck.ok) {

@@ -99,77 +99,90 @@ export const SharePanel: FC<SharePanelProps> = ({
 
         setSearchLoading(true);
         try {
-            const res = await fetch(
-                `${WEBSOCKET_HTTP_URL}/api/users/search?q=${encodeURIComponent(query)}&limit=10${userId ? `&exclude_user_id=${userId}` : ""}`
-            );
-            if (res.ok) {
-                const data = await res.json();
-                const apiUsers = data.users || [];
-                if (apiUsers.length === 0) {
-                    searchHardcodedUsers(query);
-                } else {
-                    setSearchResults(apiUsers);
-                    setShowSearchResults(true);
-                }
-            } else {
-                searchHardcodedUsers(query);
-            }
+            // Commented out API search - allow direct input for public link access
+            // Try API first
+            // const res = await fetch(
+            //     `${WEBSOCKET_HTTP_URL}/api/users/search?q=${encodeURIComponent(query)}&limit=10${userId ? `&exclude_user_id=${userId}` : ""}`
+            // );
+            // if (res.ok) {
+            //     const data = await res.json();
+            //     const apiUsers = data.users || [];
+            //     if (apiUsers.length > 0) {
+            //         setSearchResults(apiUsers);
+            //         setShowSearchResults(true);
+            //     } else {
+            //         // No API results - allow adding by email/user_id directly
+            //         setSearchResults([]);
+            //         setShowSearchResults(false);
+            //     }
+            // } else {
+            //     // API failed - allow adding by email/user_id directly
+            //     setSearchResults([]);
+            //     setShowSearchResults(false);
+            // }
+            
+            // Allow adding by email/user_id directly for public link access
+            setSearchResults([]);
+            setShowSearchResults(false);
         } catch (err) {
-            console.error("Failed to search users, using hardcoded fallback:", err);
-            searchHardcodedUsers(query);
+            console.error("Failed to search users:", err);
+            // Allow adding by email/user_id directly
+            setSearchResults([]);
+            setShowSearchResults(false);
         } finally {
             setSearchLoading(false);
         }
     };
 
-    const searchHardcodedUsers = (query: string) => {
-        const hardcodedUsers: User[] = [
-            {
-                id: "user_1",
-                clerk_user_id: "user_2qhG1sYwpvY03TdxYPrWpgXo1gp",
-                email: "raghvendra.pandey@jaiinfoway.com",
-                name: "Raguvendra Pandey",
-                first_name: "Raguvendra",
-                last_name: "Pandey",
-            },
-            {
-                id: "user_2",
-                clerk_user_id: "user_vishal_kumar",
-                email: "vishal.kumar2@jaiinfoway.com",
-                name: "Vishal Kumar",
-                first_name: "Vishal",
-                last_name: "Kumar",
-            },
-            {
-                id: "user_3",
-                clerk_user_id: "user_vaibhav_srivastava",
-                email: "vaibhav.srivastava@jaiinfoway.com",
-                name: "Vaibhav Srivastava",
-                first_name: "Vaibhav",
-                last_name: "Srivastava",
-            },
-            {
-                id: "user_4",
-                clerk_user_id: "user_abhishek_kumar",
-                email: "abhishek.kumar@jaiinfoway.com",
-                name: "Abhishek Kumar",
-                first_name: "Abhishek",
-                last_name: "Kumar",
-            },
-        ];
+    // Commented out hardcoded user search - now allows direct email/user_id input
+    // const searchHardcodedUsers = (query: string) => {
+    //     const hardcodedUsers: User[] = [
+    //         {
+    //             id: "user_1",
+    //             clerk_user_id: "user_2qhG1sYwpvY03TdxYPrWpgXo1gp",
+    //             email: "raghvendra.pandey@jaiinfoway.com",
+    //             name: "Raguvendra Pandey",
+    //             first_name: "Raguvendra",
+    //             last_name: "Pandey",
+    //         },
+    //         {
+    //             id: "user_2",
+    //             clerk_user_id: "user_vishal_kumar",
+    //             email: "vishal.kumar2@jaiinfoway.com",
+    //             name: "Vishal Kumar",
+    //             first_name: "Vishal",
+    //             last_name: "Kumar",
+    //         },
+    //         {
+    //             id: "user_3",
+    //             clerk_user_id: "user_vaibhav_srivastava",
+    //             email: "vaibhav.srivastava@jaiinfoway.com",
+    //             name: "Vaibhav Srivastava",
+    //             first_name: "Vaibhav",
+    //             last_name: "Srivastava",
+    //         },
+    //         {
+    //             id: "user_4",
+    //             clerk_user_id: "user_abhishek_kumar",
+    //             email: "abhishek.kumar@jaiinfoway.com",
+    //             name: "Abhishek Kumar",
+    //             first_name: "Abhishek",
+    //             last_name: "Kumar",
+    //         },
+    //     ];
 
-        const lowerQuery = query.toLowerCase();
-        const filtered = hardcodedUsers.filter(
-            (user) =>
-                user.name?.toLowerCase().includes(lowerQuery) ||
-                user.email.toLowerCase().includes(lowerQuery) ||
-                user.first_name?.toLowerCase().includes(lowerQuery) ||
-                user.last_name?.toLowerCase().includes(lowerQuery)
-        );
+    //     const lowerQuery = query.toLowerCase();
+    //     const filtered = hardcodedUsers.filter(
+    //         (user) =>
+    //             user.name?.toLowerCase().includes(lowerQuery) ||
+    //             user.email.toLowerCase().includes(lowerQuery) ||
+    //             user.first_name?.toLowerCase().includes(lowerQuery) ||
+    //             user.last_name?.toLowerCase().includes(lowerQuery)
+    //     );
 
-        setSearchResults(filtered);
-        setShowSearchResults(filtered.length > 0);
-    };
+    //     setSearchResults(filtered);
+    //     setShowSearchResults(filtered.length > 0);
+    // };
 
     const selectUser = (user: User) => {
         setNewCollaboratorId(user.clerk_user_id);
@@ -205,6 +218,16 @@ export const SharePanel: FC<SharePanelProps> = ({
         setInviteLoading(true);
         setError("");
         const isEmail = newCollaboratorId.includes("@");
+        
+        // For public link access, allow adding anonymous users with dummy IDs
+        // If it's not an email and not a valid user_id format, create a dummy user_id
+        let collaboratorId = newCollaboratorId.trim();
+        if (!isEmail && !collaboratorId.startsWith("user_") && !collaboratorId.includes("@")) {
+            // Generate a dummy user_id for anonymous/public link access
+            // Format: anonymous_<timestamp>_<random>
+            collaboratorId = `anonymous_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+        }
+        
         try {
             const res = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/${sessionId}/collaborators`, {
                 method: "POST",
@@ -213,7 +236,7 @@ export const SharePanel: FC<SharePanelProps> = ({
                     "X-User-Id": userId
                 },
                 body: JSON.stringify({
-                    [isEmail ? "email" : "user_id"]: newCollaboratorId.trim(),
+                    [isEmail ? "email" : "user_id"]: collaboratorId,
                     role: newCollaboratorRole
                 })
             });
@@ -277,7 +300,7 @@ export const SharePanel: FC<SharePanelProps> = ({
     };
 
     const shareUrl = typeof window !== 'undefined'
-        ? `${window.location.origin}/studio?shareToken=${shareToken}`
+        ? `${window.location.origin}/share/${shareToken}`
         : "";
 
     const copyToClipboard = () => {
@@ -397,7 +420,7 @@ export const SharePanel: FC<SharePanelProps> = ({
                                                 <input
                                                     ref={searchInputRef}
                                                     type="text"
-                                                    placeholder="Search users by name or email..."
+                                                    placeholder="Enter email or user ID..."
                                                     value={searchQuery}
                                                     onChange={(e) => {
                                                         setSearchQuery(e.target.value);
@@ -462,7 +485,7 @@ export const SharePanel: FC<SharePanelProps> = ({
                                         </button>
                                     </div>
                                     <p className="text-[10px] text-gray-400 px-1">
-                                        Search by name or email. Users with &apos;View&quot; can only read, &quot;Collaborate&quot; can extend the chat.
+                                        Enter email or user ID. Public link users will be added as anonymous with dummy IDs. Users with &quot;View&quot; can only read, &quot;Collaborate&quot; can extend the chat.
                                     </p>
                                 </div>
 
@@ -471,35 +494,63 @@ export const SharePanel: FC<SharePanelProps> = ({
                                     {collaborators.length === 0 ? (
                                         <p className="text-xs text-gray-400 text-center py-2 italic">No collaborators yet.</p>
                                     ) : (
-                                        collaborators.map((collab) => (
-                                            <div key={collab.id} className="flex items-center justify-between p-2 hover:bg-gray-50 rounded-lg transition-colors border border-transparent hover:border-gray-100">
-                                                <div className="flex items-center gap-3 min-w-0">
-                                                    <div className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-xs font-bold text-purple-600 shrink-0">
-                                                        {collab.user_id.charAt(0).toUpperCase()}
-                                                    </div>
-                                                    <div className="min-w-0">
-                                                        <p className="text-sm font-medium text-gray-900 truncate">
-                                                            {collab.user_id}
-                                                        </p>
-                                                        <div className="flex items-center gap-1 text-[10px] text-gray-500">
-                                                            <Shield size={10} />
-                                                            <span className="capitalize">
-                                                                {collab.role === "view" ? "View" : collab.role === "collaborate" ? "Collaborate" : collab.role}
-                                                            </span>
+                                        collaborators.map((collab) => {
+                                            // Generate display name - show "Anonymous User" for anonymous/dummy IDs
+                                            const isAnonymous = collab.user_id.startsWith("anonymous_") || 
+                                                               collab.user_id === "anonymous" ||
+                                                               (!collab.user_id.includes("@") && !collab.user_id.startsWith("user_"));
+                                            
+                                            // Extract a short ID for display (last 6 chars after last underscore)
+                                            let displayName: string;
+                                            let displayInitial: string;
+                                            
+                                            if (isAnonymous) {
+                                                // For anonymous users, show "Anonymous User" with a short ID
+                                                const shortId = collab.user_id.includes("_") 
+                                                    ? collab.user_id.split("_").pop()?.substring(0, 6) || "xxxxxx"
+                                                    : collab.user_id.substring(0, 6);
+                                                displayName = `Anonymous User (${shortId})`;
+                                                displayInitial = "A";
+                                            } else if (collab.user_id.includes("@")) {
+                                                // Email format
+                                                displayName = collab.user_id.split("@")[0];
+                                                displayInitial = displayName.charAt(0).toUpperCase();
+                                            } else {
+                                                // User ID format
+                                                displayName = collab.user_id.replace("user_", "User ");
+                                                displayInitial = displayName.charAt(0).toUpperCase();
+                                            }
+                                            
+                                            return (
+                                                <div key={collab.id} className="flex items-center justify-between p-2 hover:bg-gray-50 rounded-lg transition-colors border border-transparent hover:border-gray-100">
+                                                    <div className="flex items-center gap-3 min-w-0">
+                                                        <div className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-xs font-bold text-purple-600 shrink-0">
+                                                            {displayInitial}
+                                                        </div>
+                                                        <div className="min-w-0">
+                                                            <p className="text-sm font-medium text-gray-900 truncate">
+                                                                {displayName}
+                                                            </p>
+                                                            <div className="flex items-center gap-1 text-[10px] text-gray-500">
+                                                                <Shield size={10} />
+                                                                <span className="capitalize">
+                                                                    {collab.role === "view" ? "View" : collab.role === "collaborate" ? "Collaborate" : collab.role}
+                                                                </span>
+                                                            </div>
                                                         </div>
                                                     </div>
+                                                    {canManageCollaborators && (
+                                                        <button
+                                                            onClick={() => handleRemoveCollaborator(collab.user_id)}
+                                                            className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all shrink-0"
+                                                            title="Remove access"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
+                                                    )}
                                                 </div>
-                                                {canManageCollaborators && (
-                                                    <button
-                                                        onClick={() => handleRemoveCollaborator(collab.user_id)}
-                                                        className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all shrink-0"
-                                                        title="Remove access"
-                                                    >
-                                                        <Trash2 size={14} />
-                                                    </button>
-                                                )}
-                                            </div>
-                                        ))
+                                            );
+                                        })
                                     )}
                                 </div>
                             </div>

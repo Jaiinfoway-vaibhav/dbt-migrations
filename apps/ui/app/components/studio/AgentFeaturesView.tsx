@@ -21,10 +21,6 @@ const STUDIO_ITEMS = [
     // { id: "slidedeck", label: "Slide Deck", icon: "Presentation", color: "text-yellow-600", bgColor: "bg-[#fefce8]", isBeta: true },
 ];
 
-// Supported languages for audio overview
-const SUPPORTED_LANGUAGES = [
-    "हिन्दी", "বাংলা", "ગુજરાતી", "ಕನ್ನಡ", "മലയാളം", "मराठी", "ਪੰਜਾਬੀ", "தமிழ்", "తెలుగు"
-];
 
 interface GeneratedNote {
     id: string;
@@ -138,19 +134,6 @@ const AgentFeaturesView: FC<AgentFeaturesViewProps> = ({
 
     return (
         <div className={`flex-1 overflow-y-auto p-3 space-y-3 min-h-0 overflow-x-hidden transition-all duration-500 ${!hasSources ? 'opacity-60 grayscale scale-[0.98]' : 'opacity-100 grayscale-0 scale-100'}`}>
-            {/* Language Overview Banner */}
-            <div className="bg-[#f0fdf4] border border-[#dcfce7] p-3 rounded-xl shrink-0">
-                <p className="text-xs text-[#166534] leading-relaxed wrap-break-word">
-                    Create an <span className="font-semibold whitespace-nowrap">Audio Overview</span> in:
-                    <span className="whitespace-normal">
-                        {SUPPORTED_LANGUAGES.map((lang, i) => (
-                            <span key={lang} className="text-blue-600 cursor-pointer hover:underline ml-1">
-                                {lang}{i < SUPPORTED_LANGUAGES.length - 1 ? "," : ""}
-                            </span>
-                        ))}
-                    </span>
-                </p>
-            </div>
 
             {/* Grid Area */}
             <div className="grid grid-cols-2 gap-2 shrink-0">
