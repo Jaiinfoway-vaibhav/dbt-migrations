@@ -894,12 +894,13 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
     
     # Send welcome message - always include session_id for consistency
     # This ensures both regular sessions (session-*) and shared conversations (UUID) show the same format
-    welcome_message = SystemMessage(
-        event="connected",
-        content=f"Connected to chat session {session_id}",
-        session_id=session_id,
-    )
-    await manager.send_personal_message(welcome_message.model_dump(mode="json"), websocket)
+    # COMMENTED OUT: User doesn't want this message showing in chat
+    # welcome_message = SystemMessage(
+    #     event="connected",
+    #     content=f"Connected to chat session {session_id}",
+    #     session_id=session_id,
+    # )
+    # await manager.send_personal_message(welcome_message.model_dump(mode="json"), websocket)
 
     # Notify other users in session
     user_joined_message = SystemMessage(
