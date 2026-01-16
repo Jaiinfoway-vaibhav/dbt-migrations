@@ -124,12 +124,18 @@ class SessionRepository:
                 if not include_inactive:
                     where_conditions.append("s.is_active = true")
                 
-                # Build the query
+                # Build the query with last message preview (for global chat only)
                 query = """
                     SELECT s.*,
                            COUNT(DISTINCT d.id) as document_count,
                            COUNT(DISTINCT m.id) as message_count,
-                           MAX(m.created_at) as last_message_at
+                           MAX(m.created_at) as last_message_at,
+                           (SELECT m2.content 
+                            FROM chat_messages m2 
+                            WHERE m2.session_id = s.id 
+                              AND (m2.agent_id IS NULL OR m2.agent_id = 'chat-agent' OR m2.agent_id = 'none')
+                            ORDER BY m2.created_at DESC 
+                            LIMIT 1) as last_message_preview
                     FROM chat_sessions s
                     LEFT JOIN documents d ON s.id = d.session_id
                     LEFT JOIN chat_messages m ON s.id = m.session_id

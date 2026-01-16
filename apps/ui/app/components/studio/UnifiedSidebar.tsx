@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
-import { motion } from "framer-motion";
+import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StudioActions, StudioAction } from "./StudioActions";
 import { ActionPanel } from "./ActionPanel";
@@ -118,25 +117,15 @@ export function UnifiedSidebar({
               <ChevronLeft className="text-gray-600" size={20} />
             </button>
           )}
-          <h2 className="text-lg font-bold text-gray-900">Studio</h2>
+          <h2 className="text-lg font-bold text-gray-900">Actions</h2>
         </div>
-        <button
-          onClick={onToggle}
-          className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
-          title="Collapse sidebar"
-        >
-          <ChevronLeft className="text-gray-600" size={20} />
-        </button>
+        
       </div>
 
       {/* Content Area */}
       <div className="flex-1 overflow-hidden flex flex-col">
         {showActionGrid ? (
-          /* Show Action Grid */
-          <>
-            <div className="px-4 py-3 border-b border-gray-200 shrink-0">
-              <p className="text-sm text-gray-600">Choose an action to get started</p>
-            </div>
+          /* Show Action Grid */          
             <div className="flex-1 overflow-y-auto p-4">
               <StudioActions
                 selectedAction={selectedAction || "upload-source"}
@@ -144,7 +133,6 @@ export function UnifiedSidebar({
                 className="!border-0 !py-0"
               />
             </div>
-          </>
         ) : (
           /* Show Selected Action Panel */
           <div className="flex-1 overflow-y-auto px-4 pb-4">

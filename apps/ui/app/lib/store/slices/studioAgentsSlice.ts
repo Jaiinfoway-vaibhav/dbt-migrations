@@ -5,7 +5,7 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  timestamp: Date;
+  timestamp: string; // ISO string format for Redux serialization
   suggestedTools?: SelectedTool[];
   clarificationQuestions?: string[];
   needsClarification?: boolean;
@@ -140,20 +140,58 @@ const studioAgentsSlice = createSlice({
       if (!state.chatMessagesByAgent[agentKey]) {
         state.chatMessagesByAgent[agentKey] = [];
       }
-      state.chatMessagesByAgent[agentKey].push(action.payload.message);
+      
+      // Ensure timestamp is always a valid ISO string (safety check)
+      const message = {
+        ...action.payload.message,
+        timestamp: (() => {
+          const ts = action.payload.message.timestamp;
+          if (typeof ts === 'string' && ts.trim() !== '') {
+            // Validate it's a valid date string
+            const date = new Date(ts);
+            return isNaN(date.getTime()) ? new Date().toISOString() : ts;
+          } else if (ts instanceof Date) {
+            return isNaN(ts.getTime()) ? new Date().toISOString() : ts.toISOString();
+          } else {
+            // Invalid timestamp - use current time
+            return new Date().toISOString();
+          }
+        })(),
+      };
+      
+      state.chatMessagesByAgent[agentKey].push(message);
       
       // If this is for 'none' and deprecated field exists, keep it in sync
       if (agentKey === 'none' && state.chatMessages) {
-        state.chatMessages.push(action.payload.message);
+        state.chatMessages.push(message);
       }
     },
     setChatMessagesForAgent: (state, action: PayloadAction<{ agentId: string | null; messages: ChatMessage[] }>) => {
       const agentKey = action.payload.agentId || 'none';
-      state.chatMessagesByAgent[agentKey] = action.payload.messages;
+      
+      // Ensure all timestamps are valid ISO strings (safety check)
+      const messages = action.payload.messages.map(msg => ({
+        ...msg,
+        timestamp: (() => {
+          const ts = msg.timestamp;
+          if (typeof ts === 'string' && ts.trim() !== '') {
+            // Validate it's a valid date string
+            const date = new Date(ts);
+            return isNaN(date.getTime()) ? new Date().toISOString() : ts;
+          } else if (ts instanceof Date) {
+            return isNaN(ts.getTime()) ? new Date().toISOString() : ts.toISOString();
+          } else {
+            // Invalid timestamp - use current time
+            return new Date().toISOString();
+          }
+        })(),
+      }));
+      
+      state.chatMessagesByAgent[agentKey] = messages;
       
       // If this is for 'none' and deprecated field exists, keep it in sync
       if (agentKey === 'none' && state.chatMessages !== undefined) {
-        state.chatMessages = action.payload.messages;
+        state.chatMessages = messages;
       }
     },
     clearChatMessagesForAgent: (state, action: PayloadAction<string | null>) => {
@@ -168,11 +206,30 @@ const studioAgentsSlice = createSlice({
     loadChatMessagesForAgent: (state, action: PayloadAction<{ agentId: string | null; messages: ChatMessage[] }>) => {
       // Same as setChatMessagesForAgent, but with explicit naming for API loading
       const agentKey = action.payload.agentId || 'none';
-      state.chatMessagesByAgent[agentKey] = action.payload.messages;
+      
+      // Ensure all timestamps are valid ISO strings (safety check)
+      const messages = action.payload.messages.map(msg => ({
+        ...msg,
+        timestamp: (() => {
+          const ts = msg.timestamp;
+          if (typeof ts === 'string' && ts.trim() !== '') {
+            // Validate it's a valid date string
+            const date = new Date(ts);
+            return isNaN(date.getTime()) ? new Date().toISOString() : ts;
+          } else if (ts instanceof Date) {
+            return isNaN(ts.getTime()) ? new Date().toISOString() : ts.toISOString();
+          } else {
+            // Invalid timestamp - use current time
+            return new Date().toISOString();
+          }
+        })(),
+      }));
+      
+      state.chatMessagesByAgent[agentKey] = messages;
       
       // If this is for 'none' and deprecated field exists, keep it in sync
       if (agentKey === 'none' && state.chatMessages !== undefined) {
-        state.chatMessages = action.payload.messages;
+        state.chatMessages = messages;
       }
     },
     setIsProcessingChat: (state, action: PayloadAction<boolean>) => {

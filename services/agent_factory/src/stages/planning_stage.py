@@ -7,26 +7,74 @@ from typing import Dict, Any
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from .state import PlanState
+from ..summary_compaction import summarize_conversation_history, should_trigger_summarization
 
 logger = logging.getLogger(__name__)
 
 
 def build_planning_prompt(user_prompt: str, conversation_history: list = None) -> str:
-    """Build focused prompt for planning stage."""
+    """Build focused prompt for planning stage using summary compaction for long histories."""
 
     conversation_context = ""
     if conversation_history:
-        context_messages = []
-        for msg in conversation_history[-5:]:  # Last 5 messages
-            role = msg.get("role", "user")
-            content = msg.get("content", "")[:200]  # Truncate
-            if content:
-                context_messages.append(f"{role.capitalize()}: {content}")
-
-        if context_messages:
-            conversation_context = f"""
+        # Check if we should summarize (if conversation is very long)
+        should_summarize, token_count = should_trigger_summarization(
+            conversation_history,
+            max_tokens_before_summary=50000,  # Summarize if over 50k tokens
+            model_name="gpt-4"
+        )
+        
+        if should_summarize and len(conversation_history) > 10:
+            # Use summary compaction to summarize older messages, preserve recent ones
+            summary_result = summarize_conversation_history(
+                conversation_history,
+                summary_ratio=0.4,  # Keep 30% of original content
+                preserve_recent=10,  # Keep last 10 messages intact
+                language="english"
+            )
+            
+            # Build context from summary + preserved messages
+            context_parts = []
+            if summary_result.get("summary"):
+                summary_msg = summary_result["summary"]
+                context_parts.append(f"[Summary of earlier conversation]\n{summary_msg.get('content', '')}")
+            
+            # Add preserved recent messages
+            preserved = summary_result.get("preserved_messages", [])
+            for msg in preserved:
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                if isinstance(content, str) and content.strip():
+                    context_parts.append(f"{role.capitalize()}: {content}")
+                elif isinstance(content, list):
+                    # Handle MCP content format
+                    text_parts = [item.get("text", "") for item in content if isinstance(item, dict) and "text" in item]
+                    if text_parts:
+                        context_parts.append(f"{role.capitalize()}: {' '.join(text_parts)}")
+            
+            if context_parts:
+                conversation_context = f"""
 Previous conversation:
-{chr(10).join(context_messages)}
+{chr(10).join(context_parts)}
+"""
+        else:
+            # Short conversation - include all messages without truncation
+            context_parts = []
+            for msg in conversation_history:
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                if isinstance(content, str) and content.strip():
+                    context_parts.append(f"{role.capitalize()}: {content}")
+                elif isinstance(content, list):
+                    # Handle MCP content format
+                    text_parts = [item.get("text", "") for item in content if isinstance(item, dict) and "text" in item]
+                    if text_parts:
+                        context_parts.append(f"{role.capitalize()}: {' '.join(text_parts)}")
+            
+            if context_parts:
+                conversation_context = f"""
+Previous conversation:
+{chr(10).join(context_parts)}
 """
 
     prompt = f"""You are an AI agent planning specialist. Analyze the user's request and create an initial plan structure.

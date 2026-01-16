@@ -859,6 +859,24 @@ async def persist_message(
             if result:
                 success = True
                 logger.debug(f"✅ Saved {role} message to chat_messages (session_id: {session_id}, message_id: {message_id})")
+                
+                # Auto-generate session title from first user message (for global chat only)
+                if role == "user" and (agent_id is None or agent_id == "chat-agent" or agent_id == "none"):
+                    try:
+                        session = await session_repo.get_by_session_id(session_id)
+                        if session:
+                            current_title = session.get("title", "")
+                            # Only update if title is still default
+                            if current_title in [None, "", "New Notebook"]:
+                                # Extract first 60 characters from user message
+                                preview = content[:60].strip() if content else ""
+                                if preview:
+                                    # Clean up preview (remove newlines, extra spaces)
+                                    preview = " ".join(preview.split())
+                                    await session_repo.update_title(session_id, preview)
+                                    logger.debug(f"✅ Auto-generated session title: {preview}")
+                    except Exception as e:
+                        logger.warning(f"Failed to auto-generate session title: {e}")
     except ImportError:
         logger.debug("intellibooks_db module not available for message persistence")
     except Exception as e:
@@ -928,7 +946,15 @@ async def handle_smart_message(
             # Use agent_id from request if not in response (for default routing, this will be None)
             final_agent_id = response_agent_id or agent_id
             
-            logger.info(f"💾 Persisting assistant message: session_id={session_id}, message_id={response.message_id}, content_length={len(response.content)}")
+            # Prepare metadata with requesting_user_id for shared session attribution
+            assistant_metadata = response.metadata.copy() if response.metadata else {}
+            if chat_message.user_id:
+                assistant_metadata["requesting_user_id"] = chat_message.user_id
+            
+            # Update response metadata to include requesting_user_id for WebSocket broadcasting
+            response.metadata = assistant_metadata
+            
+            logger.info(f"💾 Persisting assistant message: session_id={session_id}, message_id={response.message_id}, content_length={len(response.content)}, requesting_user_id={chat_message.user_id}")
             persist_result = await persist_message(
                 session_id=session_id,
                 message_id=response.message_id,
@@ -940,7 +966,7 @@ async def handle_smart_message(
                 intent_confidence=intent_confidence,
                 rag_used=rag_used,
                 processing_time_ms=processing_time_ms,
-                metadata=response.metadata,
+                metadata=assistant_metadata,
                 user_id=chat_message.user_id,
             )
             if not persist_result:

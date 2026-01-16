@@ -74,9 +74,39 @@ export const selectChatMessages = selectCurrentAgentChatMessages;
 
 // Session Selectors
 export const selectCurrentSessionId = (state: RootState) => state.studioSession.currentSessionId;
+export const selectActiveSessionId = (state: RootState) => state.studioSession.activeSessionId;
 export const selectIsInitialized = (state: RootState) => state.studioSession.isInitialized;
 export const selectConversationMessages = (state: RootState) => state.studioSession.conversationMessages;
 export const selectIsLoadingConversation = (state: RootState) => state.studioSession.isLoadingConversation;
 export const selectUserConversationRole = (state: RootState) => state.studioSession.userConversationRole;
 export const selectPersistenceEnabled = (state: RootState) => state.studioSession.persistenceEnabled;
+
+// Global Chat Selectors - Session-based
+export const selectGlobalChats = (state: RootState) => state.studioSession.globalChats;
+
+// Get global chat messages for a specific session
+export const selectGlobalChatForSession = (sessionId: string | null) => 
+  (state: RootState) => {
+    if (!sessionId) return [];
+    return state.studioSession.globalChats[sessionId] || [];
+  };
+
+// Get active session's global chat messages (primary selector for display)
+export const selectActiveSessionGlobalChat = (state: RootState) => {
+  const { activeSessionId, globalChats } = state.studioSession;
+  if (!activeSessionId) {
+    return [];
+  }
+  return globalChats[activeSessionId] || [];
+};
+
+// Shared Session Selectors
+export const selectShareToken = (state: RootState) => state.studioSession.shareToken;
+export const selectIsSharedSession = (state: RootState) => state.studioSession.isSharedSession;
+export const selectShareTokenForSession = (sessionId: string) => 
+  (state: RootState) => state.studioSession.shareTokenForSession[sessionId] || null;
+export const selectActiveCollaborators = (sessionId: string) =>
+  (state: RootState) => state.studioSession.activeCollaborators[sessionId] || [];
+export const selectMessageUser = (messageId: string) =>
+  (state: RootState) => state.studioSession.messageUserMap[messageId] || null;
 

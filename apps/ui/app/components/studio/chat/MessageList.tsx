@@ -14,7 +14,7 @@ interface Message {
     id: string;
     role: "user" | "assistant";
     content: string;
-    timestamp: Date;
+    timestamp: string; // ISO string format for Redux serialization
     sources?: Array<{
         id: string;
         content_preview: string;
@@ -48,6 +48,8 @@ interface MessageListProps {
     conversationId?: string;  // Deprecated: use sessionId instead
     sessionId?: string;  // Session ID for API calls (can be session-* or UUID)
     onSuggestionClick?: (suggestion: string) => void;  // Handler for suggestion clicks
+    isShared?: boolean;  // Whether this is a shared session
+    currentUserId?: string;  // Current user's ID for attribution
 }
 
 // Get icon and color based on intent/message type
@@ -307,11 +309,14 @@ export const MessageList: FC<MessageListProps> = ({
     conversationId,  // Deprecated, kept for backward compatibility
     sessionId,  // Use sessionId if provided, fallback to conversationId
     onSuggestionClick,
+    isShared = false,
+    currentUserId: propCurrentUserId,
 }): React.ReactElement => {
     // Use sessionId if provided, otherwise fallback to conversationId for backward compatibility
     const effectiveSessionId = sessionId || conversationId;
     // Use Redux for user state - ensures each user has their own isolated UI
-    const currentUserId = useAppSelector(selectUserId) || "";
+    const reduxUserId = useAppSelector(selectUserId) || "";
+    const currentUserId = propCurrentUserId || reduxUserId;
     const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
     const [localFeedback, setLocalFeedback] = useState<Record<string, Record<string, "like" | "dislike">>>({});
 
@@ -475,9 +480,25 @@ export const MessageList: FC<MessageListProps> = ({
         }
     };
 
+    // Get user display name helper (simplified - can be enhanced with user service lookup)
+    const getUserDisplayName = (userId: string): string => {
+        // Extract name from user_id if it's an email
+        if (userId.includes("@")) {
+            return userId.split("@")[0];
+        }
+        // Otherwise use first part of user_id
+        return userId.split("_").pop() || userId.substring(0, 8);
+    };
+
     return (
         <div className="p-3 md:p-6 space-y-4 md:space-y-6">
             {messages.map((message) => {
+                // Get user attribution for shared sessions
+                const messageUserId = message.metadata?.user_id as string | undefined;
+                const requestingUserId = message.metadata?.requesting_user_id as string | undefined;
+                const isFromOtherUser = isShared && messageUserId && messageUserId !== currentUserId;
+                const isRespondingToOtherUser = isShared && requestingUserId && requestingUserId !== currentUserId;
+                
                 const contentClassName: string = message.role === "user"
                     ? "text-sm leading-relaxed prose prose-sm max-w-none prose-invert prose-headings:text-white prose-p:text-white prose-p:my-2 prose-a:text-purple-200 prose-a:no-underline hover:prose-a:underline prose-strong:text-white prose-strong:font-semibold prose-code:text-purple-200 prose-code:bg-purple-900/30 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-gray-800 prose-pre:text-gray-100 prose-pre:rounded-lg prose-pre:p-4 prose-pre:overflow-x-auto prose-ul:list-disc prose-ul:pl-5 prose-ol:list-decimal prose-ol:pl-5 prose-li:my-1 prose-blockquote:border-l-4 prose-blockquote:border-purple-300 prose-blockquote:pl-4 prose-blockquote:italic prose-hr:border-purple-300"
                     : "text-sm leading-relaxed prose prose-sm max-w-none prose-headings:font-semibold prose-headings:text-gray-900 prose-p:text-gray-700 prose-p:my-2 prose-a:text-purple-600 prose-a:no-underline hover:prose-a:underline prose-strong:text-gray-900 prose-strong:font-semibold prose-code:text-purple-600 prose-code:bg-purple-50 prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-pre:bg-gray-900 prose-pre:text-gray-100 prose-pre:rounded-lg prose-pre:p-4 prose-pre:overflow-x-auto prose-ul:list-disc prose-ul:pl-5 prose-ol:list-decimal prose-ol:pl-5 prose-li:my-1 prose-blockquote:border-l-4 prose-blockquote:border-gray-300 prose-blockquote:pl-4 prose-blockquote:italic prose-hr:border-gray-200";
@@ -485,12 +506,22 @@ export const MessageList: FC<MessageListProps> = ({
                 const messageElement: React.ReactElement = (
                     <div
                         key={message.id}
-                        className={`${message.role === "user" ? "flex justify-end" : ""}`}
+                        className={`${message.role === "user" ? "flex justify-end" : ""} ${isFromOtherUser ? "mb-2" : ""}`}
                     >
+                        {/* User attribution badge for messages from other users */}
+                        {isFromOtherUser && message.role === "user" && (
+                            <div className="flex items-center gap-1.5 mb-1 mr-2 justify-end">
+                                <div className="w-5 h-5 bg-blue-100 rounded-full flex items-center justify-center text-xs font-medium text-blue-700 shrink-0">
+                                    {getUserDisplayName(messageUserId).charAt(0).toUpperCase()}
+                                </div>
+                                <span className="text-xs text-gray-500">{getUserDisplayName(messageUserId)}</span>
+                            </div>
+                        )}
+                        
                         <div
                             className={`${
                                 message.role === "user"
-                                    ? "bg-purple-600 text-white rounded-xl md:rounded-2xl rounded-br-md px-3 md:px-4 py-2.5 md:py-3 max-w-[85%] md:max-w-[80%] break-words"
+                                    ? `${isFromOtherUser ? "bg-blue-50 border border-blue-200 text-gray-900" : "bg-purple-600 text-white"} rounded-xl md:rounded-2xl rounded-br-md px-3 md:px-4 py-2.5 md:py-3 max-w-[85%] md:max-w-[80%] break-words`
                                     : "flex gap-2 md:gap-4 min-w-0"
                             }`}
                         >
@@ -500,11 +531,18 @@ export const MessageList: FC<MessageListProps> = ({
                                 </div>
                             )}
                             <div className={message.role === "user" ? "min-w-0 break-words" : "flex-1 min-w-0"}>
-                                {message.role === "assistant" && (
-                                    <div className="mb-2">
-                                        <ActionBadge metadata={message.metadata} />
-                                    </div>
-                                )}
+                            {message.role === "assistant" && (
+                                <div className="mb-2 flex items-center gap-2 flex-wrap">
+                                    <ActionBadge metadata={message.metadata} />
+                                    {/* Show "Responding to [User]" for AI messages in shared sessions */}
+                                    {isRespondingToOtherUser && requestingUserId && (
+                                        <div className="flex items-center gap-1 text-[10px] md:text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
+                                            <span>Responding to</span>
+                                            <span className="font-medium text-gray-700">{getUserDisplayName(requestingUserId)}</span>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
                                 {/* Render ApprovalRequest if present */}
                                 {message.approvalRequest ? (

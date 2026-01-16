@@ -1,8 +1,13 @@
 import { useEffect } from 'react';
 import { useAppSelector, useAppDispatch } from '@/lib/store/hooks';
 import { selectCurrentSessionId, selectIsInitialized } from '@/lib/store/selectors/studioSelectors';
-import { setCurrentSessionId, setIsInitialized } from '@/lib/store/slices/studioSessionSlice';
-import { listSessions, createSession, generateSessionId } from '@/lib/api/sessions';
+import { 
+  setCurrentSessionId, 
+  setIsInitialized, 
+  setActiveSessionId,
+  setGlobalChatMessages 
+} from '@/lib/store/slices/studioSessionSlice';
+import { listSessions, createNewSession, getGlobalChatMessages } from '@/lib/api/sessions';
 import ports from '@/../../../packages/core/ports.json';
 
 export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, isSignedIn: boolean) => {
@@ -109,16 +114,55 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
 
         if (response.sessions.length > 0) {
           const latestSession = response.sessions[0];
-          dispatch(setCurrentSessionId(latestSession.session_id));
+          const sessionId = latestSession.session_id;
+          
+          // Set both currentSessionId (for WebSocket) and activeSessionId (for global chat)
+          dispatch(setCurrentSessionId(sessionId));
+          dispatch(setActiveSessionId(sessionId));
+          
+          // Load global chat messages for latest session
+          try {
+            const messages = await getGlobalChatMessages(sessionId, 100);
+            // Convert API messages to Redux format
+            const reduxMessages = messages.map(msg => ({
+              id: msg.message_id,
+              role: msg.role as "user" | "assistant",
+              content: msg.content,
+              timestamp: msg.created_at || new Date().toISOString(),
+              metadata: {
+                sources: msg.sources,
+                intent: msg.intent,
+                rag_used: msg.rag_used,
+                processing_time_ms: msg.processing_time_ms,
+              },
+            }));
+            dispatch(setGlobalChatMessages({ sessionId, messages: reduxMessages }));
+            console.log(`[Studio] ✅ Loaded ${reduxMessages.length} global chat messages for latest session`);
+          } catch (error) {
+            console.error(`[Studio] Failed to load global chat messages:`, error);
+            // Continue anyway - messages might not exist yet
+          }
         } else {
-          const newSessionId = generateSessionId();
+          // No sessions exist - create new one (backend generates session_id)
+          const newSession = await createNewSession(userId, "New Notebook");
+          const newSessionId = newSession.session_id;
           dispatch(setCurrentSessionId(newSessionId));
-          await createSession("New Notebook", newSessionId, userId);
+          dispatch(setActiveSessionId(newSessionId));
+          // Initialize empty array for new session
+          dispatch(setGlobalChatMessages({ sessionId: newSessionId, messages: [] }));
         }
       } catch (error) {
         console.error("Failed to initialize session:", error);
-        const newSessionId = generateSessionId();
-        dispatch(setCurrentSessionId(newSessionId));
+        // Fallback: create new session (backend generates session_id)
+        try {
+          const newSession = await createNewSession(userId || "anonymous", "New Notebook");
+          const newSessionId = newSession.session_id;
+          dispatch(setCurrentSessionId(newSessionId));
+          dispatch(setActiveSessionId(newSessionId));
+          dispatch(setGlobalChatMessages({ sessionId: newSessionId, messages: [] }));
+        } catch (createError) {
+          console.error("Failed to create fallback session:", createError);
+        }
       }
 
       dispatch(setIsInitialized(true));

@@ -48,6 +48,7 @@ class SessionResponse(BaseModel):
     messages: List[MessageResponse] = []
     created_at: datetime
     updated_at: datetime
+    user_role: Optional[str] = None  # "owner", "editor", or "viewer" - the role of the requesting user
 
 
 async def get_db_pool_safe():
@@ -132,7 +133,10 @@ async def publish_session(
 
 
 @router.get("/public/{share_token}", response_model=SessionResponse)
-async def get_public_session(share_token: str):
+async def get_public_session(
+    share_token: str,
+    x_user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
     """Get a public session by share token."""
     pool = await get_db_pool_safe()
     if not pool:
@@ -155,6 +159,14 @@ async def get_public_session(share_token: str):
             
             session_data = dict(session_row)
             session_uuid_id = session_data["id"]
+            session_id = session_data["session_id"]
+            
+            # Determine user role: if user_id provided, check permissions; otherwise default to viewer
+            user_role = "viewer"  # Default for public access
+            if x_user_id:
+                role = await get_session_user_role(pool, session_id, x_user_id, is_public_request=True)
+                if role and role in ("owner", "editor"):
+                    user_role = role
             
             # Get messages
             message_rows = await conn.fetch(
@@ -197,7 +209,8 @@ async def get_public_session(share_token: str):
                 share_token=session_data.get("share_token"),
                 messages=messages,
                 created_at=session_data["created_at"],
-                updated_at=session_data["updated_at"]
+                updated_at=session_data["updated_at"],
+                user_role=user_role  # Include the user's role in the response
             )
     except HTTPException:
         raise
@@ -306,7 +319,8 @@ async def get_session(
                 share_token=session_data.get("share_token"),
                 messages=messages,
                 created_at=session_data["created_at"],
-                updated_at=session_data["updated_at"]
+                updated_at=session_data["updated_at"],
+                user_role=role  # Include the user's role in the response
             )
     except HTTPException:
         raise

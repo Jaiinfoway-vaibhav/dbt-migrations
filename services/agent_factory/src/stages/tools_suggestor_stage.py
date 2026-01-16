@@ -7,13 +7,15 @@ from typing import Dict, Any, List
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from .state import PlanState
+from ..summary_compaction import summarize_conversation_history, should_trigger_summarization
 
 logger = logging.getLogger(__name__)
 
 
 def build_tools_suggestion_prompt(
     planning_output: Dict[str, Any],
-    available_tools: List[Dict[str, Any]]
+    available_tools: List[Dict[str, Any]],
+    conversation_history: list = None
 ) -> str:
     """Build prompt for tools suggestion."""
 
@@ -40,14 +42,79 @@ def build_tools_suggestion_prompt(
     if tools_by_type["filesystem"]:
         tools_list += "Filesystem Tools:\n" + "\n".join(tools_by_type["filesystem"])
 
-    prompt = f"""Based on the planning output, suggest tools that match the required operations.
+    # Add conversation context if available - use summary compaction for long histories
+    conversation_context = ""
+    if conversation_history:
+        # Check if we should summarize (if conversation is very long)
+        should_summarize, token_count = should_trigger_summarization(
+            conversation_history,
+            max_tokens_before_summary=50000,  # Summarize if over 50k tokens
+            model_name="gpt-4"
+        )
+        
+        if should_summarize and len(conversation_history) > 10:
+            # Use summary compaction to summarize older messages, preserve recent ones
+            summary_result = summarize_conversation_history(
+                conversation_history,
+                summary_ratio=0.3,  # Keep 30% of original content
+                preserve_recent=10,  # Keep last 10 messages intact
+                language="english"
+            )
+            
+            # Build context from summary + preserved messages
+            context_parts = []
+            if summary_result.get("summary"):
+                summary_msg = summary_result["summary"]
+                context_parts.append(f"[Summary of earlier conversation]\n{summary_msg.get('content', '')}")
+            
+            # Add preserved recent messages
+            preserved = summary_result.get("preserved_messages", [])
+            for msg in preserved:
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                if isinstance(content, str) and content.strip():
+                    context_parts.append(f"{role.capitalize()}: {content}")
+                elif isinstance(content, list):
+                    # Handle MCP content format
+                    text_parts = [item.get("text", "") for item in content if isinstance(item, dict) and "text" in item]
+                    if text_parts:
+                        context_parts.append(f"{role.capitalize()}: {' '.join(text_parts)}")
+            
+            if context_parts:
+                conversation_context = f"""
+Previous Conversation Context:
+{chr(10).join(context_parts)}
+
+"""
+        else:
+            # Short conversation - include all messages without truncation
+            context_parts = []
+            for msg in conversation_history:
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                if isinstance(content, str) and content.strip():
+                    context_parts.append(f"{role.capitalize()}: {content}")
+                elif isinstance(content, list):
+                    # Handle MCP content format
+                    text_parts = [item.get("text", "") for item in content if isinstance(item, dict) and "text" in item]
+                    if text_parts:
+                        context_parts.append(f"{role.capitalize()}: {' '.join(text_parts)}")
+            
+            if context_parts:
+                conversation_context = f"""
+Previous Conversation Context:
+{chr(10).join(context_parts)}
+
+"""
+
+    prompt = f"""Based on the planning output and conversation context, suggest tools that match the required operations.
 
 Planning Output:
 - Domain: {planning_output.get('domain')}
 - Operations: {planning_output.get('primary_operations')}
 - Workflow: {planning_output.get('workflow_steps')}
 
-Available Tools:
+{conversation_context}Available Tools:
 {tools_list}
 
 CRITICAL RULES:
@@ -91,9 +158,10 @@ async def tools_suggestor_stage(state: PlanState) -> PlanState:
     llm = state["llm"]
     planning_output = state.get("planning_output", {})
     available_tools = state["available_tools"]
+    conversation_history = state.get("conversation_history", [])
 
-    # Build prompt
-    prompt = build_tools_suggestion_prompt(planning_output, available_tools)
+    # Build prompt with conversation context
+    prompt = build_tools_suggestion_prompt(planning_output, available_tools, conversation_history)
 
     # Invoke LLM
     messages = [
