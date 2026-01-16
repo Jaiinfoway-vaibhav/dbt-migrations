@@ -72,19 +72,22 @@ def knowledge_search(
     filters: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Search the knowledge base using the unified RAG service API.
+    Search UPLOADED DOCUMENTS in the knowledge base (NOT for live emails/integrations).
 
-    This function calls the RAG service HTTP API instead of creating its own
-    RAG engine instance. This ensures all services use the same ChromaDB
-    collection and avoids stale collection ID issues.
+    IMPORTANT: This tool searches documents that were manually uploaded to the knowledge base.
+    - Use this ONLY for questions about uploaded PDFs, documents, or transcripts
+    - DO NOT use for live data like emails, GitHub repos, Slack messages, etc.
+    - For emails: Use list_gmail_messages() or list_zoho_messages()
+    - For GitHub: Use list_github_repos()
+    - For Slack: Use list_slack_messages()
 
     Args:
         query: The search query
         top_k: Number of results to return (default: 5)
-        filters: Optional metadata filters (e.g., {"transcript_id": "123"})
+        filters: Optional metadata filters (e.g., {"session_id": "123"})
 
     Returns:
-        Dictionary with answer, sources, and metadata
+        Dictionary with answer, sources, and metadata from UPLOADED documents only
     """
     logger.info(f"🔍 Knowledge search called with query: '{query}', top_k: {top_k}, filters: {filters}")
 
@@ -1404,19 +1407,20 @@ def list_local_files(
 class ResearchAgent(BaseAgent):
     """Research Agent using LangChain Deep Agents with RAG integration."""
 
-    def __init__(self, session_id: Optional[str] = None, enable_memory: bool = True):
+    def __init__(self, session_id: Optional[str] = None, user_id: Optional[str] = None, enable_memory: bool = True):
         if not DEEP_AGENTS_AVAILABLE:
             raise ImportError(
                 "Deep Agents not available. Install with: pip install deepagents"
             )
-        
+
         if not BASE_AGENT_AVAILABLE:
             raise ImportError(
                 "BaseAgent not available. Cannot initialize ResearchAgent without BaseAgent."
             )
-        
-        # Store session_id for memory isolation
+
+        # Store session_id and user_id for scoped access to data
         self.session_id = session_id or "default"
+        self.user_id = user_id  # For accessing user's emails, repos, etc.
         self.enable_memory = enable_memory
         self.memory_manager = None  # Will be initialized if memory is enabled
         
@@ -1640,27 +1644,27 @@ Remember: You have access to powerful integrations. Use them intelligently to he
         # These wrappers automatically include session_id in filters to ensure only documents
         # from the current session are searched
         def session_knowledge_search(query: str, top_k: int = 5, filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-            """Session-scoped knowledge search that filters by session_id."""
+            """Search UPLOADED documents (PDFs, docs) in current session knowledge base. NOT for emails/repos."""
             if filters is None:
                 filters = {}
             # Add session_id filter if session_id is not "default"
             if self.session_id and self.session_id != "default":
                 filters["session_id"] = self.session_id
             return knowledge_search(query, top_k=top_k, filters=filters)
-        
+
         def session_query_knowledge_base(question: str, max_results: int = 5) -> str:
-            """Session-scoped query_knowledge_base that filters by session_id."""
+            """Query UPLOADED documents in knowledge base. Use list_gmail_messages/list_zoho_messages for emails."""
             filters = {}
             if self.session_id and self.session_id != "default":
                 filters["session_id"] = self.session_id
             result = knowledge_search(question, top_k=max_results, filters=filters if filters else None)
-            
+
             if result.get("error"):
                 return result["answer"]
-            
+
             # Format response with sources
             response_parts = [result["answer"]]
-            
+
             if result.get("sources"):
                 response_parts.append("\n\n--- Sources ---")
                 for i, source in enumerate(result["sources"][:max_results], 1):
@@ -1670,25 +1674,43 @@ Remember: You have access to powerful integrations. Use them intelligently to he
                     response_parts.append(
                         f"\n[{i}] Transcript: {transcript_id} (Relevance: {score:.2f})\n   {preview}"
                     )
-            
+
             return "\n".join(response_parts)
 
+        # Create user-scoped wrappers for integration tools (emails, repos, etc.)
+        # These automatically pass the user_id to fetch the user's data
+        def user_list_gmail_messages(max_results: int = 10, query: Optional[str] = None) -> str:
+            """List Gmail messages for the current user."""
+            return list_gmail_messages(user_id=self.user_id, max_results=max_results, query=query)
+
+        def user_get_gmail_messages(max_results: int = 10, query: Optional[str] = None) -> Dict[str, Any]:
+            """Get Gmail messages for the current user."""
+            return get_gmail_messages(user_id=self.user_id, max_results=max_results, query=query)
+
+        def user_list_zoho_messages(limit: int = 10) -> str:
+            """List Zoho Mail messages for the current user."""
+            return list_zoho_messages(user_id=self.user_id, limit=limit)
+
+        def user_get_zoho_messages(limit: int = 10) -> Dict[str, Any]:
+            """Get Zoho Mail messages for the current user."""
+            return get_zoho_messages(user_id=self.user_id, limit=limit)
+
         # Create tools list - ALL available integrations
-        # Use session-scoped wrappers for knowledge_search and query_knowledge_base
+        # Use session-scoped wrappers for knowledge_search and user-scoped wrappers for integrations
         tools = [
-            # Knowledge Base & RAG (session-scoped)
+            # Knowledge Base & RAG (session-scoped - ONLY for uploaded documents)
             session_knowledge_search,
             session_query_knowledge_base,
             search_vector_store,
             # GitHub
             get_github_repos,
             list_github_repos,
-            # Email - Gmail
-            get_gmail_messages,
-            list_gmail_messages,
-            # Email - Zoho
-            get_zoho_messages,
-            list_zoho_messages,
+            # Email - Gmail (user-scoped)
+            user_get_gmail_messages,
+            user_list_gmail_messages,
+            # Email - Zoho (user-scoped)
+            user_get_zoho_messages,
+            user_list_zoho_messages,
             # Slack
             get_slack_messages,
             list_slack_messages,

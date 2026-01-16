@@ -659,8 +659,12 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
             metadata={"intent": "knowledge_query", "rag_used": False},
         )
 
-    # Pass session_id to ResearchAgent so it can filter documents by session
-    research_agent = ResearchAgent(session_id=message.session_id, enable_memory=True)
+    # Pass session_id and user_id to ResearchAgent for scoped access to documents and integrations
+    research_agent = ResearchAgent(
+        session_id=message.session_id,
+        user_id=message.user_id if hasattr(message, 'user_id') else None,
+        enable_memory=True
+    )
 
     # Add timeout to prevent hanging indefinitely
     try:
