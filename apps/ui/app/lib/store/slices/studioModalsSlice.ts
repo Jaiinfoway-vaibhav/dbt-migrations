@@ -19,6 +19,7 @@ export interface StudioModalsState {
   audioConfig: any | null;
   videoConfig: any | null;
   liveTranscript: string;
+  architectureGraphData: any | null;
 }
 
 const initialState: StudioModalsState = {
@@ -40,6 +41,7 @@ const initialState: StudioModalsState = {
   audioConfig: null,
   videoConfig: null,
   liveTranscript: '',
+  architectureGraphData: null,
 };
 
 type ModalName = 
@@ -86,6 +88,9 @@ const studioModalsSlice = createSlice({
     setLiveTranscript: (state, action: PayloadAction<string>) => {
       state.liveTranscript = action.payload;
     },
+    setArchitectureGraphData: (state, action: PayloadAction<any | null>) => {
+      state.architectureGraphData = action.payload;
+    },
     closeAllModals: (state) => {
       state.showArchitecture = false;
       state.showFlashcards = false;
@@ -115,6 +120,7 @@ export const {
   setAudioConfig,
   setVideoConfig,
   setLiveTranscript,
+  setArchitectureGraphData,
   closeAllModals,
 } = studioModalsSlice.actions;
 

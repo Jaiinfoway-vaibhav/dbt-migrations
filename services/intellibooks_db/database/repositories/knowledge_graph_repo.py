@@ -176,6 +176,40 @@ class KnowledgeGraphRepository:
             logger.error(f"Failed to delete snapshot: {e}")
             return False
 
+    async def list_user_snapshots(
+        self,
+        user_id: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """List all snapshots for a user across all sessions."""
+        try:
+            async with self.pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT kgs.*, cs.session_id as session_string_id, cs.title as session_title
+                    FROM knowledge_graph_snapshots kgs
+                    JOIN chat_sessions cs ON kgs.session_id = cs.id
+                    WHERE cs.user_id = $1
+                    ORDER BY kgs.created_at DESC
+                    LIMIT $2 OFFSET $3
+                    """,
+                    user_id,
+                    limit,
+                    offset,
+                )
+                result = []
+                for row in rows:
+                    snapshot = dict(row)
+                    # Parse JSON data
+                    if isinstance(snapshot.get("graph_data"), str):
+                        snapshot["graph_data"] = json.loads(snapshot["graph_data"])
+                    result.append(snapshot)
+                return result
+        except Exception as e:
+            logger.error(f"Failed to list user snapshots: {e}")
+            return []
+
 
 class EntityExtractionRepository:
     """Repository for entity extraction history operations."""

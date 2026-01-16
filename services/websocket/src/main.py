@@ -42,6 +42,7 @@ from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
 from .models.routes import transcription, meetings, conversations, notifications, users, sessions_sharing
 
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -143,8 +144,10 @@ async def lifespan(app: FastAPI):
 
     # Initialize Phoenix tracing
     try:
-        from shared.tracing.phoenix_tracer import init_phoenix_tracing, shutdown_tracing
-        init_phoenix_tracing()
+        from services.shared.tracing.phoenix_tracer import init_phoenix_tracing, init_phoenix_logging
+        if init_phoenix_tracing():
+            # Initialize logging after tracing (logging requires tracing to be initialized)
+            init_phoenix_logging()
     except ImportError:
         logger.info("Phoenix tracing not available (packages not installed)")
     except Exception as e:
@@ -153,7 +156,7 @@ async def lifespan(app: FastAPI):
     # Initialize MLflow tracking
     logger.info("📊 [MLflow] Starting MLflow initialization...")
     try:
-        from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+        from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
         import os
         
         # Log environment variables before initialization
@@ -174,6 +177,7 @@ async def lifespan(app: FastAPI):
             logger.info("📊 ✅ MLflow is enabled and ready for tracking")
         else:
             logger.warning(f"📊 ⚠️ MLflow is NOT enabled. Check MLFLOW_ENABLED environment variable (current: {mlflow_enabled_env})")
+
     except ImportError as e:
         logger.warning(f"📊 ⚠️ MLflow not available (packages not installed): {e}")
         logger.warning(f"📊 ⚠️ Install MLflow with: pip install mlflow>=2.10.0")
@@ -203,9 +207,10 @@ async def lifespan(app: FastAPI):
     if settings.redis_enabled:
         await close_redis_client()
 
-    # Shutdown Phoenix tracing
+    # Shutdown Phoenix logging and tracing
     try:
-        from shared.tracing.phoenix_tracer import shutdown_tracing
+        from services.shared.tracing.phoenix_tracer import shutdown_logging, shutdown_tracing
+        shutdown_logging()
         shutdown_tracing()
     except Exception:
         pass
@@ -288,6 +293,7 @@ async def list_sessions(x_user_id: Optional[str] = Header(None, alias="X-User-Id
                     "created_at": session["created_at"].isoformat() if session.get("created_at") else None,
                     "updated_at": session["updated_at"].isoformat() if session.get("updated_at") else None,
                     "last_message_at": session["last_message_at"].isoformat() if session.get("last_message_at") else None,
+                    "last_message_preview": (session.get("last_message_preview") or "")[:100] if session.get("last_message_preview") else None,
                 }
                 for session in db_sessions
             ],
@@ -446,7 +452,7 @@ async def approve_action(
         raise HTTPException(status_code=401, detail="User ID required")
     
     from .handlers.approval_handler import handle_approval_response
-    from agent_factory.src.hil_store import get_approval
+    from services.agent_factory.src.hil_store import get_approval
     
     # Get approval to check session_id
     approval = await get_approval(approval_id)
@@ -480,7 +486,7 @@ async def reject_action(
         raise HTTPException(status_code=401, detail="User ID required")
     
     from .handlers.approval_handler import handle_approval_response
-    from agent_factory.src.hil_store import get_approval
+    from services.agent_factory.src.hil_store import get_approval
     
     approval = await get_approval(approval_id)
     if not approval:
@@ -512,7 +518,7 @@ async def list_pending_approvals(
     if not user_id:
         raise HTTPException(status_code=401, detail="User ID required")
     
-    from agent_factory.src.hil_store import get_pending_approvals
+    from services.agent_factory.src.hil_store import get_pending_approvals
     
     approvals = await get_pending_approvals(
         agent_id=agent_id,
@@ -549,22 +555,50 @@ async def notify_approval_request(
 
 
 @app.delete("/api/sessions/{session_id}")
-async def delete_session(session_id: str):
+async def delete_session(
+    session_id: str,
+    user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
     """Delete a session and all its messages/documents."""
     if not session_repo:
         raise HTTPException(status_code=503, detail="Session persistence not enabled")
-
+    
+    # Verify user owns the session
+    if user_id:
+        session = await session_repo.get_by_session_id(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if session.get("user_id") != user_id:
+            raise HTTPException(status_code=403, detail="Not authorized to delete this session")
+    
     success = await session_repo.delete(session_id)
-    return {"success": success, "session_id": session_id}
+    if not success:
+        raise HTTPException(status_code=404, detail="Session not found or already deleted")
+    
+    logger.info(f"Session {session_id} deleted by user {user_id}")
+    return {"success": True, "session_id": session_id}
 
 
 @app.get("/api/sessions/{session_id}/messages")
-async def get_session_messages(session_id: str, limit: int = 100, offset: int = 0):
-    """Get messages for a session."""
+async def get_session_messages(
+    session_id: str, 
+    limit: int = 100, 
+    offset: int = 0,
+    agent_id: Optional[str] = None
+):
+    """Get messages for a session, optionally filtered by agent_id."""
     if not message_repo:
         raise HTTPException(status_code=503, detail="Message persistence not enabled")
 
-    messages = await message_repo.get_by_session(session_id, limit=limit, offset=offset)
+    # Pass agent_id to repository for filtering
+    # If agent_id is None, repository will return all messages (no agent filter)
+    # If agent_id is provided, repository will filter by that specific agent
+    messages = await message_repo.get_by_session(
+        session_id, 
+        limit=limit, 
+        offset=offset,
+        agent_id=agent_id
+    )
     return {
         "session_id": session_id,
         "messages": [
@@ -572,11 +606,13 @@ async def get_session_messages(session_id: str, limit: int = 100, offset: int = 
                 "message_id": msg["message_id"],
                 "role": msg["role"],
                 "content": msg["content"],
+                "user_id": msg.get("user_id"),  # Include user_id for message attribution in shared sessions
                 "sources": msg.get("sources", []),
                 "intent": msg.get("intent"),
                 "rag_used": msg.get("rag_used", False),
                 "processing_time_ms": msg.get("processing_time_ms"),
                 "created_at": msg["created_at"].isoformat() if msg.get("created_at") else None,
+                "metadata": msg.get("metadata", {}),  # Include full metadata (contains requesting_user_id for AI responses)
             }
             for msg in messages
         ],
@@ -607,7 +643,7 @@ async def update_message_feedback(
         raise HTTPException(status_code=400, detail="Invalid feedback_type. Must be 'like', 'dislike', or 'none'")
     
     try:
-        from intellibooks_db.database import get_db_pool
+        from services.intellibooks_db.database import get_db_pool
         pool = await get_db_pool()
         if not pool:
             raise HTTPException(status_code=503, detail="Database connection not available")
@@ -693,9 +729,6 @@ async def configure_database(session_id: str, request: DatabaseConfigRequest):
         # Test connection by creating a temporary agent instance
         try:
             from services.agents.src.agents.analytics_agent import AnalyticsAgent
-            test_agent = AnalyticsAgent(db_config=config_dict, session_id=session_id)
-            # Connection is tested during agent initialization
-            
             # Store configuration in Redis
             try:
                 from .utils.redis_client import save_db_config
@@ -822,8 +855,15 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                         
                         if public_check and public_check.get("is_public"):
                             # Public session - allow connection without user_id requirement
-                            logger.info(f"✅ Allowing public session WebSocket: {session_id} (public share, user_id: {user_id or 'public'})")
-                            await manager.connect(websocket, session_id, user_id or "public")
+                            # For public sessions, check role (viewer by default, but could be collaborator if user_id provided)
+                            public_role = "viewer"  # Default for public access
+                            if user_id:
+                                # Check if user has explicit permission (collaborator)
+                                role_check = await get_session_user_role(db_pool, session_id, user_id, is_public_request=True)
+                                if role_check and role_check in ("owner", "editor"):
+                                    public_role = role_check
+                            logger.info(f"✅ Allowing public session WebSocket: {session_id} (public share, user_id: {user_id or 'public'}, role: {public_role})")
+                            await manager.connect(websocket, session_id, user_id or "public", role=public_role)
                             is_public_session = True  # Mark as public so we skip permission check
                         elif public_check:
                             # Session exists but is not public
@@ -840,7 +880,7 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                             await websocket.close(code=1008, reason="Permission denied") # Policy Violation
                             return
                         logger.info(f"✅ User {user_id} has role {role} for session {session_id}")
-                        await manager.connect(websocket, session_id, user_id)
+                        await manager.connect(websocket, session_id, user_id, role=role)
                 except Exception as e:
                     logger.error(f"Error checking permissions for session {session_id}: {e}", exc_info=True)
                     # If permission check fails, still allow connection for temporary sessions
@@ -894,6 +934,18 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
             message_type = message_data.get("type", "message")
 
             if message_type in ("message", "research", "smart"):
+                # Check permission: viewers cannot send messages
+                user_role = manager.get_connection_role(websocket)
+                if user_role == "viewer":
+                    error_msg = ErrorMessage(
+                        error="You don't have permission to send messages. This is a view-only session.",
+                        code="PERMISSION_DENIED",
+                        session_id=session_id,
+                    )
+                    await manager.send_personal_message(error_msg.model_dump(mode="json"), websocket)
+                    logger.warning(f"❌ Viewer {user_id} attempted to send message in session {session_id}")
+                    continue
+                
                 # Use message_id from frontend if provided, otherwise generate one
                 # This ensures the message_id matches between frontend and backend for consistency
                 user_message_id = message_data.get("message_id") or f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"

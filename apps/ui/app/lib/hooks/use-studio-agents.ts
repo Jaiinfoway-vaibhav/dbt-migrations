@@ -29,6 +29,14 @@ export const useStudioAgents = (userId: string) => {
   const { data: nangoConnections = [] } = useNangoConnections();
 
   const handleAgentSelect = useCallback(async (agentId: string) => {
+    // If clicking on the already selected agent, deselect it (return to normal chat mode)
+    if (selectedAgentId === agentId && agentId) {
+      console.log("Agent deselected (clicked on already selected agent):", agentId);
+      dispatch(setSelectedAgentId(null));
+      dispatch(setSelectedAgentMetadata(null));
+      return;
+    }
+
     console.log("Agent selected:", agentId);
     dispatch(setSelectedAgentId(agentId || null));
 
@@ -57,7 +65,7 @@ export const useStudioAgents = (userId: string) => {
       console.error("Failed to fetch agent metadata:", error);
       dispatch(setSelectedAgentMetadata(null));
     }
-  }, [dispatch, userId]);
+  }, [dispatch, userId, selectedAgentId]);
 
   const handleAgentEdit = useCallback((agentId: string) => {
     // This will be handled by the component that calls it
@@ -78,7 +86,7 @@ export const useStudioAgents = (userId: string) => {
       id: Date.now().toString(),
       role: "user" as const,
       content: message,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     };
     dispatch(addChatMessage(userMessage));
     dispatch(setIsProcessingChat(true));
@@ -102,7 +110,7 @@ export const useStudioAgents = (userId: string) => {
           id: (Date.now() + 1).toString(),
           role: "assistant",
           content: response.message || "I need more information to suggest the right tools for your agent.",
-          timestamp: new Date(),
+          timestamp: new Date().toISOString(),
           needsClarification: true,
           clarificationQuestions: response.questions,
         }));
@@ -182,7 +190,7 @@ export const useStudioAgents = (userId: string) => {
         id: (Date.now() + 1).toString(),
         role: "assistant",
         content: response.message || "I've analyzed your requirements and suggest the following tools for your agent:",
-        timestamp: new Date(),
+        timestamp: new Date().toISOString(),
         suggestedTools: suggestedToolsList,
       }));
     } catch (error) {
@@ -191,7 +199,7 @@ export const useStudioAgents = (userId: string) => {
         id: (Date.now() + 1).toString(),
         role: "assistant",
         content: "Sorry, I couldn't suggest tools at this moment.",
-        timestamp: new Date(),
+        timestamp: new Date().toISOString(),
       }));
     } finally {
       dispatch(setIsProcessingChat(false));

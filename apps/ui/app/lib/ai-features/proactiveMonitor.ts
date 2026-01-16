@@ -5,8 +5,7 @@
  * when important events are detected (urgent emails, upcoming meetings, conflicts, etc.)
  */
 
-import type { ActivityData, AIFeatureType, AIPrompt, ProactiveSuggestion } from "./types";
-import { AIOrchestrator } from "./orchestrator";
+import type { ActivityData, AIFeatureType, QuickAction, Meeting, Task } from "./types";
 
 export interface MonitoringConfig {
   enabled: boolean;
@@ -15,27 +14,6 @@ export interface MonitoringConfig {
 }
 
 export interface ProactiveSuggestion {
-  id: string;
-  feature: AIFeatureType;
-  type: "urgent" | "warning" | "info" | "reminder";
-  title: string;
-  message: string;
-  priority: "high" | "medium" | "low";
-  timestamp: number;
-  actions?: Array<{
-    id: string;
-    label: string;
-    action: string;
-  }>;
-  dismissed?: boolean;
-}
-
-interface MonitoringResult {
-  suggestions: ProactiveSuggestion[];
-  timestamp: number;
-}
-
-interface ProactiveSuggestion {
   id: string;
   feature: AIFeatureType;
   type: "urgent-email" | "upcoming-meeting" | "overdue-task" | "schedule-conflict" | "overcommitted";
@@ -61,46 +39,71 @@ export class ProactiveMonitor {
   /**
    * Start monitoring in the background
    */
-  start(userId: string, checkIntervalMs: number = 5 * 60 * 1000) {
-    // Check immediately on start
-    this.checkForSuggestions(userId);
+  start(userId: string, checkIntervalMs: number = 5 * 60 * 1000, activityData?: ActivityData) {
+    this.checkIntervalMs = checkIntervalMs;
+    
+    // Check immediately on start if activityData is provided
+    if (activityData) {
+      this.checkForSuggestions(userId, activityData);
+    }
 
     // Set up periodic checks
     const intervalId = setInterval(() => {
-      this.checkForProactiveSuggestions(userId);
-    }, checkInterval);
+      if (activityData) {
+        this.checkForSuggestions(userId, activityData);
+      }
+    }, checkIntervalMs);
+
+    this.intervalId = intervalId;
 
     return () => {
-      clearInterval(intervalId);
+      if (this.intervalId) {
+        clearInterval(this.intervalId);
+        this.intervalId = null;
+      }
     };
   }
 
   /**
    * Check for proactive suggestions based on current context
    */
-  private static async checkForSuggestions(
+  private async checkForSuggestions(
     userId: string,
     activityData: ActivityData
   ): Promise<ProactiveSuggestion[]> {
     const suggestions: ProactiveSuggestion[] = [];
     const now = Date.now();
+    
+    // Extract data from activityData
+    const meetings = activityData?.meetings || [];
+    const tasks = activityData?.tasks || [];
+    const stats = activityData?.stats || {
+      unreadEmails: 0,
+      urgentEmails: 0,
+      totalTasks: 0,
+      urgentTasks: 0,
+      upcomingMeetings: 0,
+      todaysMeetings: 0,
+      unreadMessages: 0,
+      recentDocuments: 0,
+    };
 
     // Check for upcoming meetings (within 30 minutes)
-    const upcomingMeetings = (activityData.meetings || []).filter((meeting) => {
-      const meetingTime = new Date(meeting.startTime).getTime();
-      const minutesUntil = (meetingTime - Date.now()) / (1000 * 60);
-      return minutesInto >= 0 && minutesWithin <= 30;
+    const upcomingMeetings = meetings.filter((meeting: Meeting) => {
+      const meetingTime = new Date(meeting.start).getTime();
+      const minutesUntil = (meetingTime - now) / (1000 * 60);
+      return minutesUntil >= 0 && minutesUntil <= 30;
     });
 
     if (upcomingMeetings.length > 0) {
       const meeting = upcomingMeetings[0];
       const minutesUntil = Math.floor(
-        (new Date(meeting.startTime).getTime() - Date.now()) / (1000 * 60)
+        (new Date(meeting.start).getTime() - now) / (1000 * 60)
       );
 
       suggestions.push({
         id: `meeting-reminder-${meeting.id}`,
-        type: "meeting",
+        type: "upcoming-meeting",
         priority: "high",
         title: "Upcoming Meeting",
         message: `Your meeting "${meeting.title}" starts in ${minutesUntil} minutes`,
@@ -121,44 +124,47 @@ export class ProactiveMonitor {
           },
         ],
         timestamp: Date.now(),
-        priority: "high",
       });
     }
 
     // Check for urgent emails
-    const urgentEmails = activityData.emails.filter(
-      (email) => email.priority === "high" && !email.isRead
-    );
+    const urgentEmails = activityData?.emails?.filter(
+      (email) => email.priority === "urgent" && !email.isRead
+    ) || [];
     if (urgentEmails.length > 0) {
       suggestions.push({
         id: `urgent-emails-${Date.now()}`,
-        type: "alert",
+        type: "urgent-email",
         title: "Urgent Emails",
         message: `You have ${urgentEmails.length} urgent email${urgentEmails.length > 1 ? "s" : ""} waiting for response`,
         priority: "high",
         feature: "ai-email-concierge",
-        action: {
-          id: "view-urgent-emails",
-          label: "View Urgent Emails",
-          action: "open_feature",
-          params: { feature: "ai-email-concierge" },
-        },
+        actions: [
+          {
+            id: "view-urgent-emails",
+            label: "View Urgent Emails",
+            action: "open_feature",
+            data: { feature: "ai-email-concierge" },
+            variant: "primary",
+          },
+        ],
         timestamp: Date.now(),
       });
     }
 
     // Check for overdue tasks
-    const overdueTasks = tasks.filter((task) => {
+    const overdueTasks = tasks.filter((task: Task) => {
       if (!task.dueDate) return false;
-      const dueDate = new Date(task.dueDate);
+      const dueDate = new Date(task.dueDate).getTime();
       return dueDate < now && task.status !== "completed";
     });
 
     if (overdueTasks.length > 0) {
+      const overdueCount = overdueTasks.length;
       suggestions.push({
         id: `suggestion-overdue-${Date.now()}`,
-        type: "warning",
-        title: `${overdueTasks.length} Overdue Tasks`,
+        type: "overdue-task",
+        title: `${overdueCount} Overdue Tasks`,
         message: `You have ${overdueCount} task${overdueCount > 1 ? "s" : ""} past their due date`,
         feature: "ai-task-commander",
         priority: "high",
@@ -168,7 +174,7 @@ export class ProactiveMonitor {
             id: "view-overdue",
             label: "View Overdue Tasks",
             action: "open-feature",
-            params: { feature: "ai-task-commander" },
+            data: { feature: "ai-task-commander" },
             variant: "primary",
           },
         ],
@@ -176,56 +182,54 @@ export class ProactiveMonitor {
     }
 
     // Meeting preparation (30 minutes before)
-    const soonMeetings = meetings.filter((meeting) => {
-      const meetingTime = new Date(meeting.startTime).getTime();
-      const now = Date.now();
-      const thirtyMins = 30 * 60 * 1000;
-      return meetingTime - now <= 30 * 60 * 1000 && meetingHours > 0;
+    const soonMeetings = meetings.filter((meeting: Meeting) => {
+      const meetingTime = new Date(meeting.start).getTime();
+      const minutesUntil = (meetingTime - now) / (1000 * 60);
+      return minutesUntil >= 0 && minutesUntil <= 30;
     });
 
     if (soonMeetings.length > 0) {
       const nextMeeting = soonMeetings[0];
+      const meetingTime = new Date(nextMeeting.start).getTime();
+      const minutesUntil = Math.floor((meetingTime - now) / (1000 * 60));
+      
       suggestions.push({
         id: `meeting-prep-${nextMeeting.id}`,
         feature: "ai-meeting-assistant",
-        type: "proactive",
+        type: "upcoming-meeting",
         priority: "high",
         title: "Meeting Starting Soon",
         message: `Your meeting "${nextMeeting.title}" starts in ${minutesUntil} minutes`,
-        insight: {
-          id: "meeting-soon",
-          type: "warning",
-          message: `Meeting "${nextMeeting.title}" starts at ${format(nextMeeting.start, "h:mm a")}`,
-          priority: "high",
-        },
-        quickActions: [
+        actions: [
           {
             id: "join-meeting",
             label: "Join Meeting",
             action: "open-meeting",
             variant: "primary",
-            metadata: { meetingId: nextMeeting.id },
+            data: { meetingId: nextMeeting.id },
           },
           {
             id: "prepare",
             label: "Show Brief",
             action: "show-meeting-brief",
             variant: "secondary",
+            data: { meetingId: nextMeeting.id },
           },
         ],
-        createdAt: Date.now(),
+        timestamp: Date.now(),
       });
     }
 
-    // Urgent emails detected
+    // Urgent emails detected (from stats)
     if (stats.urgentEmails > 0) {
       suggestions.push({
-        id: `urgent-emails-${Date.now()}`,
-        type: "email-alert",
+        id: `urgent-emails-stats-${Date.now()}`,
+        type: "urgent-email",
         title: "Urgent Emails Detected",
         message: `${stats.urgentEmails} email${stats.urgentEmails > 1 ? "s" : ""} marked as urgent require your attention`,
         priority: "high",
-        quickActions: [
+        feature: "ai-email-concierge",
+        actions: [
           {
             id: "view-urgent-emails",
             label: "View Urgent Emails",
@@ -239,22 +243,24 @@ export class ProactiveMonitor {
             variant: "secondary",
           },
         ],
-        createdAt: Date.now(),
+        timestamp: Date.now(),
       });
     }
 
-    // Overdue tasks
+    // Overdue tasks (duplicate check - already handled above, but keeping for consistency)
     const criticalOverdueTasks = tasks.filter(
-      (task) => task.dueDate && new Date(task.dueDate) < now && !task.completed
+      (task: Task) => task.dueDate && new Date(task.dueDate).getTime() < now && task.status !== "completed"
     );
-    if (criticalOverdueTasks.length > 0) {
+    if (criticalOverdueTasks.length > 0 && overdueTasks.length === 0) {
+      // Only add if not already added above
       suggestions.push({
         id: `overdue-tasks-${Date.now()}`,
-        type: "task-alert",
+        type: "overdue-task",
         title: "Overdue Tasks",
         message: `${criticalOverdueTasks.length} task${criticalOverdueTasks.length > 1 ? "s are" : " is"} overdue and need${criticalOverdueTasks.length === 1 ? "s" : ""} attention`,
         priority: "high",
-        quickActions: [
+        feature: "ai-task-commander",
+        actions: [
           {
             id: "view-overdue",
             label: "View Overdue",
@@ -268,20 +274,21 @@ export class ProactiveMonitor {
             variant: "secondary",
           },
         ],
-        createdAt: Date.now(),
+        timestamp: Date.now(),
       });
     }
 
     // Schedule conflicts
-    const conflicts = this.detectScheduleConflicts(meetings);
+    const conflicts = ProactiveMonitor.detectScheduleConflicts(meetings);
     if (conflicts.length > 0) {
       suggestions.push({
         id: `schedule-conflict-${Date.now()}`,
-        type: "calendar-alert",
+        type: "schedule-conflict",
         title: "Schedule Conflict Detected",
         message: `${conflicts.length} meeting${conflicts.length > 1 ? "s have" : " has"} overlapping time slots`,
         priority: "high",
-        quickActions: [
+        feature: "ai-calendar-brain",
+        actions: [
           {
             id: "view-conflicts",
             label: "View Conflicts",
@@ -295,17 +302,18 @@ export class ProactiveMonitor {
             variant: "secondary",
           },
         ],
-        createdAt: Date.now(),
+        timestamp: Date.now(),
       });
     }
 
     // Workload optimization
-    const todaysMeetings = meetings.filter((m) => {
-      const meetingDate = new Date(m.startTime);
+    const today = new Date(now);
+    const todaysMeetings = meetings.filter((m: Meeting) => {
+      const meetingDate = new Date(m.start);
       return (
-        meetingDate.getDate() === now.getDate() &&
-        meetingDate.getMonth() === now.getMonth() &&
-        meetingDate.getFullYear() === now.getFullYear()
+        meetingDate.getDate() === today.getDate() &&
+        meetingDate.getMonth() === today.getMonth() &&
+        meetingDate.getFullYear() === today.getFullYear()
       );
     });
 
@@ -316,11 +324,12 @@ export class ProactiveMonitor {
     if (totalWorkload > 8) {
       suggestions.push({
         id: `workload-alert-${Date.now()}`,
-        type: "planning-alert",
+        type: "overcommitted",
         title: "Heavy Workload Detected",
         message: `You're overcommitted by ${(totalWorkload - 8).toFixed(1)} hours today. Consider optimizing your schedule.`,
         priority: "medium",
-        quickActions: [
+        feature: "ai-day-planner",
+        actions: [
           {
             id: "optimize-schedule",
             label: "Optimize Schedule",
@@ -334,7 +343,7 @@ export class ProactiveMonitor {
             variant: "secondary",
           },
         ],
-        createdAt: Date.now(),
+        timestamp: Date.now(),
       });
     }
 
@@ -352,10 +361,10 @@ export class ProactiveMonitor {
         const meeting1 = meetings[i];
         const meeting2 = meetings[j];
 
-        const start1 = new Date(meeting1.startTime);
-        const end1 = new Date(meeting1.endTime);
-        const start2 = new Date(meeting2.startTime);
-        const end2 = new Date(meeting2.endTime);
+        const start1 = new Date(meeting1.start).getTime();
+        const end1 = new Date(meeting1.end).getTime();
+        const start2 = new Date(meeting2.start).getTime();
+        const end2 = new Date(meeting2.end).getTime();
 
         // Check if meetings overlap
         if (start1 < end2 && start2 < end1) {
@@ -374,23 +383,27 @@ export class ProactiveMonitor {
   static startMonitoring(
     userId: string,
     onSuggestion: (suggestion: ProactiveSuggestion) => void,
-    intervalMs: number = 5 * 60 * 1000 // 5 minutes
+    intervalMs: number = 5 * 60 * 1000, // 5 minutes
+    activityData?: ActivityData
   ): () => void {
     console.log("[ProactiveMonitor] Starting monitoring for user:", userId);
 
     let isRunning = true;
+    const monitor = new ProactiveMonitor();
 
     const checkAndNotify = async () => {
       if (!isRunning) return;
 
       try {
-        const suggestions = await this.checkForSuggestions(userId);
+        if (activityData) {
+          const suggestions = await monitor.checkForSuggestions(userId, activityData);
 
-        // Notify each suggestion
-        suggestions.forEach((suggestion) => {
-          console.log("[ProactiveMonitor] New suggestion:", suggestion.title);
-          onSuggestion(suggestion);
-        });
+          // Notify each suggestion
+          suggestions.forEach((suggestion) => {
+            console.log("[ProactiveMonitor] New suggestion:", suggestion.title);
+            onSuggestion(suggestion);
+          });
+        }
       } catch (error) {
         console.error("[ProactiveMonitor] Error checking suggestions:", error);
       }

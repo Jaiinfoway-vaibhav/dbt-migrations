@@ -5,7 +5,7 @@ import logging
 from typing import List, Dict, Any, Optional
 from pathlib import Path
 
-from shared.mlflow_datasets import (
+from services.shared.mlflow_datasets import (
     format_dataset_for_mlflow,
     save_dataset_to_json,
     load_dataset_from_json,

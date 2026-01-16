@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 
+
 # Load .env file from project root
 env_path = Path(__file__).parent.parent.parent.parent / ".env"
 if env_path.exists():
@@ -140,6 +141,60 @@ After your initial greeting, proceed with normal conversation based on the user'
         else:
             system_prompt = base_system_prompt
 
+        # Inject citation/justification instructions if citations are enabled
+        enable_citations = metadata.get("enable_citations", False)
+        if enable_citations:
+            # Generate tailored citation instructions based on agent config
+            try:
+                from services.shared.citation_utils import generate_citation_instructions
+                citation_instruction = generate_citation_instructions(agent_config, available_tools=None)
+            except ImportError:
+                # Fallback to basic instructions if import fails
+                logger.warning("Could not import generate_citation_instructions, using basic citation instructions")
+                citation_instruction = """
+
+## CITATION AND JUSTIFICATION REQUIREMENTS
+
+IMPORTANT: You must provide detailed justifications for all tool calls and subagent calls you make. These justifications will be used to generate citations for your responses.
+
+### Justification Format:
+- Write justifications as **paragraph-style summaries** (NOT bullet points or numbered lists)
+- Each justification should be a cohesive narrative explaining:
+  * What tool or subagent you are calling
+  * Why you are calling it (the reasoning behind the decision)
+  * What information you expect to obtain from it
+  * How this information contributes to answering the user's question or completing the task
+
+### When to Provide Justifications:
+1. **For every tool call**: Include a justification field explaining your reasoning
+2. **For every subagent call**: Include a justification explaining why you're delegating to that subagent
+3. **For complex reasoning steps**: Provide justifications that explain your thought process
+
+### Justification Style Guidelines:
+- Write in **paragraph form** with complete sentences
+- Connect ideas smoothly - explain the flow of reasoning
+- Be specific about what you're trying to accomplish
+- Explain the relationship between tools/subagents and the user's request
+- Avoid bullet points, numbered lists, or fragmented sentences
+
+### Example of Good Justification (Paragraph Style):
+"I am calling the knowledge_search tool to find relevant information about the user's query. This tool will search through the available knowledge base to locate documents and data that relate to their question. I expect this search to return relevant excerpts and sources that I can then synthesize into a comprehensive answer. The results from this search will help me provide accurate, well-sourced information rather than relying solely on my training data."
+
+### Example of Bad Justification (Avoid This):
+"- Using knowledge_search
+- To find information
+- Will get sources
+- Then answer question"
+
+### Technical Implementation:
+When making tool calls or subagent calls, include a "justification" field (or "reason", "rationale", "explanation", or "purpose" field) with your paragraph-style explanation. This justification will be automatically extracted and used to generate citations for the user.
+
+Remember: Justifications should read like a natural explanation of your reasoning process, written as flowing paragraphs that tell the story of how you arrived at your decision to use a particular tool or subagent.
+"""
+            
+            system_prompt = system_prompt + citation_instruction
+            logger.info(f"✅ [create_agent] Citation/justification instructions injected into system prompt for agent {agent_id}")
+
         # 1. Create LLM model
         model = await self._create_llm_model(llm_config)
 
@@ -159,8 +214,8 @@ After your initial greeting, proceed with normal conversation based on the user'
             "llm_model": model,  # Store model for smart approval
         }
         
-        # 2. Build tools list (pass agent_id and HIL config for connection mapping and approval)
-        tools = await self._build_tools_list(tools_config, user_id, agent_id, hil_config)
+        # 2. Build tools list (pass agent_id, HIL config, and agent_config for followup tool)
+        tools = await self._build_tools_list(tools_config, user_id, agent_id, hil_config, agent_config)
 
         # 3. Setup middleware based on policy config
         middleware = []
@@ -231,10 +286,15 @@ After your initial greeting, proceed with normal conversation based on the user'
             else:
                 logger.warning(f"⚠️ HIL enabled but no critical_tools configured and no tool names found in custom rules")
 
-        # 4. Configure memory backend
+        # 4. Configure memory backend and store
         backend = None
+        store = None
         if enable_memory:
-            backend = await self._create_memory_backend(memory_backend_type, agent_id)
+            backend, store = await self._create_memory_backend_and_store(
+                memory_backend_type, 
+                agent_id,
+                agent_config.get("memory", {})
+            )
 
         # 5. Build sub-agents (if any) - pass agent_id for isolation and HIL config
         subagents = []
@@ -265,6 +325,9 @@ After your initial greeting, proceed with normal conversation based on the user'
 
         if backend:
             create_kwargs["backend"] = backend
+        
+        if store:
+            create_kwargs["store"] = store
 
         if subagents:
             # Validate subagents structure before passing to create_deep_agent
@@ -333,7 +396,6 @@ After your initial greeting, proceed with normal conversation based on the user'
         # Add checkpointer to create_kwargs if it exists (required for HIL resume)
         if checkpointer:
             create_kwargs["checkpointer"] = checkpointer
-            logger.info(f"✅ Added checkpointer to create_deep_agent kwargs for agent {agent_id}")
         else:
             logger.info(f"ℹ️ No checkpointer to add for agent {agent_id}")
 
@@ -353,8 +415,8 @@ After your initial greeting, proceed with normal conversation based on the user'
                     sys.path.insert(0, str(services_path))
                 
                 logger.info("📊 [MLflow] Importing MLflow modules...")
-                from shared.mlflow_config import init_mlflow, is_mlflow_enabled
-                from shared.mlflow_utils import log_agent_config
+                from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
+                from services.shared.mlflow_utils import log_agent_config
                 from opentelemetry import trace
                 logger.info("📊 [MLflow] Successfully imported MLflow modules")
                 
@@ -476,9 +538,20 @@ After your initial greeting, proceed with normal conversation based on the user'
         user_id: str,
         agent_id: str | None = None,
         hil_config: Optional[Dict[str, Any]] = None,
+        agent_config: Optional[Dict[str, Any]] = None,
     ) -> List[Any]:
         """Build list of tool functions for Deep Agent."""
         tools = []
+        
+        # Add followup generator tool for all dynamic agents
+        try:
+            from .tools.followup_generator_tool import create_followup_generator_tool
+            if agent_config:
+                followup_tool = create_followup_generator_tool(agent_config)
+                tools.append(followup_tool)
+                logger.info("✅ [Factory] Added followup_generator_tool to agent tools")
+        except Exception as e:
+            logger.warning(f"Failed to add followup generator tool: {e}")
 
         # Import MCP tools dynamically
         try:
@@ -677,6 +750,12 @@ After your initial greeting, proceed with normal conversation based on the user'
                     logger.info(f"   ✅ Added user_id: {user_id}")
                 
                 # Use a longer timeout for MCP calls (some operations like ClickUp can take 5-10 seconds)
+                import time
+                from shared.call_logger import CallLogger
+                
+                start_time = time.time()
+                error = None
+                
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     request_payload = {
                         "tool": tool_name,
@@ -694,15 +773,47 @@ After your initial greeting, proceed with normal conversation based on the user'
                     
                     logger.info(f"   📤 Sending to gateway: {request_payload}")
                     
-                    response = await client.post(
-                        f"{mcp_gateway_url}/api/mcp/call",
-                        json=request_payload,
-                    )
-                    response.raise_for_status()
-                    result = response.json()
-                    logger.info(f"   📥 Gateway response: {result}")
-                    logger.info(f"   📊 Response keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
-                    logger.info(f"   ✅ Success: {result.get('success') if isinstance(result, dict) else 'N/A'}")
+                    try:
+                        response = await client.post(
+                            f"{mcp_gateway_url}/api/mcp/call",
+                            json=request_payload,
+                        )
+                        response.raise_for_status()
+                        result = response.json()
+                        duration_ms = (time.time() - start_time) * 1000
+                        
+                        logger.info(f"   📥 Gateway response: {result}")
+                        logger.info(f"   📊 Response keys: {list(result.keys()) if isinstance(result, dict) else 'Not a dict'}")
+                        logger.info(f"   ✅ Success: {result.get('success') if isinstance(result, dict) else 'N/A'}")
+                        
+                        # Log the MCP call (this will be logged again in router, but that's OK for comprehensive coverage)
+                        CallLogger.log_mcp_call(
+                            server_name=server_name or "unknown",
+                            tool_name=tool_name,
+                            arguments=kwargs,
+                            result=result,
+                            duration_ms=duration_ms,
+                            session_id=None,  # Session ID not available here
+                            connection_id=connection_id,
+                            error=None,
+                        )
+                        
+                    except Exception as e:
+                        error = e
+                        duration_ms = (time.time() - start_time) * 1000
+                        
+                        # Log the failed call
+                        CallLogger.log_mcp_call(
+                            server_name=server_name or "unknown",
+                            tool_name=tool_name,
+                            arguments=kwargs,
+                            result=None,
+                            duration_ms=duration_ms,
+                            session_id=None,
+                            connection_id=connection_id,
+                            error=error,
+                        )
+                        raise
                     logger.info(f"   📦 Result type: {type(result.get('result')) if isinstance(result, dict) else 'N/A'}")
                     
                     # Check if the call was successful
@@ -1486,25 +1597,154 @@ After your initial greeting, proceed with normal conversation based on the user'
         """
         return tool_func
 
-    async def _create_memory_backend(self, backend_type: Optional[str], agent_id: str):
-        """Create memory backend for agent."""
+    async def _create_memory_backend_and_store(
+        self, 
+        backend_type: Optional[str], 
+        agent_id: str,
+        memory_config: Dict[str, Any]
+    ) -> tuple[Optional[Any], Optional[Any]]:
+        """
+        Create memory backend factory function and store for agent.
+        
+        Returns:
+            Tuple of (backend_factory_function, store_instance)
+            backend_factory_function: Function that takes runtime and returns CompositeBackend
+            store_instance: InMemoryStore or PostgresStore instance (or None)
+        """
         if not MIDDLEWARE_AVAILABLE:
-            return None
+            return None, None
 
         try:
-            if backend_type == "filesystem":
-                from deepagents.backends import FilesystemBackend
-                return FilesystemBackend
+            from deepagents.backends import StateBackend, FilesystemBackend, CompositeBackend, StoreBackend
+            
+            # Determine store type from config or environment
+            store_type = memory_config.get("store_type", os.getenv("LANGGRAPH_STORE_TYPE", "inmemory"))
+            
+            # Create store instance
+            store = None
+            if store_type == "postgres":
+                try:
+                    from langgraph.store.postgres import PostgresStore
+                    postgres_url = os.getenv("POSTGRES_STORE_URL") or os.getenv("DATABASE_URL")
+                    if postgres_url:
+                        # Fix postgres:// to postgresql:// for PostgresStore
+                        if postgres_url.startswith("postgres://"):
+                            postgres_url = postgres_url.replace("postgres://", "postgresql://", 1)
+                        
+                        store_ctx = PostgresStore.from_conn_string(postgres_url)
+                        store = store_ctx.__enter__()
+                        store.setup()  # Run migrations if needed
+                        logger.info(f"✅ PostgresStore initialized for agent {agent_id}")
+                    else:
+                        logger.warning(f"⚠️ PostgresStore requested but no DATABASE_URL found, falling back to InMemoryStore")
+                        store_type = "inmemory"
+                except ImportError:
+                    logger.warning(f"⚠️ PostgresStore not available, falling back to InMemoryStore")
+                    store_type = "inmemory"
+                except Exception as e:
+                    logger.error(f"❌ Failed to initialize PostgresStore: {e}, falling back to InMemoryStore")
+                    store_type = "inmemory"
+            
+            if store_type == "inmemory" or store is None:
+                try:
+                    from langgraph.store.memory import InMemoryStore
+                    store = InMemoryStore()
+                    logger.info(f"✅ InMemoryStore initialized for agent {agent_id} (development mode)")
+                except ImportError:
+                    logger.warning(f"⚠️ InMemoryStore not available")
+                    return None, None
+            
+            # Create backend factory function
+            # Pattern matches analytics_agent and compliance_agent implementations
+            if backend_type == "composite" or store is not None:
+                # Use CompositeBackend with StoreBackend for /memories/ if store is available
+                # Otherwise use FilesystemBackend for /memories/
+                project_root = Path(__file__).parent.parent.parent.parent.parent
+                memories_dir = project_root / "data" / "memories" / agent_id
+                memories_dir.mkdir(parents=True, exist_ok=True)
+                memories_absolute_path = str(memories_dir.absolute())
+                
+                def create_backend(runtime):
+                    """Backend factory function that takes runtime and returns CompositeBackend."""
+                    if store is not None:
+                        # Use StoreBackend for persistent /memories/ with LangGraph Store
+                        return CompositeBackend(
+                            default=StateBackend(runtime),
+                            routes={
+                                "/memories/": StoreBackend(runtime)
+                            }
+                        )
+                    else:
+                        # Fallback to FilesystemBackend if store not available
+                        return CompositeBackend(
+                            default=StateBackend(runtime),
+                            routes={
+                                "/memories/": FilesystemBackend(
+                                    root_dir=memories_absolute_path,
+                                    virtual_mode=True,
+                                ),
+                            }
+                        )
+                
+                backend = create_backend
+                logger.info(f"✅ CompositeBackend factory created for agent {agent_id}")
+                logger.info(f"   - Store type: {store_type}")
+                logger.info(f"   - /memories/ → {'StoreBackend (persistent)' if store else 'FilesystemBackend'}")
+                logger.info(f"   - Other paths → StateBackend (ephemeral)")
+                
+            elif backend_type == "filesystem":
+                # Simple FilesystemBackend (no composite routing)
+                project_root = Path(__file__).parent.parent.parent.parent.parent
+                memories_dir = project_root / "data" / "memories" / agent_id
+                memories_dir.mkdir(parents=True, exist_ok=True)
+                memories_absolute_path = str(memories_dir.absolute())
+                
+                def create_backend(runtime):
+                    return FilesystemBackend(
+                        root_dir=memories_absolute_path,
+                        virtual_mode=True,
+                    )
+                
+                backend = create_backend
+                logger.info(f"✅ FilesystemBackend factory created for agent {agent_id}")
+                
             elif backend_type == "state":
-                from deepagents.backends import StateBackend
-                return StateBackend
+                # Simple StateBackend (ephemeral only)
+                def create_backend(runtime):
+                    return StateBackend(runtime)
+                
+                backend = create_backend
+                logger.info(f"✅ StateBackend factory created for agent {agent_id} (ephemeral only)")
+                
             else:
-                # Default to FilesystemBackend
-                from deepagents.backends import FilesystemBackend
-                return FilesystemBackend
-        except ImportError:
-            logger.warning("Memory backends not available")
-            return None
+                # Default: CompositeBackend with FilesystemBackend
+                project_root = Path(__file__).parent.parent.parent.parent.parent
+                memories_dir = project_root / "data" / "memories" / agent_id
+                memories_dir.mkdir(parents=True, exist_ok=True)
+                memories_absolute_path = str(memories_dir.absolute())
+                
+                def create_backend(runtime):
+                    return CompositeBackend(
+                        default=StateBackend(runtime),
+                        routes={
+                            "/memories/": FilesystemBackend(
+                                root_dir=memories_absolute_path,
+                                virtual_mode=True,
+                            ),
+                        }
+                    )
+                
+                backend = create_backend
+                logger.info(f"✅ Default CompositeBackend factory created for agent {agent_id}")
+            
+            return backend, store
+            
+        except ImportError as e:
+            logger.warning(f"Memory backends not available: {e}")
+            return None, None
+        except Exception as e:
+            logger.error(f"Failed to create memory backend: {e}", exc_info=True)
+            return None, None
 
     async def _build_subagents(
         self,
@@ -1557,10 +1797,13 @@ After your initial greeting, proceed with normal conversation based on the user'
                 tools_config = [{"name": t, "type": "custom"} for t in tools_list]
             
             # Build tools for sub-agent (pass agent_id for isolation)
+            # Note: Subagents don't get followup tool (only main agent)
             subagent_tools = await self._build_tools_list(
                 tools_config,
                 user_id,
                 agent_id,  # Pass parent agent_id for connection mapping and KB isolation
+                hil_config,
+                agent_config=None,  # Subagents don't need followup tool
             )
 
             # Build interrupt_on mapping for this subagent

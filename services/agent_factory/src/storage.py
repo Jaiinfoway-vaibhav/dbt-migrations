@@ -351,9 +351,56 @@ async def list_user_agents(user_id: str) -> List[Dict[str, Any]]:
         logger.info(f"✅ [list_user_agents] Found {len(agents)} agents for user {user_id}")
         logger.info(f"📋 [list_user_agents] Agent IDs: {[a.get('agent_id') for a in agents]}")
         if agents:
-            logger.info(f"📄 [list_user_agents] First agent details: agent_id={agents[0].get('agent_id')}, name={agents[0].get('name')}, created_by={agents[0].get('created_by')}")
+            logger.info(
+                f"📄 [list_user_agents] First agent details: agent_id={agents[0].get('agent_id')}, name={agents[0].get('name')}, created_by={agents[0].get('created_by')}"
+            )
         else:
             logger.warning(f"⚠️ [list_user_agents] No agents found for user {user_id}")
+
+        # Store debug logs in MLflow for visibility in UI
+        try:
+            from services.shared.mlflow_config import is_mlflow_enabled
+            from services.shared.mlflow_utils import safe_log_text, sanitize_text_for_mlflow
+            import mlflow
+
+            if is_mlflow_enabled():
+                debug_payload = {
+                    "event": "list_user_agents",
+                    "user_id": user_id,
+                    "all_agents_sample": [
+                        (a.get("agent_id"), a.get("name"), a.get("created_by"), a.get("status"))
+                        for a in all_agents
+                    ],
+                    "user_created_agents": [
+                        (a.get("agent_id"), a.get("name"), a.get("status"))
+                        for a in user_created
+                    ],
+                    "simple_query_count": len(simple_test),
+                    "main_query_count": len(agents),
+                    "agent_ids": [a.get("agent_id") for a in agents],
+                    "first_agent": agents[0] if agents else None,
+                }
+                debug_json = json.dumps(debug_payload, indent=2, default=str, ensure_ascii=True)
+                with mlflow.start_run(run_name="list_user_agents_debug", nested=True):
+                    safe_log_text(mlflow, debug_json, "list_user_agents_debug.json")
+                    # MLflow tag limit is 5000 characters, trim if needed
+                    if len(debug_json) > 5000:
+                        # Reserve space for truncation message
+                        truncation_msg = f"\n\n... (truncated, original length: {len(debug_json)} chars)"
+                        max_content_length = 5000 - len(truncation_msg)
+                        tag_content = debug_json[:max_content_length] + truncation_msg
+                    else:
+                        tag_content = debug_json
+                    mlflow.set_tag("mlflow.note.content", tag_content)
+        except Exception as e:
+            try:
+                from services.shared.mlflow_utils import sanitize_text_for_mlflow
+                logger.warning(
+                    "Failed to log list_user_agents debug payload to MLflow: %s",
+                    sanitize_text_for_mlflow(str(e)),
+                )
+            except Exception:
+                logger.warning("Failed to log list_user_agents debug payload to MLflow: %s", str(e))
         return agents
     except Exception as e:
         logger.error(f"❌ [list_user_agents] Error executing main query: {e}", exc_info=True)

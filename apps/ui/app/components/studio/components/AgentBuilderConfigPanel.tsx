@@ -81,7 +81,7 @@ const AgentBuilderConfigPanel = forwardRef<any, AgentBuilderConfigPanelProps>(({
     const [inputPlaceholder, setInputPlaceholder] = useState("");
     const [conversationStarter, setConversationStarter] = useState("");
     const [llmProvider, setLlmProvider] = useState<"openrouter" | "openai" | "anthropic">("openrouter");
-    const [llmModel, setLlmModel] = useState("anthropic/claude-sonnet-4");
+    const [llmModel, setLlmModel] = useState("openai/gpt-4o");
     const [enableCitations, setEnableCitations] = useState(false);
     const [enableKnowledgeBase, setEnableKnowledgeBase] = useState(false);
     const [allowFileUploads, setAllowFileUploads] = useState(false);
@@ -234,7 +234,7 @@ const AgentBuilderConfigPanel = forwardRef<any, AgentBuilderConfigPanelProps>(({
     // Update model when provider changes
     useEffect(() => {
         const defaultModels: Record<"openrouter" | "openai" | "anthropic", string> = {
-            openrouter: "anthropic/claude-sonnet-4",
+            openrouter: "openai/gpt-4o",
             openai: "gpt-4o",
             anthropic: "claude-sonnet-4-20250514",
         };

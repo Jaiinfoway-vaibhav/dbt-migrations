@@ -6,6 +6,7 @@ import studioDocumentsReducer from './slices/studioDocumentsSlice';
 import studioAgentsReducer from './slices/studioAgentsSlice';
 import studioSessionReducer from './slices/studioSessionSlice';
 import studioToolsReducer from './slices/studioToolsSlice';
+import agentBuilderReducer from './slices/agentBuilderSlice';
 
 export const store = configureStore({
   reducer: {
@@ -16,6 +17,7 @@ export const store = configureStore({
     studioAgents: studioAgentsReducer,
     studioSession: studioSessionReducer,
     studioTools: studioToolsReducer,
+    agentBuilder: agentBuilderReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({
@@ -30,6 +32,8 @@ export const store = configureStore({
           'studioAgents/setChatMessages',
           'studioSession/addConversationMessage',
           'studioSession/setConversationMessages',
+          'agentBuilder/addMessage',
+          'agentBuilder/setMessages',
         ],
         // Ignore these field paths in all actions
         ignoredActionPaths: ['payload.user', 'payload.meta', 'payload.uploadedAt'],

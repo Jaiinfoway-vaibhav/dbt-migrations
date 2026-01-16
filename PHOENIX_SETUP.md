@@ -13,15 +13,25 @@ Phoenix tracing has been integrated into the IntelliBooksStudio codebase with au
    - `opentelemetry-api>=1.20.0`
    - `opentelemetry-sdk>=1.20.0`
    - `opentelemetry-exporter-otlp>=1.20.0`
+   - `opentelemetry-instrumentation-logging>=0.42b0` (for log storage)
 
 2. ✅ **Tracing Module Created** (`services/shared/tracing/phoenix_tracer.py`)
    - Phoenix initialization with auto-instrumentation
    - Graceful shutdown handling
    - Utility functions for custom spans (available for future use)
+   - **Logging integration** with OpenTelemetry Logs API
+   - Custom `PhoenixLoggingHandler` that sends logs to Phoenix
+   - Logs attached as events to traces for correlation
 
 3. ✅ **Service Integration**
-   - WebSocket service: Phoenix initialized in `lifespan()` function
-   - Agent Factory service: Phoenix initialized in `startup()` event
+   - WebSocket service: Phoenix tracing and logging initialized in `lifespan()` function
+   - Agent Factory service: Phoenix tracing and logging initialized in `startup()` event
+
+4. ✅ **Log Storage Integration**
+   - All application logs (info, debug, warning, error) stored in Phoenix
+   - Logs sent via OpenTelemetry Logs API to Phoenix OTLP endpoint
+   - Logs automatically attached as events to current traces for correlation
+   - Batch processing for optimal performance
 
 ## Environment Variables Required
 
@@ -33,6 +43,12 @@ PHOENIX_ENABLED=true
 PHOENIX_PROJECT_NAME=intellibooks-studio
 PHOENIX_ENDPOINT=https://phoenix.yourdomain.com  # Your custom hosted Phoenix server URL
 # For local development, use: http://localhost:6006
+
+# Phoenix Logging Configuration
+PHOENIX_LOGGING_ENABLED=true  # Enable/disable log storage in Phoenix (default: true)
+PHOENIX_LOG_LEVEL=INFO  # Minimum log level: DEBUG, INFO, WARNING, ERROR (default: INFO)
+PHOENIX_LOG_BATCH_SIZE=512  # Batch size for log export (default: 512)
+PHOENIX_LOG_EXPORT_TIMEOUT=30  # Export timeout in seconds (default: 30)
 ```
 
 ## Next Steps
@@ -54,6 +70,7 @@ PHOENIX_ENDPOINT=https://phoenix.yourdomain.com  # Your custom hosted Phoenix se
 4. **Test & Verify**
    - Run agent executions (both dynamic and manual agents)
    - Check Phoenix UI for traces
+   - Verify logs appear in Phoenix (as span events and/or separate log records)
    - Verify auto-instrumentation captures:
      - LLM calls (prompts/completions)
      - Tool invocations
@@ -61,6 +78,7 @@ PHOENIX_ENDPOINT=https://phoenix.yourdomain.com  # Your custom hosted Phoenix se
      - Sub-agent calls
      - MCP tool calls
      - RAG operations
+   - Check that logs are correlated with traces (logs appear as events in trace spans)
 
 ## What Gets Traced Automatically
 

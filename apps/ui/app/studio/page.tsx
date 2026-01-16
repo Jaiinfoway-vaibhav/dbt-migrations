@@ -27,11 +27,15 @@ import {
   selectSelectedAgentId,
   selectSuggestedTools,
   selectCurrentSessionId,
+  selectActiveSessionId,
   selectConversationMessages,
   selectIsLoadingConversation,
   selectUserConversationRole,
   selectPendingGeneration,
   selectIsInitialized,
+  selectActiveSessionGlobalChat,
+  selectShareToken,
+  selectIsSharedSession,
 } from "@/lib/store/selectors/studioSelectors";
 import {
   setMobileSidebar,
@@ -44,6 +48,7 @@ import {
 } from "@/lib/store/slices/studioLayoutSlice";
 import {
   openModal,
+  setArchitectureGraphData,
 } from "@/lib/store/slices/studioModalsSlice";
 import {
   setDocuments,
@@ -54,16 +59,36 @@ import {
   setConversationMessages,
   setUserConversationRole,
   setIsLoadingConversation,
+  setActiveSessionId,
+  setGlobalChatMessages,
+  addGlobalChatMessage,
+  removeSessionFromState,
+  setShareToken,
+  setIsSharedSession,
+  setShareTokenForSession,
 } from "@/lib/store/slices/studioSessionSlice";
 import {
   setSelectedTool,
   setSelectedTools,
   setSelectedSubagents,
-  setChatMessages,
+  setSelectedAgentId,
+  setChatMessages, // Deprecated: kept for backward compatibility
+  addChatMessageForAgent,
+  setChatMessagesForAgent,
+  loadChatMessagesForAgent,
   setIsProcessingChat,
   setSuggestedAgentConfig,
   setSuggestedTools,
 } from "@/lib/store/slices/studioAgentsSlice";
+import {
+  addMessage as addAgentBuilderMessage,
+  setIsProcessing as setAgentBuilderIsProcessing,
+  reset as resetAgentBuilder,
+} from "@/lib/store/slices/agentBuilderSlice";
+import {
+  selectAgentBuilderMessages,
+  selectAgentBuilderIsProcessing,
+} from "@/lib/store/selectors/agentBuilderSelectors";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import Sidebar from "@/components/studio/Sidebar";
@@ -85,6 +110,11 @@ import {
     listSessions,
     updateSessionTitle,
     fetchDocuments,
+    getGlobalChatMessages,
+    createNewSession,
+    deleteSession,
+    getPublicSession,
+    getSessionWithRole,
 } from "@/lib/api/sessions";
 // Document operations are now handled by useStudioDocuments hook
 import { getRAGStats, uploadAgentFile } from "@/lib/api/rag";
@@ -165,6 +195,14 @@ function KnowledgePageContent({
         }
     }, [dispatch, sidebarMode, isMobile]);
 
+    // Reset agent builder messages when entering create-agent mode
+    useEffect(() => {
+        if (sidebarMode === "create-agent") {
+            // Reset agent builder messages when entering create-agent mode
+            dispatch(resetAgentBuilder());
+        }
+    }, [sidebarMode, dispatch]);
+
     // Redux state - documents, agents, session
     const documents = useAppSelector(selectDocuments);
     const uploadProgress = useAppSelector(selectUploadProgress);
@@ -174,12 +212,15 @@ function KnowledgePageContent({
     const selectedSubagents = useAppSelector(selectSelectedSubagents);
     const chatMessages = useAppSelector(selectChatMessages);
     const isProcessingChat = useAppSelector(selectIsProcessingChat);
+    const agentBuilderMessages = useAppSelector(selectAgentBuilderMessages);
+    const isProcessingAgentBuilder = useAppSelector(selectAgentBuilderIsProcessing);
     const suggestedAgentConfig = useAppSelector(selectSuggestedAgentConfig);
     const selectedAgentId = useAppSelector(selectSelectedAgentId);
     const [agentFileUploadConfig, setAgentFileUploadConfig] = useState<{
         allowFileUpload: boolean;
         allowedFileTypes: string[];
     }>({ allowFileUpload: false, allowedFileTypes: [] });
+    const activeSessionId = useAppSelector((state) => state.studioSession.activeSessionId);
 
     // Fetch agent config when selectedAgentId changes
     useEffect(() => {
@@ -205,10 +246,427 @@ function KnowledgePageContent({
 
         fetchAgentConfig();
     }, [selectedAgentId, userId]);
+
+    // Session switching and new chat handlers
+    const globalChats = useAppSelector((state) => state.studioSession.globalChats);
+    const shareToken = useAppSelector(selectShareToken);
+    const isSharedSession = useAppSelector(selectIsSharedSession);
+    
+    // Check for shareToken in URL and load public session
+    useEffect(() => {
+        const loadSharedSession = async () => {
+            if (!userId) return;
+            
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlShareToken = urlParams.get('shareToken');
+            
+            if (urlShareToken && urlShareToken !== shareToken) {
+                try {
+                    console.log(`[Studio] 🔗 Loading shared session with token: ${urlShareToken}`);
+                    dispatch(setIsLoadingConversation(true));
+                    
+                    const session = await getPublicSession(urlShareToken, userId);
+                    
+                    // Set shared session state
+                    dispatch(setShareToken(urlShareToken));
+                    dispatch(setIsSharedSession(true));
+                    dispatch(setShareTokenForSession({ sessionId: session.session_id, token: urlShareToken }));
+                    dispatch(setCurrentSessionId(session.session_id));
+                    dispatch(setActiveSessionId(session.session_id));
+                    dispatch(setUserConversationRole(session.user_role || "viewer"));
+                    
+                    // Load all messages for the shared session (from all users)
+                    if (session.messages && session.messages.length > 0) {
+                        const reduxMessages = session.messages.map(msg => ({
+                            id: msg.message_id,
+                            role: msg.role as "user" | "assistant",
+                            content: msg.content,
+                            timestamp: msg.created_at || new Date().toISOString(),
+                            metadata: {
+                                ...(msg.metadata || {}),
+                                // Include user_id and requesting_user_id for attribution
+                                ...(msg.user_id ? { user_id: msg.user_id } : {}),
+                                ...(msg.metadata?.requesting_user_id ? { requesting_user_id: msg.metadata.requesting_user_id } : {}),
+                                sources: msg.sources,
+                                intent: msg.intent,
+                                rag_used: msg.rag_used,
+                                processing_time_ms: msg.processing_time_ms,
+                            },
+                        }));
+                        dispatch(setGlobalChatMessages({ sessionId: session.session_id, messages: reduxMessages }));
+                        console.log(`[Studio] ✅ Loaded ${reduxMessages.length} messages for shared session`);
+                    } else {
+                        dispatch(setGlobalChatMessages({ sessionId: session.session_id, messages: [] }));
+                    }
+                    
+                    // Update URL without shareToken (use sessionId instead)
+                    router.push(`/studio?sessionId=${session.session_id}`, { scroll: false });
+                } catch (error) {
+                    console.error(`[Studio] ❌ Failed to load shared session:`, error);
+                    alert("Failed to load shared session. It may not exist or is no longer public.");
+                    // Clear shareToken from URL
+                    router.push('/studio', { scroll: false });
+                } finally {
+                    dispatch(setIsLoadingConversation(false));
+                }
+            } else if (!urlShareToken && shareToken) {
+                // shareToken was removed from URL, clear shared session state
+                dispatch(setShareToken(null));
+                dispatch(setIsSharedSession(false));
+            }
+        };
+        
+        loadSharedSession();
+    }, [userId, router, dispatch, shareToken]);
+  
+    // Handle session switching (Redux-first approach)
+    const handleSessionSwitch = async (sessionId: string) => {
+        console.log(`[Studio] Switching to session: ${sessionId}`);
+        
+        // Check Redux store first
+        const existingMessages = globalChats[sessionId];
+        
+        if (existingMessages && existingMessages.length > 0) {
+            // Load from Redux cache
+            console.log(`[Studio] ✅ Loading ${existingMessages.length} messages from Redux cache`);
+            dispatch(setActiveSessionId(sessionId));
+            dispatch(setCurrentSessionId(sessionId));
+            dispatch(setSelectedAgentId(null)); // Reset to global chat
+            onSessionChange(sessionId);
+            router.push(`/studio?sessionId=${sessionId}`, { scroll: false });
+        } else {
+            // Fetch from backend
+            console.log(`[Studio] 📡 Fetching messages from backend for session: ${sessionId}`);
+            dispatch(setIsLoadingConversation(true));
+            dispatch(setActiveSessionId(sessionId));
+            dispatch(setCurrentSessionId(sessionId));
+            dispatch(setSelectedAgentId(null)); // Reset to global chat
+            
+            try {
+                const messages = await getGlobalChatMessages(sessionId, 100);
+                // Convert API messages to Redux format
+                const reduxMessages = messages.map(msg => ({
+                    id: msg.message_id,
+                    role: msg.role as "user" | "assistant",
+                    content: msg.content,
+                    timestamp: msg.created_at || new Date().toISOString(),
+                    metadata: {
+                        ...(msg.metadata || {}),
+                        // Preserve user attribution for shared sessions
+                        ...(msg.user_id ? { user_id: msg.user_id } : {}),
+                        ...(msg.metadata?.requesting_user_id ? { requesting_user_id: msg.metadata.requesting_user_id } : {}),
+                        sources: msg.sources,
+                        intent: msg.intent,
+                        rag_used: msg.rag_used,
+                        processing_time_ms: msg.processing_time_ms,
+                    },
+                }));
+                
+                // Store in Redux
+                dispatch(setGlobalChatMessages({ sessionId, messages: reduxMessages }));
+                console.log(`[Studio] ✅ Loaded and cached ${reduxMessages.length} messages for session ${sessionId}`);
+                
+                // Reconnect WebSocket and update URL
+                onSessionChange(sessionId);
+                router.push(`/studio?sessionId=${sessionId}`, { scroll: false });
+            } catch (error) {
+                console.error(`[Studio] ❌ Failed to load session messages:`, error);
+                alert("Failed to load session. Please try again.");
+            } finally {
+                dispatch(setIsLoadingConversation(false));
+            }
+        }
+    };
+
+    // Handle new chat creation
+    const handleNewChat = async () => {
+        console.log(`[Studio] 🆕 Creating new chat session`);
+        console.log(`[Studio] Current activeSessionId before new chat:`, activeSessionId);
+        console.log(`[Studio] Current globalChats keys:`, Object.keys(globalChats));
+        console.log(`[Studio] Current globalChats:`, globalChats);
+        
+        if (!userId) {
+            alert("Please sign in to create a new chat");
+            return;
+        }
+        
+        try {
+            // Backend creates new session and generates session_id
+            const newSession = await createNewSession(userId, "New Notebook");
+            const newSessionId = newSession.session_id;
+            
+            console.log(`[Studio] ✅ Created new session: ${newSessionId}`);
+            console.log(`[Studio] 📝 Setting activeSessionId to: ${newSessionId}`);
+            console.log(`[Studio] 📝 Setting currentSessionId to: ${newSessionId}`);
+            console.log(`[Studio] 📝 Clearing selectedAgentId (setting to null)`);
+            console.log(`[Studio] 📝 Initializing globalChats[${newSessionId}] = []`);
+            
+            // Switch to new session
+            dispatch(setActiveSessionId(newSessionId));
+            dispatch(setCurrentSessionId(newSessionId));
+            dispatch(setSelectedAgentId(null)); // Reset to global chat
+            dispatch(setGlobalChatMessages({ sessionId: newSessionId, messages: [] })); // Empty array for new session
+            
+            console.log(`[Studio] ✅ Redux actions dispatched`);
+            console.log(`[Studio] 📡 Calling onSessionChange with: ${newSessionId}`);
+            
+            // Reconnect WebSocket and update URL
+            onSessionChange(newSessionId);
+            router.push(`/studio?sessionId=${newSessionId}`, { scroll: false });
+            
+            console.log(`[Studio] ✅ New chat session setup complete`);
+        } catch (error) {
+            console.error(`[Studio] ❌ Failed to create new session:`, error);
+            alert("Failed to create new chat. Please try again.");
+        }
+    };
+
+    // Handle session deletion
+    const handleSessionDelete = async (sessionId: string) => {
+        if (!userId) {
+            throw new Error("Please sign in to delete sessions");
+        }
+
+        const wasActiveSession = sessionId === activeSessionId || sessionId === currentSessionId;
+        
+        try {
+            // Delete from backend (cascades to messages and documents)
+            await deleteSession(sessionId, userId);
+            
+            // Remove from Redux state
+            dispatch(removeSessionFromState(sessionId));
+            
+            // If deleted session was active, switch to another session
+            if (wasActiveSession) {
+                // Get remaining sessions
+                const remainingSessions = await listSessions(userId);
+                const otherSessions = remainingSessions.sessions.filter(s => s.session_id !== sessionId);
+                
+                if (otherSessions.length > 0) {
+                    // Switch to the latest session
+                    const latestSession = otherSessions[0]; // Sessions are sorted by last_message_at DESC
+                    await handleSessionSwitch(latestSession.session_id);
+                } else {
+                    // No sessions left, create a new one
+                    await handleNewChat();
+                }
+            }
+        } catch (error) {
+            console.error(`[Studio] ❌ Failed to delete session:`, error);
+            throw error; // Re-throw to let SessionManagementPanel handle the error display
+        }
+    };
+
+    // Load agent-specific messages when agent is selected
+    useEffect(() => {
+        const loadAgentMessages = async () => {
+            if (!currentSessionId) return;
+            
+            try {
+                const { getSessionMessagesForAgent } = await import('@/lib/api/sessions');
+                const messages = await getSessionMessagesForAgent(
+                    currentSessionId,
+                    selectedAgentId,
+                    100 // Load up to 100 messages
+                );
+                
+                // Convert API messages to ChatMessage format
+                const chatMessages = messages.map((msg) => {
+                    // Safely convert timestamp to ISO string, handling all edge cases
+                    let timestamp: string;
+                    const created_at = msg.created_at as any;
+                    if (created_at && typeof created_at === 'string' && created_at.trim() !== '') {
+                        // Valid string - try to parse and convert to ISO
+                        const date = new Date(created_at);
+                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                    } else if (created_at && typeof created_at === 'number') {
+                        // Number - convert to ISO
+                        const date = new Date(created_at);
+                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                    } else if (created_at && created_at instanceof Date) {
+                        // Date object - convert to ISO
+                        timestamp = isNaN(created_at.getTime()) ? new Date().toISOString() : created_at.toISOString();
+                    } else {
+                        // null, undefined, object, or invalid - use current time
+                        timestamp = new Date().toISOString();
+                    }
+                    
+                    return {
+                        id: msg.message_id,
+                        role: msg.role as "user" | "assistant",
+                        content: msg.content,
+                        timestamp,
+                        // Include sources if available
+                        ...(msg.sources && { sources: msg.sources }),
+                    };
+                });
+                
+                dispatch(loadChatMessagesForAgent({ 
+                    agentId: selectedAgentId, 
+                    messages: chatMessages 
+                }));
+                
+                console.log(
+                    `[Studio] Loaded ${chatMessages.length} messages for agent ${selectedAgentId || 'none'} ` +
+                    `in session ${currentSessionId}`
+                );
+            } catch (error) {
+                console.error('Failed to load agent messages:', error);
+                // Don't throw - just log the error, messages might not exist yet
+            }
+        };
+        
+        loadAgentMessages();
+    }, [selectedAgentId, currentSessionId, dispatch]);
+
+    // Sync WebSocket messages to Redux in real-time
+    // Use a ref to track processed message IDs per agent to avoid reprocessing
+    const processedMessageIdsRef = useRef<Map<string, Set<string>>>(new Map()); // Map<agentKey, Set<messageIds>>
+    const lastMessagesLengthRef = useRef<number>(0);
+    
+    // Reset processed messages when agent changes
+    useEffect(() => {
+        const agentKey = selectedAgentId || 'none';
+        // Clear processed messages for the previous agent (but keep others for when switching back)
+        // Actually, we'll track per agent, so no need to clear
+    }, [selectedAgentId]);
+    
+    useEffect(() => {
+        if (!wsContext?.messages) return;
+        
+        const currentMessagesLength = wsContext.messages.length;
+        // Only process if there are new messages
+        if (currentMessagesLength <= lastMessagesLengthRef.current) {
+            return;
+        }
+        
+        lastMessagesLengthRef.current = currentMessagesLength;
+        const agentKey = selectedAgentId || 'none';
+        
+        // Get or create processed set for this agent
+        if (!processedMessageIdsRef.current.has(agentKey)) {
+            processedMessageIdsRef.current.set(agentKey, new Set());
+        }
+        const processedSet = processedMessageIdsRef.current.get(agentKey)!;
+        
+        // Process new WebSocket messages and add them to Redux
+        wsContext.messages.forEach((wsMsg) => {
+            // Skip if already processed for this agent
+            if (processedSet.has(wsMsg.id)) return;
+            
+            // Extract agent_id from WebSocket message metadata
+            const wsAgentId = wsMsg.metadata?.agent_id || null;
+            
+            // Determine if this message should be added to Redux
+            let shouldAdd = false;
+            
+            if (agentKey === 'none') {
+                // No agent selected - add messages from default chat agent or no agent
+                shouldAdd = !wsAgentId || wsAgentId === 'chat-agent' || wsAgentId === 'none';
+            } else {
+                // Agent selected - only add messages for that agent
+                shouldAdd = wsAgentId === agentKey;
+            }
+            
+            if (!shouldAdd) {
+                processedSet.add(wsMsg.id); // Mark as processed even if skipped
+                return;
+            }
+            
+            // Check if message already exists in Redux (use current selector value)
+            const currentReduxMessages = chatMessages;
+            const existingMsgIndex = currentReduxMessages.findIndex(msg => msg.id === wsMsg.id);
+            
+            // Convert WebSocket message to ChatMessage format
+            // Note: ChatMessage type in Redux doesn't support metadata, but we'll store it anyway
+            // The merged messages in the UI will have the full structure with metadata
+            const chatMessage: any = {
+                id: wsMsg.id,
+                role: (wsMsg.role === "system" ? "assistant" : (wsMsg.role === "user" || wsMsg.role === "assistant" ? wsMsg.role : "assistant")) as "user" | "assistant",
+                content: wsMsg.content,
+                timestamp: wsMsg.timestamp 
+                    ? (typeof wsMsg.timestamp === 'string' 
+                        ? wsMsg.timestamp
+                        : (wsMsg.timestamp as any) instanceof Date
+                        ? (wsMsg.timestamp as Date).toISOString()
+                        : new Date(wsMsg.timestamp as string | number).toISOString())
+                    : new Date().toISOString(),
+                sources: Array.isArray(wsMsg.metadata?.sources)
+                    ? (wsMsg.metadata!.sources as Array<{
+                        id: string;
+                        content_preview: string;
+                        score: number;
+                        metadata: Record<string, unknown>;
+                    }>)
+                    : [],
+                // Include metadata (especially suggested_followups) for display
+                // This will be preserved when messages are merged in the UI
+                metadata: wsMsg.metadata || {},
+            };
+            
+            if (agentKey === 'none' && activeSessionId) {
+                // Global chat: Add to global chat Redux slice for active session
+                const currentGlobalMessages = globalChats[activeSessionId] || [];
+                const globalMsgIndex = currentGlobalMessages.findIndex(msg => msg.id === wsMsg.id);
+                
+                if (globalMsgIndex >= 0) {
+                    // Message exists - update it
+                    const updatedMessages = [...currentGlobalMessages];
+                    updatedMessages[globalMsgIndex] = {
+                        ...updatedMessages[globalMsgIndex],
+                        ...chatMessage,
+                        metadata: {
+                            ...(updatedMessages[globalMsgIndex].metadata || {}),
+                            ...(wsMsg.metadata || {}),
+                        },
+                    };
+                    dispatch(setGlobalChatMessages({ sessionId: activeSessionId, messages: updatedMessages }));
+                    console.log(`[Studio] ✅ Updated existing global chat message in Redux for session ${activeSessionId}`);
+                } else {
+                    // New message - add to global chat
+                    dispatch(addGlobalChatMessage({ sessionId: activeSessionId, message: chatMessage }));
+                    console.log(`[Studio] ✅ Added new WebSocket message to global chat Redux for session ${activeSessionId}`);
+                }
+            } else if (selectedAgentId) {
+                // Agent-specific chat: Add to agent-specific Redux slice
+                if (existingMsgIndex >= 0) {
+                    // Message exists - update it with WebSocket metadata (for real-time updates like followups)
+                    const updatedMessages = [...currentReduxMessages];
+                    updatedMessages[existingMsgIndex] = {
+                        ...updatedMessages[existingMsgIndex],
+                        ...chatMessage,
+                        // Merge metadata, with WebSocket metadata taking precedence
+                        metadata: {
+                            ...(updatedMessages[existingMsgIndex].metadata || {}),
+                            ...(wsMsg.metadata || {}),
+                        },
+                    };
+                    dispatch(setChatMessagesForAgent({ 
+                        agentId: selectedAgentId, 
+                        messages: updatedMessages 
+                    }));
+                    console.log(`[Studio] ✅ Updated existing message in Redux with WebSocket metadata (followups, etc.) for agent ${agentKey}`);
+                } else {
+                    // New message - add it
+                    dispatch(addChatMessageForAgent({ 
+                        agentId: selectedAgentId, 
+                        message: chatMessage 
+                    }));
+                    console.log(`[Studio] ✅ Added new WebSocket message to Redux for agent ${agentKey}: ${wsMsg.content.substring(0, 50)}...`);
+                }
+            }
+            
+            // Mark as processed for this agent
+            processedSet.add(wsMsg.id);
+        });
+    }, [wsContext?.messages?.length, selectedAgentId, chatMessages, dispatch, activeSessionId, globalChats]); // Include activeSessionId and globalChats for global chat updates
     const suggestedTools = useAppSelector(selectSuggestedTools);
     const conversationMessages = useAppSelector(selectConversationMessages);
+    const activeSessionGlobalChat = useAppSelector(selectActiveSessionGlobalChat);
     const isLoadingConversation = useAppSelector(selectIsLoadingConversation);
     const userConversationRole = useAppSelector(selectUserConversationRole);
+    const shareTokenFromState = useAppSelector(selectShareToken);
+    const isSharedFromState = useAppSelector(selectIsSharedSession);
     const pendingGeneration = useAppSelector(selectPendingGeneration);
 
     // Meeting recording state - managed at page level so it persists when modal closes
@@ -483,13 +941,7 @@ function KnowledgePageContent({
         }
     }, [dispatch, sidebarMode, isStudioCollapsed, studioWidth, containerRef]);
 
-    // NOTE: startResizingSidebar and startResizingStudio are now provided by useStudioLayout hook
-    // The duplicate definitions below have been removed.
 
-    // OLD HANDLER CODE REMOVED - All handlers are now in hooks:
-    // - handleFileUpload, handleTextUpload, handleDeleteDocument, handleClearAll, handleClearKnowledgeBase from useStudioDocuments
-    // - handleAgentSelect, handleAgentEdit, handleAgentDelete from useStudioAgents
-    // - startResizingSidebar, startResizingStudio from useStudioLayout
 
     // Check if we have sources
     const hasSources = documents.length > 0;
@@ -603,29 +1055,8 @@ function KnowledgePageContent({
                             console.log(`[Studio] Access check response status: ${accessCheck.status}`);
 
                             if (accessCheck.ok) {
-                                const conversationData = await accessCheck.json();
-                                console.log(`[Studio] ✅ Access verified, conversation data:`, {
-                                    id: conversationData.id,
-                                    title: conversationData.title,
-                                    messageCount: conversationData.messages?.length || 0
-                                });
-
-                                // Clear previous conversation messages and state
-                                dispatch(setConversationMessages([]));
-                                dispatch(setUserConversationRole(null));
-                                dispatch(setIsLoadingConversation(true));
-                                
-                                // Set the new conversation ID - this will trigger loadConversation useEffect
-                                console.log(`[Studio] Setting currentSessionId to: ${conversationId}`);
-                                dispatch(setCurrentSessionId(conversationId));
-                                
-                                // Call onSessionChange to ensure WebSocket connects
-                                console.log(`[Studio] Calling onSessionChange with: ${conversationId}`);
-                                onSessionChange(conversationId);
-
-                                // Update URL without reload to reflect the conversation
-                                router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
-
+                                // Use handleSessionSwitch for Redux-first loading
+                                await handleSessionSwitch(conversationId);
                                 console.log(`[Studio] ✅ Conversation switch initiated for: ${conversationId}`);
                             } else {
                                 const errorText = await accessCheck.text();
@@ -711,26 +1142,49 @@ function KnowledgePageContent({
                                     suggestedTools={suggestedTools}
                                     selectedSubagents={selectedSubagents}
                                     onSubagentsChange={setSelectedSubagents}
-                                    chatMessages={chatMessages}
+                                    chatMessages={sidebarMode === "create-agent" ? agentBuilderMessages : chatMessages}
                                     onSendChatMessage={async (message: string) => {
-                                        // Add user message
+                                        const isAgentBuilder = sidebarMode === "create-agent";
+                                        
+                                        // Add user message using appropriate action based on mode
                                         const userMessage = {
                                             id: Date.now().toString(),
                                             role: "user" as const,
                                             content: message,
                                             timestamp: new Date().toISOString(),
                                         };
-                                        dispatch(setChatMessages([...chatMessages, userMessage]));
-                                        dispatch(setIsProcessingChat(true));
+                                        
+                                        if (isAgentBuilder) {
+                                            // Use agent builder slice for create-agent mode (ephemeral, not saved to DB)
+                                            dispatch(addAgentBuilderMessage(userMessage));
+                                            dispatch(setAgentBuilderIsProcessing(true));
+                                        } else {
+                                            // Use global chat slice for other modes (persistent, saved to DB)
+                                            dispatch(addChatMessageForAgent({ 
+                                                agentId: null,
+                                                message: userMessage 
+                                            }));
+                                            dispatch(setIsProcessingChat(true));
+                                        }
                                         
                                         try {
                                             // Call backend API to get suggestions
-                                            // Backend will fetch conversation history from DB using session_id
                                             const { suggestTools } = await import('@/lib/api/agent_factory');
+                                            
+                                            // For agent builder mode, send conversation history from local Redux
+                                            // since messages aren't persisted to database
+                                            const conversationHistory = isAgentBuilder 
+                                                ? agentBuilderMessages.map(m => ({
+                                                    role: m.role,
+                                                    content: m.content,
+                                                  }))
+                                                : undefined;
+                                            
                                             const response = await suggestTools(
                                                 {
                                                     description: message,
-                                                    session_id: currentSessionId || undefined,
+                                                    session_id: isAgentBuilder ? undefined : (currentSessionId || undefined),
+                                                    conversation_history: conversationHistory,
                                                 },
                                                 userId || "user-123"
                                             );
@@ -771,8 +1225,16 @@ function KnowledgePageContent({
                                                 };
                                                 
                                                 // Update chat messages: include user message + clarification message
-                                                dispatch(setChatMessages([...chatMessages, userMessage, clarificationMessage]));
-                                                dispatch(setIsProcessingChat(false));
+                                                if (isAgentBuilder) {
+                                                    dispatch(addAgentBuilderMessage(clarificationMessage));
+                                                    dispatch(setAgentBuilderIsProcessing(false));
+                                                } else {
+                                                    dispatch(addChatMessageForAgent({ 
+                                                        agentId: null, 
+                                                        message: clarificationMessage
+                                                    }));
+                                                    dispatch(setIsProcessingChat(false));
+                                                }
                                                 return; // Exit early, don't process tools
                                             }
 
@@ -892,8 +1354,16 @@ function KnowledgePageContent({
                                                 timestamp: new Date().toISOString(),
                                                 suggestedTools: suggestedToolsList,
                                             };
-                                            // Include the user message we just added
-                                            dispatch(setChatMessages([...chatMessages, userMessage, assistantMessage]));
+                                            
+                                            // Include assistant message using appropriate action based on mode
+                                            if (isAgentBuilder) {
+                                                dispatch(addAgentBuilderMessage(assistantMessage));
+                                            } else {
+                                                dispatch(addChatMessageForAgent({ 
+                                                    agentId: null, 
+                                                    message: assistantMessage
+                                                }));
+                                            }
                                         } catch (error) {
                                             console.error("Failed to get suggestions:", error);
                                             const errorMessage = {
@@ -902,17 +1372,30 @@ function KnowledgePageContent({
                                                 content: "Sorry, I couldn't generate suggestions. Please try again.",
                                                 timestamp: new Date().toISOString(),
                                             };
-                                            // Include the user message we just added
-                                            dispatch(setChatMessages([...chatMessages, userMessage, errorMessage]));
+                                            
+                                            // Include error message using appropriate action based on mode
+                                            if (isAgentBuilder) {
+                                                dispatch(addAgentBuilderMessage(errorMessage));
+                                            } else {
+                                                dispatch(addChatMessageForAgent({ 
+                                                    agentId: null, 
+                                                    message: errorMessage
+                                                }));
+                                            }
                                         } finally {
-                                            dispatch(setIsProcessingChat(false));
+                                            if (isAgentBuilder) {
+                                                dispatch(setAgentBuilderIsProcessing(false));
+                                            } else {
+                                                dispatch(setIsProcessingChat(false));
+                                            }
                                         }
                                     }}
-                                    isProcessingChat={isProcessingChat}
+                                    isProcessingChat={sidebarMode === "create-agent" ? isProcessingAgentBuilder : isProcessingChat}
                                     onConversationSelect={async (sessionId: string) => {
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (userId) {
                                             try {
+                                                // Verify access first
                                                 const accessCheckHeaders: Record<string, string> = {};
                                                 if (userId) {
                                                     accessCheckHeaders["X-User-Id"] = userId;
@@ -921,12 +1404,8 @@ function KnowledgePageContent({
                                                     headers: accessCheckHeaders
                                                 });
                                                 if (accessCheck.ok) {
-                                                    dispatch(setConversationMessages([]));
-                                                    dispatch(setUserConversationRole(null));
-                                                    dispatch(setIsLoadingConversation(true));
-                                                    dispatch(setCurrentSessionId(sessionId));
-                                                    onSessionChange(sessionId);
-                                                    router.push(`/studio?sessionId=${sessionId}`, { scroll: false });
+                                                    // Use handleSessionSwitch for Redux-first loading
+                                                    await handleSessionSwitch(sessionId);
                                                 } else {
                                                     alert("You don't have access to this session.");
                                                 }
@@ -936,6 +1415,7 @@ function KnowledgePageContent({
                                             }
                                         }
                                     }}
+                                    onNewChat={handleNewChat}
                                 />
                             </div>
                         </motion.div>
@@ -1066,89 +1546,17 @@ function KnowledgePageContent({
                                             allowFileUpload={agentFileUploadConfig.allowFileUpload}
                                             allowedFileTypes={agentFileUploadConfig.allowedFileTypes}
                                             onFileSelect={handleAgentFileUpload}
-                                            messages={
-                                            // ALWAYS use conversationMessages (loaded from database) for ALL session types
-                                            // Merge with WebSocket messages for real-time updates
-                                            (() => {
-                                                const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId || "");
-                                                const wsMessages = wsContext?.messages || [];
-                                                console.log(`[ChatPanel messages] currentSessionId=${currentSessionId}, isUUID=${isUUID}, conversationMessages.length=${conversationMessages.length}, wsMessages.length=${wsMessages.length}, isLoadingConversation=${isLoadingConversation}`);
-                                                
-                                                // Use Map-based deduplication to ensure DB messages (source of truth) take precedence
-                                                // This prevents message jumping when messages exist in both DB and WebSocket
-                                                const messageMap = new Map<string, typeof conversationMessages[0]>();
-                                                
-                                                // First, add all database messages (source of truth - these have correct timestamps from DB)
-                                                conversationMessages.forEach((msg) => {
-                                                    messageMap.set(msg.id, msg);
-                                                });
-                                                
-                                                console.log(`[ChatPanel messages] Starting with ${conversationMessages.length} conversation messages from database`);
-                                                
-                                                // Then, add WebSocket messages that don't exist in database (real-time updates)
-                                                // Only add if message doesn't already exist in map (DB messages take precedence)
-                                                wsMessages.forEach((wsMsg) => {
-                                                    // Only add if message ID doesn't exist in map
-                                                    // Database messages are the source of truth, so don't overwrite them
-                                                    if (!messageMap.has(wsMsg.id)) {
-                                                        // Filter out system messages or convert to assistant
-                                                        const role = wsMsg.role === "system" ? "assistant" : (wsMsg.role === "user" || wsMsg.role === "assistant" ? wsMsg.role : "assistant");
-                                                        messageMap.set(wsMsg.id, {
-                                                            id: wsMsg.id,
-                                                            role: role as "user" | "assistant",
-                                                            content: wsMsg.content,
-                                                            timestamp: wsMsg.timestamp 
-                                                                ? (typeof wsMsg.timestamp === 'string' 
-                                                                    ? wsMsg.timestamp 
-                                                                    : new Date(wsMsg.timestamp).toISOString())
-                                                                : new Date().toISOString(),
-                                                            metadata: {
-                                                                ...(wsMsg.metadata || {}),
-                                                                // Preserve user_id to identify who sent the message
-                                                                userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId,
-                                                                // Include sources in metadata if present
-                                                                sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg.metadata?.sources : [],
-                                                            }
-                                                        });
-                                                        console.log(`[ChatPanel messages] Added WebSocket message from ${wsMsg.role}: ${wsMsg.content.substring(0, 50)}...`);
-                                                    }
-                                                });
-                                                
-                                                // Convert map to array
-                                                const merged = Array.from(messageMap.values());
-                                                
-                                                // Sort by timestamp to maintain chronological order
-                                                // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
-                                                merged.sort((a, b) => {
-                                                    // Primary: Timestamp (chronological order)
-                                                    const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
-                                                    
-                                                    // If timestamps differ significantly (>1ms), use timestamp
-                                                    if (Math.abs(timeDiff) > 1) {
-                                                        return timeDiff;
-                                                    }
-                                                    
-                                                    // Secondary: Role (user before assistant) for logical conversation flow
-                                                    if (a.role === "user" && b.role === "assistant") return -1;
-                                                    if (a.role === "assistant" && b.role === "user") return 1;
-                                                    
-                                                    // Tertiary: Message ID (lexicographic) for stable ordering when timestamps/roles are identical
-                                                    // This ensures consistent ordering when multiple users send messages simultaneously
-                                                    if (a.id && b.id) {
-                                                        return a.id.localeCompare(b.id);
-                                                    }
-                                                    
-                                                    // Fallback to timestamp if IDs are missing
-                                                    return timeDiff;
-                                                });
-                                                console.log(`[ChatPanel messages] ✅ Returning ${merged.length} merged messages (${conversationMessages.length} from DB + ${merged.length - conversationMessages.length} from WebSocket)`);
-                                                // ALWAYS return the merged array (even if empty) - this ensures messages from database are displayed
-                                                return merged;
-                                            })()
-                                        }
+                                            isStudio={true}
+                                            userId={userId || undefined}
+                                            onSessionSelect={handleSessionSwitch}
+                                            onNewSession={handleNewChat}
+                                            onSessionDelete={handleSessionDelete}
+                                            isShared={isSharedFromState || !!shareTokenFromState}
+                                            shareToken={shareTokenFromState || undefined}
+                                            userRole={userConversationRole || undefined}
+                                            currentUserId={userId || undefined}
                                             readOnly={(() => {
                                                 const readOnlyValue = userConversationRole === "viewer";
-                                                console.log(`[ChatPanel readOnly] userConversationRole=${userConversationRole}, readOnly=${readOnlyValue}`);
                                                 return readOnlyValue;
                                             })()}
                                             aiContext={aiContext}
@@ -1287,15 +1695,31 @@ function KnowledgePageContent({
                                 const formattedMessages = (data.messages || []).map((msg: any) => {
                                     const metadata = msg.metadata || {};
                                     const feedback = metadata.feedback || {};
+                                    
+                                    // Safely convert timestamp to ISO string, handling all edge cases
+                                    let timestamp: string;
+                                    const created_at = msg.created_at as any;
+                                    if (created_at && typeof created_at === 'string' && created_at.trim() !== '') {
+                                        // Valid string - try to parse and convert to ISO
+                                        const date = new Date(created_at);
+                                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                                    } else if (created_at && typeof created_at === 'number') {
+                                        // Number - convert to ISO
+                                        const date = new Date(created_at);
+                                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                                    } else if (created_at && created_at instanceof Date) {
+                                        // Date object - convert to ISO
+                                        timestamp = isNaN(created_at.getTime()) ? new Date().toISOString() : created_at.toISOString();
+                                    } else {
+                                        // null, undefined, object, or invalid - use current time
+                                        timestamp = new Date().toISOString();
+                                    }
+                                    
                                     return {
                                         id: msg.id || msg.message_id,
                                         role: msg.role,
                                         content: msg.content,
-                                        timestamp: msg.created_at 
-                                            ? (typeof msg.created_at === 'string' 
-                                                ? msg.created_at 
-                                                : new Date(msg.created_at).toISOString())
-                                            : new Date().toISOString(),
+                                        timestamp,
                                         sources: [],
                                         metadata: metadata,
                                         feedback: feedback
@@ -1338,12 +1762,26 @@ function KnowledgePageContent({
             {/* Mind Map History Panel (slides in from right) */}
             {showMindMapHistory && (
                 <MindMapHistoryPanel
-                    sessionId={currentSessionId || undefined}
+                    userId={userId || undefined}
                     onClose={closeMindMapHistory}
                     onViewSnapshot={(snapshot) => {
                         console.log("[Studio] Viewing snapshot:", snapshot.snapshot_id);
-                        // TODO: Load the snapshot into ArchitectureView
-                        // You can dispatch an action to open the Architecture modal with this snapshot
+                        // Transform snapshot graph_data to ArchitectureView format
+                        const graphData = {
+                            success: true,
+                            nodes: snapshot.graph_data?.nodes || [],
+                            edges: snapshot.graph_data?.edges || [],
+                            metadata: snapshot.graph_data?.metadata || {},
+                            statistics: {
+                                tree_size: snapshot.nodes_count || 0,
+                                total_edges: snapshot.edges_count || 0,
+                                entities: snapshot.entities_count || 0,
+                                relationships: snapshot.relationships_count || 0,
+                            },
+                            source: snapshot.graph_data?.metadata?.source || "neo4j",
+                        };
+                        dispatch(setArchitectureGraphData(graphData));
+                        dispatch(openModal('showArchitecture'));
                         closeMindMapHistory();
                     }}
                 />

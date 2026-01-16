@@ -87,7 +87,7 @@ export function ChatContainer({
       // Sort by timestamp to ensure chronological order
       // This is critical because WebSocket messages might arrive out of order
       merged.sort((a, b) => {
-        const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+        const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
         // If timestamps are identical (within 1ms), maintain logical order: user before assistant
         if (Math.abs(timeDiff) < 1) {
           if (a.role === "user" && b.role === "assistant") return -1;
@@ -100,7 +100,7 @@ export function ChatContainer({
       console.log(`[ChatContainer] Message order (first 5):`, merged.slice(0, 5).map(m => ({
         id: m.id.substring(0, 8),
         role: m.role,
-        timestamp: m.timestamp.toISOString(),
+        timestamp: typeof m.timestamp === 'string' ? m.timestamp : new Date(m.timestamp).toISOString(),
         content: m.content.substring(0, 30)
       })));
       

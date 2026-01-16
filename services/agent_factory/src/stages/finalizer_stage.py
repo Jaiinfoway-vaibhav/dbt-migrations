@@ -61,14 +61,54 @@ async def finalizer_stage(state: PlanState) -> PlanState:
             justification=sa.get("justification", ""),
         ))
 
-    # Generate system prompt
-    system_prompt = f"""You are {agent_name}. {agent_description}
-
-Your primary responsibilities:
-{chr(10).join(f"- {op}" for op in planning_output.get('primary_operations', []))}
-
-Use your available tools effectively to help users accomplish their tasks.
-"""
+    # Generate comprehensive system prompt using the system prompt generator
+    from ..system_prompt_generator import generate_system_prompt
+    
+    # Get available tools from state for tool descriptions
+    available_tools = state.get("available_tools", [])
+    
+    # Convert tools to dict format for system prompt generator
+    tools_dict = []
+    for tool in tools:
+        tools_dict.append({
+            "name": tool.name,
+            "description": tool.description,
+            "type": tool.type,
+            "server": tool.server,
+        })
+    
+    # Convert subagents to dict format
+    subagents_dict = []
+    for sa in sub_agents:
+        subagents_dict.append({
+            "name": sa.name,
+            "description": sa.description,
+            "system_prompt": sa.system_prompt,
+            "tools": sa.tools,
+        })
+    
+        # Configure HIL
+    critical_tools = []
+    if needs_hil:
+        # Mark communication and write tools as critical
+        for tool in tools:
+            tool_name_lower = tool.name.lower()
+            if any(word in tool_name_lower for word in ["send", "email", "delete", "update", "execute", "process"]):
+                critical_tools.append(tool.name)
+    
+    # Generate comprehensive system prompt
+    system_prompt = generate_system_prompt(
+        agent_name=agent_name,
+        agent_description=agent_description,
+        domain=planning_output.get("domain", "general"),
+        primary_operations=planning_output.get("primary_operations", []),
+        workflow_steps=planning_output.get("workflow_steps", []),
+        tools=tools_dict,
+        sub_agents=subagents_dict if subagents_dict else None,
+        needs_hil=needs_hil,
+        critical_tools=critical_tools,
+        available_tools=available_tools,
+    )
 
     # Determine capabilities (simple heuristic based on operations)
     capabilities = [AgentCapability.READ, AgentCapability.ANALYZE]
@@ -89,14 +129,7 @@ Use your available tools effectively to help users accomplish their tasks.
     else:
         trust_level = TrustLevel.BASIC
 
-    # Configure HIL
-    critical_tools = []
-    if needs_hil:
-        # Mark communication and write tools as critical
-        for tool in tools:
-            tool_name_lower = tool.name.lower()
-            if any(word in tool_name_lower for word in ["send", "email", "delete", "update", "execute", "process"]):
-                critical_tools.append(tool.name)
+
 
     logger.info(f"[FinalizerStage] Capabilities: {[c.value for c in capabilities]}")
     logger.info(f"[FinalizerStage] Trust level: {trust_level.value}")

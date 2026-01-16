@@ -1,5 +1,7 @@
 import { FC, useState, useEffect, useRef } from "react";
 import { X, Globe, Copy, Check, Loader2, Link as LinkIcon, Users, Trash2, Shield, UserPlus, Search } from "lucide-react";
+import { useAppSelector } from "@/lib/store/hooks";
+import { selectUserConversationRole } from "@/lib/store/selectors/studioSelectors";
 import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 
 interface User {
@@ -38,6 +40,11 @@ const ShareModal: FC<ShareModalProps> = ({
     const [loading, setLoading] = useState(false);
     const [copied, setCopied] = useState(false);
     const [error, setError] = useState("");
+
+    // Get user role from Redux
+    const userRole = useAppSelector(selectUserConversationRole);
+    const isOwner = userRole === "owner";
+    const canManageCollaborators = isOwner; // Only owners can manage collaborators
 
     // Collaborators state
     const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -308,7 +315,20 @@ const ShareModal: FC<ShareModalProps> = ({
 
                 {/* Header */}
                 <div className="p-3 md:p-4 border-b border-gray-100 flex items-center justify-between shrink-0">
-                    <h2 className="text-base md:text-lg font-semibold text-gray-900">Share Conversation</h2>
+                    <div className="flex items-center gap-2">
+                        <h2 className="text-base md:text-lg font-semibold text-gray-900">Share Conversation</h2>
+                        {userRole && (
+                            <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                                userRole === "owner" 
+                                    ? "bg-purple-100 text-purple-700" 
+                                    : userRole === "editor"
+                                    ? "bg-blue-100 text-blue-700"
+                                    : "bg-gray-100 text-gray-700"
+                            }`}>
+                                {userRole === "owner" ? "Owner" : userRole === "editor" ? "Collaborator" : "Viewer"}
+                            </span>
+                        )}
+                    </div>
                     <button onClick={onClose} className="p-1 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation">
                         <X size={20} />
                     </button>
@@ -379,7 +399,12 @@ const ShareModal: FC<ShareModalProps> = ({
                         </div>
 
                         {/* Add Collaborator */}
-                        <div className="flex flex-col gap-2 relative">
+                        {!canManageCollaborators && (
+                            <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-xs text-yellow-700">
+                                Only owners can manage collaborators
+                            </div>
+                        )}
+                        <div className={`flex flex-col gap-2 relative ${!canManageCollaborators ? 'opacity-50' : ''}`}>
                             <div className="flex gap-2">
                                 <div className="flex-1 relative">
                                     <div className="relative">
@@ -447,7 +472,7 @@ const ShareModal: FC<ShareModalProps> = ({
                                 </select>
                                 <button
                                     onClick={handleAddCollaborator}
-                                    disabled={inviteLoading || !newCollaboratorId.trim()}
+                                    disabled={inviteLoading || !newCollaboratorId.trim() || !canManageCollaborators}
                                     className="p-2 md:p-2.5 bg-black text-white rounded-lg md:rounded-xl hover:bg-gray-800 transition-colors disabled:opacity-50 touch-manipulation shrink-0"
                                 >
                                     {inviteLoading ? <Loader2 size={16} className="md:w-[18px] md:h-[18px] animate-spin" /> : <UserPlus size={16} className="md:w-[18px] md:h-[18px]" />}
@@ -481,13 +506,15 @@ const ShareModal: FC<ShareModalProps> = ({
                                                 </div>
                                             </div>
                                         </div>
-                                        <button
-                                            onClick={() => handleRemoveCollaborator(collab.user_id)}
-                                            className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all touch-manipulation shrink-0"
-                                            title="Remove access"
-                                        >
-                                            <Trash2 size={14} />
-                                        </button>
+                                        {canManageCollaborators && (
+                                            <button
+                                                onClick={() => handleRemoveCollaborator(collab.user_id)}
+                                                className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all touch-manipulation shrink-0"
+                                                title="Remove access"
+                                            >
+                                                <Trash2 size={14} />
+                                            </button>
+                                        )}
                                     </div>
                                 ))
                             )}

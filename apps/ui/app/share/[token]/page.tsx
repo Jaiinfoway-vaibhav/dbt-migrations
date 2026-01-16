@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useParams } from "next/navigation";
+import { useUser } from "@clerk/nextjs";
 import ChatPanel from "../../components/studio/ChatPanel";
 import { Loader2 } from "lucide-react";
 import { Message } from "../../lib/chat/types";
@@ -37,12 +38,14 @@ interface PublicConversation {
 export default function PublicChatPage() {
     const params = useParams();
     const token = params.token as string;
+    const { user } = useUser();
 
     const [conversation, setConversation] = useState<PublicConversation | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [wsMessages, setWsMessages] = useState<Message[]>([]);
     const [wsConnected, setWsConnected] = useState(false);
+    const [userRole, setUserRole] = useState<"owner" | "editor" | "viewer" | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const reconnectAttemptsRef = useRef(0);
@@ -215,7 +218,15 @@ export default function PublicChatPage() {
         const fetchChat = async () => {
             try {
                 const apiUrl = getApiUrl();
-                const res = await fetch(`${apiUrl}/api/sessions/public/${token}`);
+                const headers: Record<string, string> = {
+                    "Content-Type": "application/json",
+                };
+                // Include user_id if authenticated (for collaborator access)
+                if (user?.id) {
+                    headers["X-User-Id"] = user.id;
+                }
+                
+                const res = await fetch(`${apiUrl}/api/sessions/public/${token}`, { headers });
                 if (!res.ok) {
                     const errorText = await res.text();
                     console.error(`[PublicShare] Failed to fetch session: ${res.status} - ${errorText}`);
@@ -224,6 +235,14 @@ export default function PublicChatPage() {
                 const data = await res.json();
                 console.log(`[PublicShare] Loaded session:`, data);
                 setConversation(data);
+                
+                // Set user role from response (defaults to "viewer" for public access)
+                if (data.user_role) {
+                    setUserRole(data.user_role);
+                    console.log(`[PublicShare] User role: ${data.user_role}`);
+                } else {
+                    setUserRole("viewer"); // Default for public access
+                }
 
                 // Connect to WebSocket for real-time updates
                 if (data.session_id) {
@@ -480,17 +499,23 @@ export default function PublicChatPage() {
                         </div>
                         <div>
                             <h1 className="font-semibold text-gray-900 line-clamp-1">{conversation.title || "Shared Conversation"}</h1>
-                            <p className="text-xs text-gray-500">Public Link View</p>
+                            <p className="text-xs text-gray-500">
+                                {userRole === "viewer" 
+                                    ? "Public Link View (Read Only)" 
+                                    : userRole === "editor"
+                                    ? "Collaborator Access"
+                                    : "Public Link View"}
+                            </p>
                         </div>
                     </div>
                 </div>
 
-                {/* Chat Panel - Read Only */}
+                {/* Chat Panel - Read Only for viewers, editable for collaborators */}
                 <ChatPanel
                     key={`public-chat-${conversation.session_id}-${formattedMessages.length}`} // Force re-render when messages change
                     hasSources={true} // Always show content
                     messages={formattedMessages}
-                    readOnly={true} // Read-only for public share
+                    readOnly={userRole === "viewer"} // Read-only for viewers, editable for editors/owners
                     useWebSocket={false} // Don't use WebSocket context, we handle it manually
                     sessionId={conversation.session_id}
                     isConnected={wsConnected} // Pass our WebSocket connection status

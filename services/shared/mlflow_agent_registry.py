@@ -20,7 +20,7 @@ class AgentModelRegistry:
             return True
 
         try:
-            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
             init_mlflow()
             self._initialized = is_mlflow_enabled()
             return self._initialized
@@ -54,7 +54,7 @@ class AgentModelRegistry:
 
         try:
             import mlflow
-            from shared.mlflow_config import get_mlflow_client
+            from services.shared.mlflow_config import get_mlflow_client
 
             mlflow_client = get_mlflow_client()
             if not mlflow_client:
@@ -132,7 +132,7 @@ class AgentModelRegistry:
 
         try:
             import mlflow
-            from shared.mlflow_config import get_mlflow_client
+            from services.shared.mlflow_config import get_mlflow_client
 
             mlflow_client = get_mlflow_client()
             if not mlflow_client:
@@ -190,7 +190,7 @@ class AgentModelRegistry:
             return False
 
         try:
-            from shared.mlflow_config import get_mlflow_client
+            from services.shared.mlflow_config import get_mlflow_client
 
             mlflow_client = get_mlflow_client()
             if not mlflow_client:
@@ -226,7 +226,7 @@ class AgentModelRegistry:
             return []
 
         try:
-            from shared.mlflow_config import get_mlflow_client
+            from services.shared.mlflow_config import get_mlflow_client
 
             mlflow_client = get_mlflow_client()
             if not mlflow_client:
