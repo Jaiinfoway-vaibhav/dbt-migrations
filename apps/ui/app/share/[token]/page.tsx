@@ -14,10 +14,14 @@ const getApiUrl = () => {
 };
 
 // Get WebSocket URL from environment
-const getWebSocketUrl = (sessionId: string) => {
-    // For public share, we don't need user_id in the URL - backend will check is_public flag
+const getWebSocketUrl = (sessionId: string, userId?: string) => {
+    // For public share, we can include user_id for message attribution (anonymous or real)
     const baseUrl = WEBSOCKET_URL.replace(/\/$/, ''); // Remove trailing slash if present
-    return `${baseUrl}/ws/chat/${sessionId}`;
+    const url = `${baseUrl}/ws/chat/${sessionId}`;
+    if (userId) {
+        return `${url}?user_id=${userId}`;
+    }
+    return url;
 };
 
 interface PublicConversation {
@@ -46,20 +50,41 @@ export default function PublicChatPage() {
     const [wsMessages, setWsMessages] = useState<Message[]>([]);
     const [wsConnected, setWsConnected] = useState(false);
     const [userRole, setUserRole] = useState<"owner" | "editor" | "viewer" | null>(null);
+    const [anonymousUserId, setAnonymousUserId] = useState<string | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const reconnectAttemptsRef = useRef(0);
     const maxReconnectAttempts = 5;
+    
+    // Generate anonymous user_id for anonymous users
+    useEffect(() => {
+        if (!user?.id && token) {
+            // Generate or retrieve anonymous user_id from localStorage
+            const storageKey = `anonymous_user_${token}`;
+            let anonId = localStorage.getItem(storageKey);
+            if (!anonId) {
+                anonId = `anonymous_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+                localStorage.setItem(storageKey, anonId);
+            }
+            setAnonymousUserId(anonId);
+            console.log(`[PublicShare] Generated anonymous user_id for token: ${anonId}`);
+        } else {
+            setAnonymousUserId(null);
+        }
+    }, [user?.id, token]);
+    
+    // Use effectiveUserId: real userId if authenticated, otherwise anonymousUserId
+    const effectiveUserId = user?.id || anonymousUserId || undefined;
 
     // Connect to WebSocket for real-time updates
-    const connectWebSocket = useCallback((sessionId: string) => {
+    const connectWebSocket = useCallback((sessionId: string, userId?: string) => {
         if (wsRef.current?.readyState === WebSocket.OPEN) {
             return; // Already connected
         }
 
         try {
-            const wsUrl = getWebSocketUrl(sessionId);
-            console.log(`[PublicShare] Connecting to WebSocket: ${wsUrl}`);
+            const wsUrl = getWebSocketUrl(sessionId, userId);
+            console.log(`[PublicShare] Connecting to WebSocket: ${wsUrl}${userId ? ` (user: ${userId})` : ' (anonymous)'}`);
             const ws = new WebSocket(wsUrl);
             wsRef.current = ws;
 
@@ -221,9 +246,9 @@ export default function PublicChatPage() {
                 const headers: Record<string, string> = {
                     "Content-Type": "application/json",
                 };
-                // Include user_id if authenticated (for collaborator access)
-                if (user?.id) {
-                    headers["X-User-Id"] = user.id;
+                // Include user_id if available (authenticated or anonymous) for collaborator access
+                if (effectiveUserId) {
+                    headers["X-User-Id"] = effectiveUserId;
                 }
                 
                 const res = await fetch(`${apiUrl}/api/sessions/public/${token}`, { headers });
@@ -234,7 +259,15 @@ export default function PublicChatPage() {
                 }
                 const data = await res.json();
                 console.log(`[PublicShare] Loaded session:`, data);
-                setConversation(data);
+                console.log(`[PublicShare] Messages in response:`, data.messages?.length || 0, data.messages);
+                
+                // Ensure messages array exists
+                const conversationData = {
+                    ...data,
+                    messages: data.messages || []
+                };
+                setConversation(conversationData);
+                console.log(`[PublicShare] Set conversation state with ${conversationData.messages.length} messages`);
                 
                 // Set user role from response (defaults to "viewer" for public access)
                 if (data.user_role) {
@@ -246,7 +279,7 @@ export default function PublicChatPage() {
 
                 // Connect to WebSocket for real-time updates
                 if (data.session_id) {
-                    connectWebSocket(data.session_id);
+                    connectWebSocket(data.session_id, effectiveUserId);
                 }
             } catch (err) {
                 console.error(`[PublicShare] Error loading session:`, err);
@@ -268,25 +301,41 @@ export default function PublicChatPage() {
                 wsRef.current = null;
             }
         };
-    }, [token, connectWebSocket]);
+    }, [token, connectWebSocket, effectiveUserId]);
 
     // Transform initial messages from API - MUST be called before any early returns (Rules of Hooks)
     const initialMessages: Message[] = useMemo(() => {
         if (!conversation || !conversation.messages) {
+            console.log(`[PublicShare] ⚠️ No conversation or messages:`, { 
+                hasConversation: !!conversation, 
+                hasMessages: !!conversation?.messages,
+                messagesLength: conversation?.messages?.length 
+            });
             return [];
         }
-        return conversation.messages.map(msg => {
+        console.log(`[PublicShare] 🔄 Transforming ${conversation.messages.length} messages from API`);
+        const transformed = conversation.messages.map((msg, index) => {
             const metadata = msg.metadata || {};
             const sources = Array.isArray(metadata.sources) ? metadata.sources : [];
-            return {
-                id: msg.message_id || msg.id,
+            const messageId = msg.message_id || msg.id;
+            const result = {
+                id: messageId,
                 role: msg.role,
                 content: msg.content,
                 timestamp: new Date(msg.created_at),
                 sources: sources,
                 metadata: metadata
             };
+            console.log(`[PublicShare] Transformed message ${index + 1}:`, {
+                id: result.id,
+                role: result.role,
+                contentPreview: result.content.substring(0, 30),
+                timestamp: result.timestamp.toISOString()
+            });
+            return result;
         });
+        console.log(`[PublicShare] ✅ Transformed ${transformed.length} messages`);
+        return transformed;
     }, [conversation?.messages]);
 
     // Merge initial messages with WebSocket messages - MUST be called before any early returns (Rules of Hooks)

@@ -150,6 +150,28 @@ function KnowledgePageContent({
     const userId = useAppSelector(selectUserId);
     const isSignedIn = useAppSelector(selectIsSignedIn);
     const isLoaded = useAppSelector(selectIsLoaded);
+    
+    // Generate anonymous user_id for anonymous users accessing via shareToken
+    const [anonymousUserId, setAnonymousUserId] = useState<string | null>(null);
+    const shareTokenFromRedux = useAppSelector(selectShareToken);
+    useEffect(() => {
+        if (shareTokenFromRedux && !userId) {
+            // Generate or retrieve anonymous user_id from localStorage
+            const storageKey = `anonymous_user_${shareToken}`;
+            let anonId = localStorage.getItem(storageKey);
+            if (!anonId) {
+                anonId = `anonymous_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+                localStorage.setItem(storageKey, anonId);
+            }
+            setAnonymousUserId(anonId);
+            console.log(`[Studio] Generated anonymous user_id for shareToken: ${anonId}`);
+        } else {
+            setAnonymousUserId(null);
+        }
+    }, [userId, shareTokenFromRedux]);
+    
+    // Use effectiveUserId: real userId if signed in, otherwise anonymousUserId for shared sessions
+    const effectiveUserId = userId || anonymousUserId || undefined;
     const router = useRouter();
     const { data: mcpServers = [] } = useMCPServers();
     const { data: nangoConnections = [] } = useNangoConnections();
@@ -255,17 +277,17 @@ function KnowledgePageContent({
     // Check for shareToken in URL and load public session
     useEffect(() => {
         const loadSharedSession = async () => {
-            if (!userId) return;
-            
             const urlParams = new URLSearchParams(window.location.search);
             const urlShareToken = urlParams.get('shareToken');
             
+            // Allow loading shared session even without userId (anonymous access)
             if (urlShareToken && urlShareToken !== shareToken) {
                 try {
-                    console.log(`[Studio] 🔗 Loading shared session with token: ${urlShareToken}`);
+                    console.log(`[Studio] 🔗 Loading shared session with token: ${urlShareToken}${userId ? ` (user: ${userId})` : ' (anonymous)'}`);
                     dispatch(setIsLoadingConversation(true));
                     
-                    const session = await getPublicSession(urlShareToken, userId);
+                    // Pass userId if available, otherwise undefined (for anonymous access)
+                    const session = await getPublicSession(urlShareToken, userId || undefined);
                     
                     // Set shared session state
                     dispatch(setShareToken(urlShareToken));
@@ -1554,7 +1576,7 @@ function KnowledgePageContent({
                                             isShared={isSharedFromState || !!shareTokenFromState}
                                             shareToken={shareTokenFromState || undefined}
                                             userRole={userConversationRole || undefined}
-                                            currentUserId={userId || undefined}
+                                            currentUserId={effectiveUserId}
                                             readOnly={(() => {
                                                 const readOnlyValue = userConversationRole === "viewer";
                                                 return readOnlyValue;
@@ -1802,19 +1824,59 @@ export default function KnowledgePage() {
     const isInitialized = useAppSelector(selectIsInitialized);
     const router = useRouter();
 
-    // Initialize session using hook
+    // Check for shareToken first (before any redirects)
+    const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    const urlShareToken = urlParams?.get('shareToken') || null;
+    const hasShareToken = !!urlShareToken;
+    
+    // Initialize session using hook (only for signed-in users)
     useStudioSessionInit(userId || null, isLoaded, isSignedIn);
     
-
-    // Redirect if not signed in
+    // Generate anonymous user_id for anonymous users accessing via shareToken
+    const [anonymousUserId, setAnonymousUserId] = useState<string | null>(null);
     useEffect(() => {
-        if (isLoaded && !isSignedIn) {
-            router.push("/sign-in");
+        if (urlShareToken && !userId) {
+            // Generate or retrieve anonymous user_id from localStorage
+            const storageKey = `anonymous_user_${urlShareToken}`;
+            let anonId = localStorage.getItem(storageKey);
+            if (!anonId) {
+                anonId = `anonymous_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+                localStorage.setItem(storageKey, anonId);
+            }
+            setAnonymousUserId(anonId);
+            console.log(`[Studio] Generated anonymous user_id for shareToken: ${anonId}`);
+        } else {
+            setAnonymousUserId(null);
         }
-    }, [isLoaded, isSignedIn, router]);
+    }, [userId, urlShareToken]);
+    
+    // Use effectiveUserId: real userId if signed in, otherwise anonymousUserId for shared sessions
+    const effectiveUserId = userId || anonymousUserId || undefined;
 
-    // Show loading until we have a session ID
-    if (!currentSessionId || !isInitialized) {
+    // Redirect if not signed in (unless accessing via shareToken)
+    useEffect(() => {
+        // Double-check shareToken from URL in case state hasn't updated
+        const currentUrlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const currentShareToken = currentUrlParams?.get('shareToken');
+        const hasToken = hasShareToken || !!currentShareToken;
+        
+        if (isLoaded && !isSignedIn && !hasToken) {
+            console.log('[Studio] Redirecting to sign-in (no shareToken found)');
+            router.push("/sign-in");
+        } else if (isLoaded && !isSignedIn && hasToken) {
+            console.log('[Studio] Allowing anonymous access with shareToken');
+        }
+    }, [isLoaded, isSignedIn, hasShareToken, router]);
+
+    // Check if there's a shareToken in URL (for anonymous access) - used for rendering logic
+    const hasShareTokenInUrl = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('shareToken') !== null;
+    
+    // For anonymous users with shareToken, allow rendering even without initialization
+    // The KnowledgePageContent will load the shared session and set the sessionId
+    // For regular users, wait for initialization
+    const shouldWaitForInit = !hasShareTokenInUrl && (!currentSessionId || !isInitialized);
+    
+    if (shouldWaitForInit) {
         return (
             <div className="min-h-screen flex items-center justify-center bg-gray-50">
                 <div className="animate-pulse">Loading...</div>
@@ -1822,10 +1884,14 @@ export default function KnowledgePage() {
         );
     }
 
+    // For shareToken access, use currentSessionId (will be set when shared session loads)
+    // For regular access, use currentSessionId
+    const effectiveSessionId = currentSessionId;
+
     return (
-        <WebSocketProvider sessionId={currentSessionId} userId={userId || undefined}>
+        <WebSocketProvider sessionId={effectiveSessionId} userId={effectiveUserId}>
             <KnowledgePageContent
-                currentSessionId={currentSessionId}
+                currentSessionId={effectiveSessionId}
                 onSessionChange={(id) => dispatch(setCurrentSessionId(id))}
             />
         </WebSocketProvider>

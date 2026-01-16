@@ -482,12 +482,22 @@ export const MessageList: FC<MessageListProps> = ({
 
     // Get user display name helper (simplified - can be enhanced with user service lookup)
     const getUserDisplayName = (userId: string): string => {
+        // Check if it's an anonymous user
+        if (userId.startsWith("anonymous_") || userId === "anonymous") {
+            return `Anonymous User ${userId.substring(userId.length - 6)}`;
+        }
         // Extract name from user_id if it's an email
         if (userId.includes("@")) {
             return userId.split("@")[0];
         }
-        // Otherwise use first part of user_id
-        return userId.split("_").pop() || userId.substring(0, 8);
+        // For user_ prefixed IDs, show as "User [name]"
+        if (userId.startsWith("user_")) {
+            const namePart = userId.replace("user_", "");
+            return namePart ? `User ${namePart}` : "Anonymous User";
+        }
+        // Otherwise use first part of user_id or show as Anonymous
+        const namePart = userId.split("_").pop() || userId.substring(0, 8);
+        return namePart || "Anonymous User";
     };
 
     return (
