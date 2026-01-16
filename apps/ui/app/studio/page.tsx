@@ -884,15 +884,20 @@ function KnowledgePageContent({
     const handleQuery = (query: string) => {
         if (!query.trim()) return;
 
-        console.log(`[Studio] Sending query from mind map: "${query.trim()}"`);
+        console.log(`[Studio] 🔍 Sending query: "${query.trim()}"`);
+        console.log(`[Studio] 🔌 WebSocket connected:`, wsContext?.isConnected);
+        console.log(`[Studio] 📋 Session ID:`, currentSessionId);
+        console.log(`[Studio] 👤 User ID:`, userId);
+        console.log(`[Studio] 🌐 WebSocket URL:`, wsContext ? 'initialized' : 'NOT initialized');
 
         // Use WebSocket's sendMessage - it goes through smart handler
         // which auto-detects intent (general_chat vs knowledge_query)
-        if (wsContext.isConnected && currentSessionId) {
+        if (wsContext?.isConnected && currentSessionId) {
+            console.log(`[Studio] ✅ Sending via WebSocket to session ${currentSessionId}`);
             wsContext.sendMessage(query.trim(), currentSessionId);
-            console.log(`[Studio] Query sent via WebSocket to session ${currentSessionId}`);
         } else {
-            console.warn("WebSocket not connected, cannot send query");
+            console.error(`[Studio] ❌ Cannot send - WS connected: ${wsContext?.isConnected}, Session: ${currentSessionId}`);
+            console.error(`[Studio] 🔴 WebSocket context:`, wsContext);
             alert("Chat is not connected. Please refresh the page.");
         }
     };
@@ -1065,15 +1070,8 @@ function KnowledgePageContent({
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
-                    chunkCount: meetingRecordingHook.chunkCount,
-                    chunksProcessed: meetingRecordingHook.chunksProcessed,
-                    chunksPending: meetingRecordingHook.chunksPending,
-                    liveTranscript: meetingRecordingHook.liveTranscript,
-                    error: meetingRecordingHook.error,
                     sessionId: meetingRecordingHook.sessionId,
-                    startRecording: meetingRecordingHook.startRecording,
                     stopRecording: meetingRecordingHook.stopRecording,
-                    cancelRecording: meetingRecordingHook.cancelRecording,
                     formatDuration: meetingRecordingHook.formatDuration,
                 }}
                 onMobileSidebarToggle={() => dispatch(setMobileSidebar(!showMobileSidebar))}
@@ -1663,6 +1661,8 @@ function KnowledgePageContent({
                                 // Send a contextual query to chat about the clicked node
                                 const rootContext = nodeData?.rootLabel || 'the knowledge base';
                                 const query = `Discuss what these sources say about ${nodeLabel}, in the larger context of ${rootContext}.`;
+                                console.log('[Studio] Mind map node clicked:', nodeLabel, 'Query:', query);
+                                console.log('[Studio] WebSocket connected:', wsContext?.isConnected, 'Session ID:', currentSessionId);
                                 handleQuery(query);
                             }}
                             sidebarMode={sidebarMode}
@@ -1702,7 +1702,7 @@ function KnowledgePageContent({
             </main>
 
             {/* Modals */}
-            <ModalsContainer 
+            <ModalsContainer
                 onQuery={handleQuery}
                 currentSessionId={currentSessionId}
                 currentUserId={userId || undefined}

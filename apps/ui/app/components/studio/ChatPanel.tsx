@@ -336,11 +336,19 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
         }
     }, []);
 
-    // Handle suggestion click
+    // Handle suggestion click - send the message directly instead of just filling the input
     const handleSuggestionClick = useCallback((suggestion: string) => {
-        setInput(suggestion);
-        inputRef.current?.focus();
-    }, []);
+        const trimmed = suggestion.trim();
+        if (!trimmed) return;
+
+        if (shouldUseWebSocket && wsContext) {
+            wsContext.sendMessage(trimmed, effectiveSessionId || undefined, selectedAgentId ? { agent_id: selectedAgentId } : undefined);
+            setInput("");
+        } else if (onSendMessage) {
+            onSendMessage(trimmed);
+            setInput("");
+        }
+    }, [shouldUseWebSocket, wsContext, effectiveSessionId, selectedAgentId, onSendMessage]);
 
     const showEmptyState = messages.length === 0;
     const isConnected = shouldUseWebSocket 

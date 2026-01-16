@@ -278,9 +278,9 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
             nodesByLevel[level].push(node);
         });
 
-        // Calculate positions based on level
-        const xSpacing = 220;
-        const ySpacing = 80;
+        // Calculate positions based on level - increased spacing for better visibility
+        const xSpacing = 350;
+        const ySpacing = 120;
 
         Object.entries(nodesByLevel).forEach(([levelStr, levelNodes]) => {
             const level = parseInt(levelStr);
@@ -402,16 +402,6 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                         </h2>
                         <div className="flex items-center gap-3 text-[10px] text-gray-400 font-medium">
                             <span>Based on {sourceCount} source{sourceCount !== 1 ? 's' : ''}</span>
-                            {graphData?.statistics && (
-                                <>
-                                    <span className="text-gray-300">•</span>
-                                    <span className="text-purple-500">{graphData.statistics.tree_size} nodes</span>
-                                    <span className="text-gray-300">•</span>
-                                    <span className="text-blue-500">{graphData.statistics.total_edges} edges</span>
-                                    <span className="text-gray-300">•</span>
-                                    <span className="text-green-500">{graphData.statistics.tree_height} levels</span>
-                                </>
-                            )}
                         </div>
                     </div>
                     <div className="flex items-center gap-1">

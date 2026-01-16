@@ -14,11 +14,9 @@ import {
 
 const navItems = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, path: "/dashboard" },
+  { id: "knowledge", label: "Studio", icon: BookOpen, path: "/studio" },
   { id: "agents", label: "Agents", icon: Bot, path: "/agents" },
   { id: "workflows", label: "Workflows", icon: Workflow, path: "/workflows" },
-  { id: "audio", label: "Audio Processing", icon: FileText, path: "/audio" },
-  { id: "chat", label: "Chat", icon: MessageSquare, path: "/chat" },
-  { id: "knowledge", label: "Studio", icon: BookOpen, path: "/studio" },
   { id: "analytics", label: "Analytics", icon: BarChart3, path: "/analytics" },
 ];
 

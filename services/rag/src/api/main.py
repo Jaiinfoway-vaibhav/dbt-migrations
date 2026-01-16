@@ -684,14 +684,14 @@ async def search_documents(request: QueryRequest):
 
 # ============ Management Endpoints ============
 
-@app.delete("/api/rag/document/{document_id}")
+@app.delete("/api/rag/documents/{document_id}")
 async def delete_document(document_id: str):
     """Delete a document and all its chunks."""
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
     try:
-        # Delete from ChromaDB
+        # Delete from vector store
         success = await pipeline.delete_document(document_id)
 
         # Delete from PostgreSQL
@@ -722,13 +722,18 @@ async def clear_knowledge_base(
         session_id: Optional session_id to clear only specific session's documents.
         agent_id: Optional agent_id to clear only specific agent's knowledge base.
 
-    If session_id is provided, only clears documents from that session.
-    If agent_id is provided, only clears documents from that agent's knowledge base.
-    If user_id is provided, clears all documents for that user.
-    If none provided, clears everything (use with caution).
+    IMPORTANT: At least one parameter (session_id, agent_id, or user_id) must be provided.
+    Global clear without parameters is not allowed for safety reasons.
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
+
+    # Validate that at least one scope parameter is provided
+    if not session_id and not agent_id and not user_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Clear operation requires at least one scope parameter (session_id, agent_id, or user_id). Global clear is not allowed."
+        )
 
     try:
         # Determine scope of clear operation
@@ -772,44 +777,18 @@ async def clear_knowledge_base(
             # TODO: Implement agent-specific clear
             raise HTTPException(status_code=501, detail="Agent-specific clear not yet implemented")
 
+        elif user_id:
+            # User-specific clear
+            logger.info(f"🗑️ Clearing all documents for user: {user_id}")
+            # TODO: Implement user-specific clear across all sessions
+            raise HTTPException(status_code=501, detail="User-specific clear not yet implemented")
+
         else:
-            # Global clear (original behavior)
-            logger.warning(f"🗑️ Clearing ALL documents (global clear)")
-
-            # Clear vector store (pgvector)
-            vector_success = await pipeline.clear()
-            logger.info(f"Vector store clear result: {vector_success}")
-
-            # Clear PostgreSQL documents table
-            db_cleared = False
-            if document_repo:
-                try:
-                    if user_id:
-                        # Clear only specific user's documents
-                        logger.warning(f"User-specific document deletion not fully implemented, clearing all documents")
-                        db_cleared = await document_repo.delete_all()
-                    else:
-                        db_cleared = await document_repo.delete_all()
-                    logger.info(f"PostgreSQL documents cleared: {db_cleared}")
-                except Exception as db_e:
-                    logger.error(f"Failed to clear PostgreSQL documents: {db_e}")
-
-            # Clear Neo4j knowledge graph
-            neo4j_cleared = False
-            if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
-                try:
-                    neo4j_cleared = await pipeline._neo4j_store.clear(user_id=user_id)
-                    logger.info(f"Neo4j cleared: {neo4j_cleared}")
-                except Exception as neo4j_e:
-                    logger.error(f"Failed to clear Neo4j: {neo4j_e}")
-
-            return {
-                "success": vector_success and db_cleared and (neo4j_cleared or not pipeline._neo4j_store),
-                "vector_store_cleared": vector_success,
-                "db_cleared": db_cleared,
-                "neo4j_cleared": neo4j_cleared,
-                "message": "Knowledge base cleared successfully" if (vector_success and db_cleared) else "Partial clear completed",
-            }
+            # This should never be reached due to validation above
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid clear operation - no valid scope parameter provided"
+            )
     except Exception as e:
         logger.exception(f"Error clearing knowledge base: {e}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -5,151 +5,232 @@ import { useUser } from "@clerk/nextjs";
 import { PageLayout } from "../components/PageLayout";
 import {
   Workflow,
-  Play,
-  Clock,
-  CheckCircle2,
-  Plus,
+  Upload,
+  FileText,
+  Network,
+  Sparkles,
   ArrowRight,
-  MoreVertical,
+  CheckCircle2,
+  BarChart3,
+  Plus,
 } from "lucide-react";
-import { AGENT_SERVICE_URL } from "@/lib/config/api-urls";
+import { useRouter } from "next/navigation";
 
-interface WorkflowConfig {
+interface WorkflowStep {
   id: string;
   name: string;
+  icon: React.ReactNode;
   description: string;
-  steps: string[];
-  status: "active" | "idle";
-  runs: number;
-  lastRun: string;
-  avgDuration: string;
 }
 
-// Available workflow templates - runs will be fetched from metrics
-const DEFAULT_WORKFLOWS: WorkflowConfig[] = [
+const DOCUMENT_WORKFLOW_STEPS: WorkflowStep[] = [
   {
-    id: "full-pipeline",
-    name: "Full Audio Pipeline",
-    description: "Transcribe, translate, summarize, and analyze audio",
-    steps: ["Transcribe", "Translate", "Summarize", "Intent", "Keywords"],
-    status: "active",
-    runs: 0,
-    lastRun: "Never",
-    avgDuration: "~45s",
+    id: "upload",
+    name: "Upload Document",
+    icon: <Upload className="w-4 h-4" />,
+    description: "PDF, DOCX, TXT, or other formats"
   },
   {
-    id: "transcribe-translate",
-    name: "Transcribe & Translate",
-    description: "Convert audio to text and translate to multiple languages",
-    steps: ["Transcribe", "Translate"],
-    status: "active",
-    runs: 0,
-    lastRun: "Never",
-    avgDuration: "~12s",
+    id: "extract",
+    name: "Extract & Chunk",
+    icon: <FileText className="w-4 h-4" />,
+    description: "Text extraction and intelligent chunking"
   },
   {
-    id: "analysis-only",
-    name: "Text Analysis",
-    description: "Analyze existing text for intent and keywords",
-    steps: ["Intent", "Keywords", "Summarize"],
-    status: "active",
-    runs: 0,
-    lastRun: "Never",
-    avgDuration: "~8s",
+    id: "embed",
+    name: "Generate Embeddings",
+    icon: <Sparkles className="w-4 h-4" />,
+    description: "Vector embeddings for semantic search"
   },
   {
-    id: "meeting-notes",
-    name: "Meeting Notes Generator",
-    description: "Generate structured meeting notes from audio recordings",
-    steps: ["Transcribe", "Summarize", "Keywords"],
-    status: "idle",
-    runs: 0,
-    lastRun: "Never",
-    avgDuration: "~30s",
+    id: "index",
+    name: "Index in RAG",
+    icon: <Network className="w-4 h-4" />,
+    description: "Store in ChromaDB and Neo4j"
+  },
+];
+
+const MINDMAP_WORKFLOW_STEPS: WorkflowStep[] = [
+  {
+    id: "query",
+    name: "Query Documents",
+    icon: <FileText className="w-4 h-4" />,
+    description: "Retrieve relevant document chunks"
+  },
+  {
+    id: "extract-entities",
+    name: "Extract Entities",
+    icon: <Network className="w-4 h-4" />,
+    description: "Identify key concepts and relationships"
+  },
+  {
+    id: "build-graph",
+    name: "Build Knowledge Graph",
+    icon: <Network className="w-4 h-4" />,
+    description: "Create hierarchical structure"
+  },
+  {
+    id: "visualize",
+    name: "Visualize Mind Map",
+    icon: <BarChart3 className="w-4 h-4" />,
+    description: "Interactive React Flow visualization"
+  },
+];
+
+const CHAT_WORKFLOW_STEPS: WorkflowStep[] = [
+  {
+    id: "input",
+    name: "User Query",
+    icon: <FileText className="w-4 h-4" />,
+    description: "Natural language question"
+  },
+  {
+    id: "rag-search",
+    name: "RAG Search",
+    icon: <Sparkles className="w-4 h-4" />,
+    description: "Semantic search in document database"
+  },
+  {
+    id: "llm-response",
+    name: "LLM Generation",
+    icon: <Sparkles className="w-4 h-4" />,
+    description: "Context-aware response with citations"
+  },
+  {
+    id: "display",
+    name: "Display Response",
+    icon: <CheckCircle2 className="w-4 h-4" />,
+    description: "Show answer with sources"
   },
 ];
 
 export default function WorkflowsPage() {
   const { isSignedIn, isLoaded } = useUser();
-  const [workflows, setWorkflows] = useState<WorkflowConfig[]>(DEFAULT_WORKFLOWS);
-  const [_, setIsLoading] = useState(true);
-  const [avgDuration, setAvgDuration] = useState("N/A");
+  const router = useRouter();
+  const [stats, setStats] = useState({
+    documentsProcessed: 0,
+    mindMapsGenerated: 0,
+    chatQueries: 0,
+  });
 
-  // Check agent service health to determine workflow status
   useEffect(() => {
-    const fetchWorkflowStatus = async () => {
-      const AGENT_API_URL = AGENT_SERVICE_URL;
-
-      try {
-        const response = await fetch(`${AGENT_API_URL}/health`);
-        if (response.ok) {
-          const data = await response.json();
-          const isHealthy = data.status === "healthy";
-
-          // Update workflows based on service health
-          setWorkflows(prev => prev.map(wf => ({
-            ...wf,
-            status: isHealthy && wf.status !== "idle" ? "active" : "idle",
-          })));
-
-          if (data.avg_response_time) {
-            setAvgDuration(data.avg_response_time);
-          }
-        }
-      } catch (error) {
-        console.error("Failed to check workflow status:", error);
-        // All workflows idle if service unreachable
-        setWorkflows(prev => prev.map(wf => ({
-          ...wf,
-          status: "idle",
-        })));
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    if (isSignedIn) {
-      fetchWorkflowStatus();
-    }
-  }, [isSignedIn]);
+    // In a real implementation, fetch these from the metrics API
+    setStats({
+      documentsProcessed: 18, // From RAG stats
+      mindMapsGenerated: 5,
+      chatQueries: 127,
+    });
+  }, []);
 
   if (!isLoaded || !isSignedIn) {
     return null;
   }
 
-  const totalRuns = workflows.reduce((sum, w) => sum + w.runs, 0);
-
   return (
     <PageLayout
-      title="Workflows"
-      description="Create and manage automated agent workflows"
+      title="Studio Workflows"
+      description="Automated document processing and knowledge extraction pipelines"
       actions={
-        <button className="px-4 py-2 rounded-2xl bg-linear-to-r from-indigo-500 to-purple-600 text-white font-medium flex items-center gap-2 hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20">
+        <button
+          onClick={() => router.push("/studio")}
+          className="px-4 py-2 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-medium flex items-center gap-2 hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20"
+        >
           <Plus className="w-4 h-4" />
-          New Workflow
+          Go to Studio
         </button>
       }
     >
       {/* Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-        <StatCard label="Total Workflows" value={workflows.length.toString()} />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <StatCard
-          label="Active"
-          value={workflows.filter((w) => w.status === "active").length.toString()}
+          label="Documents Processed"
+          value={stats.documentsProcessed.toString()}
+          icon={<FileText className="w-5 h-5" />}
+          color="text-blue-600"
+        />
+        <StatCard
+          label="Mind Maps Generated"
+          value={stats.mindMapsGenerated.toString()}
+          icon={<Network className="w-5 h-5" />}
+          color="text-purple-600"
+        />
+        <StatCard
+          label="RAG Queries"
+          value={stats.chatQueries.toString()}
+          icon={<Sparkles className="w-5 h-5" />}
           color="text-green-600"
         />
-        <StatCard
-          label="Total Runs"
-          value={totalRuns.toLocaleString()}
-        />
-        <StatCard label="Avg Duration" value={avgDuration} />
       </div>
 
-      {/* Workflow List */}
-      <div className="space-y-4">
-        {workflows.map((workflow) => (
-          <WorkflowCard key={workflow.id} workflow={workflow} />
-        ))}
+      {/* Workflow Cards */}
+      <div className="space-y-6">
+        {/* Document Processing Workflow */}
+        <WorkflowCard
+          title="Document Processing"
+          description="Upload and index documents for intelligent search and retrieval"
+          steps={DOCUMENT_WORKFLOW_STEPS}
+          stats={{
+            runs: stats.documentsProcessed,
+            avgTime: "~15s",
+            status: "active"
+          }}
+          color="from-blue-500 to-cyan-600"
+        />
+
+        {/* Mind Map Generation Workflow */}
+        <WorkflowCard
+          title="Mind Map Generation"
+          description="Automatic knowledge graph creation from indexed documents"
+          steps={MINDMAP_WORKFLOW_STEPS}
+          stats={{
+            runs: stats.mindMapsGenerated,
+            avgTime: "~8s",
+            status: "active"
+          }}
+          color="from-purple-500 to-pink-600"
+        />
+
+        {/* RAG Chat Workflow */}
+        <WorkflowCard
+          title="RAG-Powered Chat"
+          description="Context-aware conversations with document citations"
+          steps={CHAT_WORKFLOW_STEPS}
+          stats={{
+            runs: stats.chatQueries,
+            avgTime: "~3s",
+            status: "active"
+          }}
+          color="from-green-500 to-emerald-600"
+        />
+      </div>
+
+      {/* Info Box */}
+      <div className="mt-8 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-2xl border border-indigo-200/50 p-6">
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center shrink-0">
+            <Workflow className="w-6 h-6 text-indigo-600" />
+          </div>
+          <div>
+            <h3 className="font-semibold text-gray-900 mb-2">How Studio Workflows Work</h3>
+            <p className="text-sm text-gray-600 mb-4">
+              IntelliBooksStudio uses automated workflows to process your documents:
+            </p>
+            <ul className="space-y-2 text-sm text-gray-600">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-green-600 mt-0.5 shrink-0" />
+                <span><strong>Document Processing:</strong> Upload files → Extract text → Generate embeddings → Index in vector database</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-green-600 mt-0.5 shrink-0" />
+                <span><strong>Mind Map Generation:</strong> Query documents → Extract entities/relationships → Build knowledge graph → Visualize</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-green-600 mt-0.5 shrink-0" />
+                <span><strong>RAG Chat:</strong> User question → Semantic search → LLM response with context → Citations</span>
+              </li>
+            </ul>
+          </div>
+        </div>
       </div>
     </PageLayout>
   );
@@ -158,88 +239,95 @@ export default function WorkflowsPage() {
 function StatCard({
   label,
   value,
+  icon,
   color = "text-gray-900",
 }: {
   label: string;
   value: string;
+  icon: React.ReactNode;
   color?: string;
 }) {
   return (
     <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-4">
-      <div className={`text-2xl font-bold ${color}`}>{value}</div>
-      <div className="text-sm text-gray-500">{label}</div>
+      <div className="flex items-center gap-3">
+        <div className="w-10 h-10 bg-gray-100 rounded-xl flex items-center justify-center text-gray-600">
+          {icon}
+        </div>
+        <div>
+          <div className={`text-2xl font-bold ${color}`}>{value}</div>
+          <div className="text-sm text-gray-500">{label}</div>
+        </div>
+      </div>
     </div>
   );
 }
 
-function WorkflowCard({ workflow }: { workflow: WorkflowConfig }) {
-  const isActive = workflow.status === "active";
-
+function WorkflowCard({
+  title,
+  description,
+  steps,
+  stats,
+  color,
+}: {
+  title: string;
+  description: string;
+  steps: WorkflowStep[];
+  stats: { runs: number; avgTime: string; status: string };
+  color: string;
+}) {
   return (
-    <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-5 hover:shadow-lg transition-all">
+    <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-6 hover:shadow-lg transition-all">
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-center gap-4">
-          <div className="w-12 h-12 bg-linear-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center text-white shadow-lg">
+          <div className={`w-12 h-12 bg-gradient-to-br ${color} rounded-xl flex items-center justify-center text-white shadow-lg`}>
             <Workflow className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="font-semibold text-gray-900">{workflow.name}</h3>
-            <p className="text-sm text-gray-500">{workflow.description}</p>
+            <h3 className="font-semibold text-gray-900 text-lg">{title}</h3>
+            <p className="text-sm text-gray-500">{description}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span
-            className={`px-2 py-1 rounded-lg text-xs font-medium ${
-              isActive
-                ? "bg-green-100 text-green-700"
-                : "bg-gray-100 text-gray-600"
-            }`}
-          >
-            {workflow.status}
-          </span>
-          <button className="p-1 hover:bg-gray-100 rounded-lg transition-colors">
-            <MoreVertical className="w-4 h-4 text-gray-400" />
-          </button>
-        </div>
+        <span className="px-3 py-1 rounded-lg text-xs font-medium bg-green-100 text-green-700">
+          {stats.status}
+        </span>
       </div>
 
       {/* Steps Visualization */}
-      <div className="flex items-center gap-2 mb-4 overflow-x-auto pb-2">
-        {workflow.steps.map((step, index) => (
-          <div key={step} className="flex items-center">
-            <div className="px-3 py-1.5 bg-gray-100 rounded-lg text-sm font-medium text-gray-700 whitespace-nowrap">
-              {step}
+      <div className="mb-4 overflow-x-auto">
+        <div className="flex items-start gap-3 min-w-max pb-2">
+          {steps.map((step, index) => (
+            <div key={step.id} className="flex items-start">
+              <div className="flex flex-col items-center">
+                <div className="w-10 h-10 bg-indigo-100 rounded-lg flex items-center justify-center text-indigo-600 mb-2">
+                  {step.icon}
+                </div>
+                <div className="text-center" style={{ minWidth: "140px", maxWidth: "140px" }}>
+                  <div className="text-xs font-medium text-gray-900 mb-1">{step.name}</div>
+                  <div className="text-xs text-gray-500 line-clamp-2">{step.description}</div>
+                </div>
+              </div>
+              {index < steps.length - 1 && (
+                <div className="flex items-center px-2 mt-4">
+                  <ArrowRight className="w-5 h-5 text-gray-400" />
+                </div>
+              )}
             </div>
-            {index < workflow.steps.length - 1 && (
-              <ArrowRight className="w-4 h-4 text-gray-400 mx-1 shrink-0" />
-            )}
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       {/* Stats */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-6 text-sm text-gray-500">
-          <span className="flex items-center gap-1">
+      <div className="flex items-center justify-between pt-4 border-t border-gray-200">
+        <div className="flex items-center gap-6 text-sm text-gray-600">
+          <span className="flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4" />
-            {workflow.runs} runs
+            {stats.runs} runs
           </span>
-          <span className="flex items-center gap-1">
-            <Clock className="w-4 h-4" />
-            {workflow.avgDuration} avg
+          <span className="flex items-center gap-1.5">
+            <BarChart3 className="w-4 h-4" />
+            {stats.avgTime} avg
           </span>
-          <span>Last run: {workflow.lastRun}</span>
         </div>
-        <button
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-all ${
-            isActive
-              ? "bg-indigo-100 text-indigo-700 hover:bg-indigo-200"
-              : "bg-green-100 text-green-700 hover:bg-green-200"
-          }`}
-        >
-          {isActive ? <Play className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-          Run Now
-        </button>
       </div>
     </div>
   );

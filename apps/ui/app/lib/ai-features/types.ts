@@ -271,6 +271,17 @@ export interface KnowledgeGraphData {
   insights: string[];
 }
 
+// Proactive Suggestion
+export interface ProactiveSuggestion {
+  id: string;
+  type: "insight" | "action" | "warning" | "tip";
+  title: string;
+  description: string;
+  action?: QuickAction;
+  priority: "high" | "medium" | "low";
+  timestamp: number;
+}
+
 // Orchestrator Response
 export interface OrchestratorResponse {
   success: boolean;
