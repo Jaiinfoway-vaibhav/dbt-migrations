@@ -464,10 +464,11 @@ class Neo4jStore:
         # Query all entities and their relationships
         if session_id:
             query = """
-            MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {session_id: $session_id})
-            WITH DISTINCT e
+            MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {session_id: $session_id, source: 'rag'})
+            WITH collect(DISTINCT e) as entities
+            UNWIND entities as e
             OPTIONAL MATCH (e)-[r:RELATED_TO]-(other:Entity)
-            WHERE other.id IN [x IN collect(DISTINCT e.id)]
+            WHERE other IN entities
             RETURN DISTINCT e, r, other
             LIMIT $limit
             """

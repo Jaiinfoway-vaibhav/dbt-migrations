@@ -53,6 +53,7 @@ import {
 import {
   setDocuments,
   setNotebookTitle as setNotebookTitleDoc,
+  clearDocuments,
 } from "@/lib/store/slices/studioDocumentsSlice";
 import {
   setPersistenceEnabled,
@@ -428,10 +429,11 @@ function KnowledgePageContent({
             dispatch(setCurrentSessionId(newSessionId));
             dispatch(setSelectedAgentId(null)); // Reset to global chat
             dispatch(setGlobalChatMessages({ sessionId: newSessionId, messages: [] })); // Empty array for new session
-            
+            dispatch(clearDocuments()); // Clear documents from UI for new session
+
             console.log(`[Studio] ✅ Redux actions dispatched`);
             console.log(`[Studio] 📡 Calling onSessionChange with: ${newSessionId}`);
-            
+
             // Reconnect WebSocket and update URL
             onSessionChange(newSessionId);
             router.push(`/studio?sessionId=${newSessionId}`, { scroll: false });
@@ -898,10 +900,27 @@ function KnowledgePageContent({
     const contentHandlers = createContentHandlers(dispatch);
     const handleItemClickFromStudio = contentHandlers.handleItemClickFromStudio;
 
-    // NOTE: All handlers (handleFileUpload, handleTextUpload, handleDeleteDocument, 
-    // handleClearAll, handleClearKnowledgeBase, handleAgentSelect, handleAgentEdit, 
+    // NOTE: All handlers (handleFileUpload, handleTextUpload, handleDeleteDocument,
+    // handleClearAll, handleClearKnowledgeBase, handleAgentSelect, handleAgentEdit,
     // handleAgentDelete) are now provided by useStudioDocuments and useStudioAgents hooks
     // above. The duplicate definitions below have been removed.
+
+    // Handle action selection (clear session, clear knowledge base, etc.)
+    const handleActionSelect = (action: string) => {
+        console.log("[Studio] Action selected:", action);
+
+        // Handle immediate actions (don't change selectedAction)
+        if (action === "clear-session") {
+            handleClearAll();
+            return; // Don't change the selected action
+        } else if (action === "clear-knowledge-base") {
+            handleClearKnowledgeBase();
+            return; // Don't change the selected action
+        }
+
+        // For all other actions, update the selected action
+        setSelectedStudioAction(action);
+    };
 
     // Track previous mode and store valid sources width
     const prevModeRef = useRef(sidebarMode);
@@ -1507,7 +1526,7 @@ function KnowledgePageContent({
                                     onAgentEdit={handleAgentEdit}
                                     onAgentDelete={handleAgentDelete}
                                     selectedAction={selectedStudioAction as any}
-                                    onActionSelect={(action) => setSelectedStudioAction(action)}
+                                    onActionSelect={handleActionSelect}
                                     onOpenInChat={handleOpenInChat}
                                 />
                             </div>

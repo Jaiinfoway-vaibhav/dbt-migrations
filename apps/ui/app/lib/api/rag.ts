@@ -63,15 +63,17 @@ export async function deleteRAGDocument(documentId: string): Promise<void> {
 /**
  * Clear all documents (session only)
  */
-export async function clearRAGDocuments(): Promise<ClearResponse> {
-  const response = await ragApiClient.delete("/api/rag/clear");
+export async function clearRAGDocuments(sessionId?: string): Promise<ClearResponse> {
+  const params = sessionId ? { session_id: sessionId } : {};
+  const response = await ragApiClient.delete("/api/rag/clear", { params });
   return response.data;
 }
 
 /**
- * Clear entire knowledge base
+ * Clear entire knowledge base (all sessions)
  */
 export async function clearKnowledgeBase(): Promise<ClearResponse> {
+  // No session_id means clear everything
   const response = await ragApiClient.delete("/api/rag/clear");
   return response.data;
 }
