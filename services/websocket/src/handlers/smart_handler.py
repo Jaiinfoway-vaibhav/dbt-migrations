@@ -44,6 +44,11 @@ RESEARCH_AGENT_AVAILABLE = False
 ANALYTICS_AGENT_AVAILABLE = False
 INTELLIGENCE_AGENT_AVAILABLE = False
 
+# Initialize agent classes to None to avoid NameError if imports fail
+ChatAgent = None
+ResearchAgent = None
+AnalyticsAgent = None
+IntelligenceQueryAgent = None
 
 try:
     from services.agents.src.agents.chat_agent import ChatAgent
@@ -807,6 +812,7 @@ async def persist_message(
     message_id: str,
     role: str,
     content: str,
+    agent_id: str = None,
     sources: list = None,
     intent: str = None,
     intent_confidence: float = None,
@@ -819,6 +825,9 @@ async def persist_message(
     
     All messages are saved to chat_messages table in the primary PostgreSQL database.
     This consolidates storage to a single system.
+    
+    Args:
+        agent_id: Optional agent identifier for message isolation
     """
     success = False
     
@@ -836,6 +845,7 @@ async def persist_message(
             result = await message_repo.create(
                 message_id=message_id,
                 session_id=session_id,
+                agent_id=agent_id,
                 user_id=user_id,
                 role=role,
                 content=content,
@@ -892,6 +902,7 @@ async def handle_smart_message(
             message_id=user_message_id,
             role="user",
             content=chat_message.content,
+            agent_id=agent_id,  # Pass agent_id if available (None for default routing)
             user_id=chat_message.user_id,
         )
         if not persist_result:
@@ -910,12 +921,20 @@ async def handle_smart_message(
             intent_confidence = response.metadata.get("intent_confidence") if response.metadata else None
             rag_used = response.metadata.get("rag_used", False) if response.metadata else False
 
+            # Extract agent_id from response metadata if available
+            response_agent_id = None
+            if response.metadata and isinstance(response.metadata, dict):
+                response_agent_id = response.metadata.get("agent_id")
+            # Use agent_id from request if not in response (for default routing, this will be None)
+            final_agent_id = response_agent_id or agent_id
+            
             logger.info(f"💾 Persisting assistant message: session_id={session_id}, message_id={response.message_id}, content_length={len(response.content)}")
             persist_result = await persist_message(
                 session_id=session_id,
                 message_id=response.message_id,
                 role="assistant",
                 content=response.content,
+                agent_id=final_agent_id,  # Pass agent_id for message isolation
                 sources=sources,
                 intent=intent,
                 intent_confidence=intent_confidence,

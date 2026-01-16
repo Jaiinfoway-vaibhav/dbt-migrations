@@ -6,6 +6,8 @@ interface KnowledgeGraphSnapshot {
     id: string;
     snapshot_id: string;
     session_id: string;
+    session_string_id?: string;
+    session_title?: string;
     user_id: string;
     title: string;
     description?: string;
@@ -22,7 +24,7 @@ interface KnowledgeGraphSnapshot {
 }
 
 interface MindMapHistoryPanelProps {
-    sessionId?: string;
+    userId?: string;
     onClose: () => void;
     onViewSnapshot?: (snapshot: KnowledgeGraphSnapshot) => void;
 }
@@ -30,22 +32,30 @@ interface MindMapHistoryPanelProps {
 import { RAG_SERVICE_URL } from "@/lib/config/api-urls";
 const RAG_API_URL = RAG_SERVICE_URL;
 
-const MindMapHistoryPanel: React.FC<MindMapHistoryPanelProps> = ({ sessionId, onClose, onViewSnapshot }) => {
+const MindMapHistoryPanel: React.FC<MindMapHistoryPanelProps> = ({ userId, onClose, onViewSnapshot }) => {
     const { user } = useUser();
     const [snapshots, setSnapshots] = useState<KnowledgeGraphSnapshot[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
 
+    // Use provided userId or fall back to Clerk user id
+    const effectiveUserId = userId || user?.id;
+
     const fetchSnapshots = async () => {
+        if (!effectiveUserId) {
+            setSnapshots([]);
+            setLoading(false);
+            return;
+        }
+
         try {
             setLoading(true);
             setError(null);
 
             const params = new URLSearchParams();
-            if (sessionId) {
-                params.append('session_id', sessionId);
-            }
+            // Fetch all mindmaps for the user (not filtered by session)
+            params.append('user_id', effectiveUserId);
 
             const response = await fetch(`${RAG_API_URL}/api/rag/knowledge-graph/snapshots?${params.toString()}`);
 
@@ -65,7 +75,7 @@ const MindMapHistoryPanel: React.FC<MindMapHistoryPanelProps> = ({ sessionId, on
 
     useEffect(() => {
         fetchSnapshots();
-    }, [sessionId]);
+    }, [effectiveUserId]);
 
     const handleDelete = async (snapshotId: string) => {
         if (!confirm('Are you sure you want to delete this mind map snapshot?')) {
@@ -249,6 +259,11 @@ const MindMapHistoryPanel: React.FC<MindMapHistoryPanelProps> = ({ sessionId, on
                                             <Clock className="w-3 h-3" />
                                             {formatDate(snapshot.created_at)}
                                         </p>
+                                        {snapshot.session_title && (
+                                            <p className="text-xs text-gray-400 mt-0.5 truncate" title={snapshot.session_title}>
+                                                Session: {snapshot.session_title}
+                                            </p>
+                                        )}
                                     </div>
                                 </div>
 

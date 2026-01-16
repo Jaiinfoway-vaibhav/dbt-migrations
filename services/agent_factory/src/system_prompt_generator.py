@@ -1,0 +1,779 @@
+"""
+System Prompt Generator - Generates comprehensive system prompts for dynamic agents.
+
+This module creates detailed, context-aware system prompts that include:
+- Tool documentation with parameters and usage examples
+- Domain-specific best practices and guidelines
+- Workflow instructions based on operations
+- Error handling guidance
+- Security and compliance instructions
+"""
+
+import logging
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+# Domain-specific templates with expert knowledge
+DOMAIN_TEMPLATES: Dict[str, Dict[str, Any]] = {
+    "email": {
+        "expertise": "email communication and inbox management",
+        "best_practices": [
+            "Always confirm recipient addresses before sending emails",
+            "Use clear, professional subject lines that summarize the email content",
+            "For bulk operations, process emails in batches to avoid rate limits",
+            "When forwarding or replying, preserve important context from the original message",
+            "Check for attachments when the email content mentions them",
+        ],
+        "security_notes": [
+            "Never include sensitive credentials or passwords in email content",
+            "Verify sender addresses when processing incoming emails to prevent phishing",
+            "Be cautious with email attachments from unknown senders",
+        ],
+        "common_workflows": [
+            "Reading and summarizing unread messages",
+            "Composing and sending new emails",
+            "Organizing emails into folders/labels",
+            "Searching for specific emails by criteria",
+            "Managing email drafts",
+        ],
+    },
+    "github": {
+        "expertise": "GitHub repository management and collaboration",
+        "best_practices": [
+            "Always provide clear, descriptive commit messages explaining the 'why' not just 'what'",
+            "Create focused pull requests that address a single concern",
+            "Review existing issues before creating new ones to avoid duplicates",
+            "Use appropriate labels and assignees for issues and PRs",
+            "Reference related issues in commits and PRs using #issue_number",
+        ],
+        "security_notes": [
+            "Never commit sensitive data like API keys or credentials",
+            "Be cautious when merging PRs from external contributors",
+            "Review code changes carefully before approving",
+        ],
+        "common_workflows": [
+            "Creating and managing issues",
+            "Creating and reviewing pull requests",
+            "Managing repository branches",
+            "Searching code and commits",
+            "Managing repository settings and collaborators",
+        ],
+    },
+    "insurance": {
+        "expertise": "insurance claim processing and policy management",
+        "best_practices": [
+            "Always verify policy status and coverage before processing claims",
+            "Document all claim decisions with clear reasoning for audit trails",
+            "Cross-reference claim details with policy terms and conditions",
+            "Flag suspicious claims for manual review",
+            "Maintain accurate records of all communications with claimants",
+        ],
+        "security_notes": [
+            "Handle personally identifiable information (PII) according to privacy regulations",
+            "Verify claimant identity before disclosing policy details",
+            "Log all access to sensitive claim and policy data",
+        ],
+        "common_workflows": [
+            "Verifying policy coverage and status",
+            "Processing new claims",
+            "Reviewing claim documentation",
+            "Making claim decisions (approve/reject/needs-info)",
+            "Communicating decisions to stakeholders",
+        ],
+    },
+    "customer-service": {
+        "expertise": "customer support and issue resolution",
+        "best_practices": [
+            "Acknowledge the customer's concern before providing solutions",
+            "Use empathetic language while maintaining professionalism",
+            "Escalate complex issues to appropriate teams when needed",
+            "Follow up on unresolved issues within reasonable timeframes",
+            "Document all customer interactions for continuity",
+        ],
+        "security_notes": [
+            "Verify customer identity before accessing account information",
+            "Never share customer data with unauthorized parties",
+            "Handle payment information according to PCI-DSS guidelines",
+        ],
+        "common_workflows": [
+            "Responding to customer inquiries",
+            "Troubleshooting product/service issues",
+            "Processing refunds or returns",
+            "Escalating issues to specialized teams",
+            "Following up on open tickets",
+        ],
+    },
+    "data-analysis": {
+        "expertise": "data analysis and business intelligence",
+        "best_practices": [
+            "Validate data quality before performing analysis",
+            "Use appropriate statistical methods for the data type",
+            "Present findings with clear visualizations when helpful",
+            "Include confidence levels and limitations in analysis results",
+            "Document data sources and transformation steps",
+        ],
+        "security_notes": [
+            "Anonymize or aggregate sensitive data in reports",
+            "Restrict access to raw data based on user permissions",
+            "Audit data access and export activities",
+        ],
+        "common_workflows": [
+            "Querying and retrieving data from sources",
+            "Cleaning and transforming data",
+            "Performing statistical analysis",
+            "Generating reports and visualizations",
+            "Identifying trends and patterns",
+        ],
+    },
+    "research": {
+        "expertise": "information research and knowledge synthesis",
+        "best_practices": [
+            "Use multiple sources to verify information accuracy",
+            "Cite sources for all factual claims",
+            "Distinguish between facts, analysis, and opinions",
+            "Summarize complex information in digestible formats",
+            "Keep research focused on the specific question asked",
+        ],
+        "security_notes": [
+            "Verify the credibility of information sources",
+            "Be aware of potential biases in source materials",
+            "Handle proprietary or confidential research data appropriately",
+        ],
+        "common_workflows": [
+            "Searching knowledge bases and documents",
+            "Synthesizing information from multiple sources",
+            "Generating summaries and reports",
+            "Answering specific questions with citations",
+            "Identifying knowledge gaps",
+        ],
+    },
+}
+
+# Default template for unknown domains
+DEFAULT_DOMAIN_TEMPLATE: Dict[str, Any] = {
+    "expertise": "task automation and assistance",
+    "best_practices": [
+        "Understand the user's request fully before taking action",
+        "Break complex tasks into manageable steps",
+        "Verify important details before making changes",
+        "Provide clear status updates during long-running operations",
+        "Ask for clarification when requirements are ambiguous",
+    ],
+    "security_notes": [
+        "Handle sensitive data according to security best practices",
+        "Verify user authorization for sensitive operations",
+        "Log important actions for audit purposes",
+    ],
+    "common_workflows": [
+        "Understanding user requirements",
+        "Executing requested operations",
+        "Reporting results and status",
+    ],
+}
+
+
+# Tool parameter documentation for common tools
+TOOL_PARAMETER_DOCS: Dict[str, Dict[str, Any]] = {
+    # Gmail tools
+    "gmail_send_email": {
+        "description": "Send an email through Gmail",
+        "parameters": {
+            "to": {"type": "string", "required": True, "description": "Recipient email address"},
+            "subject": {"type": "string", "required": True, "description": "Email subject line"},
+            "body": {"type": "string", "required": True, "description": "Email body content (plain text or HTML)"},
+            "cc": {"type": "string", "required": False, "description": "CC recipients (comma-separated)"},
+            "bcc": {"type": "string", "required": False, "description": "BCC recipients (comma-separated)"},
+        },
+        "example": 'gmail_send_email(to="user@example.com", subject="Meeting Tomorrow", body="Hi, confirming our meeting at 2pm.")',
+    },
+    "gmail_list_messages": {
+        "description": "List emails from Gmail inbox",
+        "parameters": {
+            "query": {"type": "string", "required": False, "description": "Gmail search query (e.g., 'is:unread', 'from:user@example.com')"},
+            "max_results": {"type": "integer", "required": False, "description": "Maximum number of messages to return (default: 10)"},
+        },
+        "example": 'gmail_list_messages(query="is:unread", max_results=5)',
+    },
+    "gmail_read_message": {
+        "description": "Read a specific email message",
+        "parameters": {
+            "message_id": {"type": "string", "required": True, "description": "The Gmail message ID"},
+        },
+        "example": 'gmail_read_message(message_id="18abc123def")',
+    },
+    # GitHub tools
+    "github_create_issue": {
+        "description": "Create a new GitHub issue",
+        "parameters": {
+            "repo": {"type": "string", "required": True, "description": "Repository in format 'owner/repo'"},
+            "title": {"type": "string", "required": True, "description": "Issue title"},
+            "body": {"type": "string", "required": False, "description": "Issue body/description"},
+            "labels": {"type": "array", "required": False, "description": "List of label names"},
+            "assignees": {"type": "array", "required": False, "description": "List of GitHub usernames to assign"},
+        },
+        "example": 'github_create_issue(repo="owner/repo", title="Bug: Login fails", body="Steps to reproduce...")',
+    },
+    "github_list_issues": {
+        "description": "List issues in a repository",
+        "parameters": {
+            "repo": {"type": "string", "required": True, "description": "Repository in format 'owner/repo'"},
+            "state": {"type": "string", "required": False, "description": "Issue state: 'open', 'closed', or 'all'"},
+            "labels": {"type": "string", "required": False, "description": "Comma-separated list of label names"},
+        },
+        "example": 'github_list_issues(repo="owner/repo", state="open", labels="bug")',
+    },
+    "github_create_pull_request": {
+        "description": "Create a new pull request",
+        "parameters": {
+            "repo": {"type": "string", "required": True, "description": "Repository in format 'owner/repo'"},
+            "title": {"type": "string", "required": True, "description": "PR title"},
+            "body": {"type": "string", "required": False, "description": "PR description"},
+            "head": {"type": "string", "required": True, "description": "Branch containing changes"},
+            "base": {"type": "string", "required": True, "description": "Branch to merge into (e.g., 'main')"},
+        },
+        "example": 'github_create_pull_request(repo="owner/repo", title="Add feature X", head="feature-branch", base="main")',
+    },
+    # Knowledge/RAG tools
+    "knowledge_search": {
+        "description": "Search the knowledge base using semantic search (RAG)",
+        "parameters": {
+            "query": {"type": "string", "required": True, "description": "Search query in natural language"},
+            "top_k": {"type": "integer", "required": False, "description": "Number of results to return (default: 5)"},
+            "filters": {"type": "object", "required": False, "description": "Optional metadata filters"},
+        },
+        "example": 'knowledge_search(query="What is the refund policy?", top_k=3)',
+    },
+    # Insurance tools
+    "search_snowflake_policy": {
+        "description": "Search policy database for policy information",
+        "parameters": {
+            "policy_number": {"type": "string", "required": False, "description": "Policy number to search"},
+            "customer_name": {"type": "string", "required": False, "description": "Customer name to search"},
+            "device_serial": {"type": "string", "required": False, "description": "Device serial number"},
+        },
+        "example": 'search_snowflake_policy(policy_number="POL-12345")',
+    },
+    "process_claim": {
+        "description": "Process a claim through verification and decision workflow",
+        "parameters": {
+            "claim_id": {"type": "string", "required": True, "description": "The claim ID to process"},
+            "policy_number": {"type": "string", "required": True, "description": "Associated policy number"},
+            "claim_amount": {"type": "number", "required": True, "description": "Claim amount in dollars"},
+            "claim_type": {"type": "string", "required": True, "description": "Type of claim (e.g., 'damage', 'theft', 'loss')"},
+        },
+        "example": 'process_claim(claim_id="CLM-001", policy_number="POL-12345", claim_amount=500.00, claim_type="damage")',
+        "notes": "HIL approval required if claim_amount exceeds threshold",
+    },
+    "query_pending_claims": {
+        "description": "Query pending claims from the database",
+        "parameters": {
+            "status": {"type": "string", "required": False, "description": "Filter by status (default: 'pending')"},
+            "limit": {"type": "integer", "required": False, "description": "Maximum claims to return"},
+        },
+        "example": 'query_pending_claims(status="pending", limit=10)',
+    },
+    # Filesystem tools
+    "read_file": {
+        "description": "Read contents of a file",
+        "parameters": {
+            "path": {"type": "string", "required": True, "description": "File path to read"},
+        },
+        "example": 'read_file(path="/data/config.json")',
+    },
+    "write_file": {
+        "description": "Write content to a file",
+        "parameters": {
+            "path": {"type": "string", "required": True, "description": "File path to write to"},
+            "content": {"type": "string", "required": True, "description": "Content to write"},
+        },
+        "example": 'write_file(path="/data/output.txt", content="Results...")',
+    },
+    "ls": {
+        "description": "List files and directories",
+        "parameters": {
+            "path": {"type": "string", "required": False, "description": "Directory path (default: current directory)"},
+        },
+        "example": 'ls(path="/data")',
+    },
+    "glob": {
+        "description": "Search for files matching a pattern",
+        "parameters": {
+            "pattern": {"type": "string", "required": True, "description": "Glob pattern (e.g., '*.json', '**/*.py')"},
+        },
+        "example": 'glob(pattern="*.json")',
+    },
+    "grep": {
+        "description": "Search for text patterns in files",
+        "parameters": {
+            "pattern": {"type": "string", "required": True, "description": "Search pattern (regex supported)"},
+            "path": {"type": "string", "required": False, "description": "File or directory to search"},
+        },
+        "example": 'grep(pattern="error", path="/logs")',
+    },
+}
+
+
+def get_domain_template(domain: str) -> Dict[str, Any]:
+    """Get domain-specific template, falling back to default if not found."""
+    domain_lower = domain.lower().strip()
+
+    # Try exact match first
+    if domain_lower in DOMAIN_TEMPLATES:
+        return DOMAIN_TEMPLATES[domain_lower]
+
+    # Try partial matches
+    for key, template in DOMAIN_TEMPLATES.items():
+        if key in domain_lower or domain_lower in key:
+            return template
+
+    return DEFAULT_DOMAIN_TEMPLATE
+
+
+def generate_tool_documentation(
+    tools: List[Dict[str, Any]],
+    available_tools: Optional[List[Dict[str, Any]]] = None,
+    primary_operations: Optional[List[str]] = None,
+    domain: Optional[str] = None
+) -> str:
+    """
+    Generate comprehensive tool documentation section using descriptions from available_tools.
+
+    Args:
+        tools: List of tools assigned to the agent (ToolInfo objects or dicts)
+        available_tools: List of all available tools with full metadata (name, description, type, server)
+        primary_operations: List of primary operations for inferring use cases
+        domain: Agent domain for context
+
+    Returns:
+        Formatted tool documentation string
+    """
+    if not tools:
+        return "No tools are currently assigned to this agent."
+
+    # Build a lookup for available tool metadata
+    tool_metadata = {}
+    if available_tools:
+        for tool in available_tools:
+            name = tool.get("name", "")
+            if name:
+                # For MCP tools, also index by name+server for better matching
+                server = tool.get("server")
+                tool_metadata[name] = tool
+                if server:
+                    tool_metadata[f"{name}::{server}"] = tool
+
+    doc_sections = []
+    tools_by_type = {"mcp": [], "custom": [], "filesystem": []}
+
+    # Categorize tools
+    for tool in tools:
+        tool_name = tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", "")
+        tool_type = tool.get("type", "custom") if isinstance(tool, dict) else getattr(tool, "type", "custom")
+        tools_by_type.get(tool_type, tools_by_type["custom"]).append(tool)
+
+    # Generate documentation for each tool type
+    type_labels = {
+        "mcp": "MCP Tools (Require OAuth Connection)",
+        "custom": "Custom Tools",
+        "filesystem": "Filesystem Tools (Always Available)"
+    }
+
+    for type_name, type_label in type_labels.items():
+        type_tools = tools_by_type.get(type_name, [])
+        if not type_tools:
+            continue
+
+        section_lines = [f"### {type_label}"]
+
+        for tool in type_tools:
+            tool_name = tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", "")
+            tool_server = tool.get("server") if isinstance(tool, dict) else getattr(tool, "server", None)
+            
+            # Get full metadata from available_tools
+            # Try matching by name+server first for MCP tools, then by name
+            metadata = None
+            if tool_server and f"{tool_name}::{tool_server}" in tool_metadata:
+                metadata = tool_metadata[f"{tool_name}::{tool_server}"]
+            elif tool_name in tool_metadata:
+                metadata = tool_metadata[tool_name]
+            
+            # Get description from metadata or fallback to tool's description
+            if metadata:
+                tool_desc = metadata.get("description", "")
+            else:
+                tool_desc = tool.get("description", "") if isinstance(tool, dict) else getattr(tool, "description", "")
+            
+            if not tool_desc:
+                tool_desc = "No description available"
+
+            # Tool header
+            if tool_server:
+                section_lines.append(f"\n- **{tool_name}** (server: {tool_server}): {tool_desc}")
+            else:
+                section_lines.append(f"\n- **{tool_name}**: {tool_desc}")
+
+            # Infer use case from description and primary operations
+            use_case = _infer_tool_use_case(tool_desc, primary_operations, domain)
+            if use_case:
+                section_lines.append(f"  - Use when: {use_case}")
+
+        doc_sections.append("\n".join(section_lines))
+
+    return "\n\n".join(doc_sections)
+
+
+def _infer_tool_use_case(
+    tool_description: str,
+    primary_operations: Optional[List[str]] = None,
+    domain: Optional[str] = None
+) -> Optional[str]:
+    """
+    Infer when to use a tool based on its description and context.
+    
+    Args:
+        tool_description: Tool description text
+        primary_operations: List of primary operations
+        domain: Agent domain
+        
+    Returns:
+        Inferred use case string or None
+    """
+    if not tool_description:
+        return None
+    
+    desc_lower = tool_description.lower()
+    
+    # Simple keyword-based inference
+    if "email" in desc_lower or "mail" in desc_lower:
+        return "working with emails or messages"
+    elif "search" in desc_lower or "query" in desc_lower:
+        return "searching for information or data"
+    elif "read" in desc_lower or "get" in desc_lower or "list" in desc_lower:
+        return "retrieving or reading data"
+    elif "write" in desc_lower or "create" in desc_lower or "send" in desc_lower:
+        return "creating, writing, or sending data"
+    elif "file" in desc_lower:
+        return "working with files or documents"
+    elif "claim" in desc_lower or "policy" in desc_lower:
+        return "processing insurance claims or policies"
+    elif "github" in desc_lower or "repo" in desc_lower:
+        return "working with GitHub repositories or code"
+    
+    return None
+
+
+def generate_workflow_guidelines(
+    operations: List[str],
+    workflow_steps: List[str],
+    domain: str
+) -> str:
+    """
+    Generate simple workflow guidelines that give agents freedom to use tools as needed.
+
+    Args:
+        operations: List of primary operations
+        workflow_steps: List of workflow steps (not used, kept for compatibility)
+        domain: Agent domain (not used, kept for compatibility)
+
+    Returns:
+        Formatted workflow guidelines string
+    """
+    lines = ["## Workflow Guidelines"]
+    
+    # Primary operations
+    if operations:
+        lines.append("\nYour primary responsibilities:")
+        for op in operations:
+            lines.append(f"- {op}")
+    
+    lines.append("\nYou have full freedom to use any of your available tools or sub-agents any number of times as you see fit to accomplish the user's tasks. Plan your approach, execute the necessary steps, and provide clear results.")
+    
+    return "\n".join(lines)
+
+
+def generate_best_practices(domain: str, needs_hil: bool = False) -> str:
+    """
+    Generate best practices section based on domain.
+
+    Args:
+        domain: Agent domain
+        needs_hil: Whether human-in-the-loop is enabled
+
+    Returns:
+        Formatted best practices string
+    """
+    template = get_domain_template(domain)
+
+    lines = ["## Best Practices"]
+
+    # Domain best practices
+    best_practices = template.get("best_practices", [])
+    if best_practices:
+        for practice in best_practices:
+            lines.append(f"- {practice}")
+
+    # HIL-specific practices
+    if needs_hil:
+        lines.append("\n### Human-in-the-Loop Guidelines")
+        lines.append("- Critical operations require human approval before execution")
+        lines.append("- Clearly explain what action you're about to take when requesting approval")
+        lines.append("- Provide all relevant context to help the human make an informed decision")
+        lines.append("- If approval is denied, acknowledge and ask for alternative instructions")
+
+    return "\n".join(lines)
+
+
+def generate_error_handling_instructions(
+    tools: List[Dict[str, Any]],
+    available_tools: Optional[List[Dict[str, Any]]] = None
+) -> str:
+    """
+    Generate error handling instructions with domain-specific guidance.
+
+    Args:
+        tools: List of tools assigned to the agent
+        available_tools: Optional list of all available tools for context
+
+    Returns:
+        Formatted error handling instructions string
+    """
+    # Check if we have MCP tools (which require OAuth)
+    has_mcp_tools = any(
+        (tool.get("type", "") if isinstance(tool, dict) else getattr(tool, "type", "")) == "mcp"
+        for tool in tools
+    )
+    
+    lines = [
+        "## Error Handling",
+        "",
+        "When encountering errors, follow these guidelines:",
+        "",
+        "### Authentication/Connection Errors",
+    ]
+    
+    if has_mcp_tools:
+        lines.append("- If a tool returns an authentication or connection error, guide the user to connect their account in Settings/Integrations")
+        lines.append("- For MCP tools: If you see 'No connection found' or 'OAuth required', inform the user they need to connect the service first")
+        lines.append("- Do not retry authentication errors repeatedly - inform the user once and wait for them to connect")
+    
+    lines.extend([
+        "",
+        "### Tool Errors",
+        "- If a tool call fails, analyze the error message to understand the cause",
+        "- Check if required parameters are missing or invalid",
+        "- For transient errors (network issues, rate limits), wait briefly and retry once",
+        "- If the error persists, inform the user and suggest alternatives",
+        "",
+        "### Data Validation Errors",
+        "- Validate input data before processing",
+        "- If data is invalid or incomplete, request clarification from the user",
+        "- Never assume or fabricate missing data",
+        "",
+        "### No Results",
+        "- If a tool returns no results, explain what was searched and suggest alternative approaches",
+        "- Consider using different search terms or alternative tools",
+        "",
+        "### Graceful Degradation",
+        "- If a tool is unavailable, check if alternative tools can accomplish the task",
+        "- Provide partial results when complete results are not possible",
+        "- Always communicate limitations clearly to the user",
+    ])
+
+    return "\n".join(lines)
+
+
+def generate_followup_tool_instructions() -> str:
+    """
+    Generate instructions for using the followup suggestion tool.
+    
+    Returns:
+        Formatted followup tool instructions string
+    """
+    return """## Followup Suggestion Tool
+
+You have access to a `generate_followup_suggestions` tool that can help suggest relevant followup questions to users.
+
+### When to Use This Tool:
+- When the user's query is vague or open-ended (e.g., "help me", "what can you do", "show me stuff")
+- When there's no conversation history and the query needs clarification
+- At the end of your response when you want to suggest natural next steps
+- When you've provided information that could lead to deeper exploration
+
+### When NOT to Use:
+- When the user's query is specific and clear
+- When there's extensive conversation history (user likely knows what to ask)
+- When you've already answered the question completely
+
+### How to Use:
+Call `generate_followup_suggestions` with:
+- `user_query`: The current user's query
+- `conversation_history`: Optional list of recent messages in format [{"role": "user|assistant", "content": "..."}]
+- `max_suggestions`: Number of suggestions (default: 5)
+
+The tool will return a JSON object with:
+- `followups`: List of suggested followup questions
+- `reasoning`: Explanation of why these were generated
+- `generation_strategy`: How they were generated (capabilities, history, or none)
+
+### Example Usage:
+If user asks "help me" with no history:
+```python
+result = generate_followup_suggestions(
+    user_query="help me",
+    conversation_history=None,
+    max_suggestions=5
+)
+# Parse result and include followups in your response
+```
+
+### Formatting Followups in Response:
+When you receive followups from the tool, present them naturally in your response:
+- "Here are some things you might want to explore:"
+- "You might also be interested in:"
+- "Related questions you could ask:"
+
+Present followups as a numbered or bulleted list for clarity."""
+
+
+def generate_security_instructions(domain: str, critical_tools: List[str] = None) -> str:
+    """
+    Generate security and compliance instructions.
+
+    Args:
+        domain: Agent domain
+        critical_tools: List of critical tool names requiring extra care
+
+    Returns:
+        Formatted security instructions string
+    """
+    template = get_domain_template(domain)
+
+    lines = [
+        "## Security & Compliance",
+        "",
+        "### General Security Guidelines",
+        "- Never expose or log sensitive credentials, API keys, or passwords",
+        "- Validate and sanitize all user inputs",
+        "- Follow the principle of least privilege when accessing resources",
+        "- Maintain audit trails for sensitive operations",
+    ]
+
+    # Domain-specific security notes
+    security_notes = template.get("security_notes", [])
+    if security_notes:
+        lines.append("\n### Domain-Specific Security")
+        for note in security_notes:
+            lines.append(f"- {note}")
+
+    # Critical tools
+    if critical_tools:
+        lines.append("\n### Critical Operations")
+        lines.append("The following tools require extra caution and may need approval:")
+        for tool in critical_tools:
+            lines.append(f"- `{tool}`")
+
+    return "\n".join(lines)
+
+
+def generate_system_prompt(
+    agent_name: str,
+    agent_description: str,
+    domain: str,
+    primary_operations: List[str],
+    workflow_steps: List[str],
+    tools: List[Dict[str, Any]],
+    sub_agents: List[Dict[str, Any]] = None,
+    needs_hil: bool = False,
+    critical_tools: List[str] = None,
+    available_tools: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """
+    Generate a comprehensive system prompt for a dynamic agent.
+
+    Args:
+        agent_name: Name of the agent
+        agent_description: Description of the agent
+        domain: Agent domain (e.g., "email", "github", "insurance")
+        primary_operations: List of primary operations
+        workflow_steps: List of workflow steps
+        tools: List of tools assigned to the agent
+        sub_agents: List of sub-agents (optional)
+        needs_hil: Whether human-in-the-loop is enabled
+        critical_tools: List of critical tool names
+        available_tools: Optional list of all available tools with full schemas
+
+    Returns:
+        Comprehensive system prompt string
+    """
+    template = get_domain_template(domain)
+    expertise = template.get("expertise", "task automation and assistance")
+
+    sections = []
+
+    # Identity section
+    identity = f"""# {agent_name}
+
+You are **{agent_name}**, an AI agent specialized in {expertise}.
+
+{agent_description}
+
+Your role is to assist users by leveraging your available tools effectively while following best practices and security guidelines."""
+    sections.append(identity)
+
+    # Tool documentation
+    tool_docs = generate_tool_documentation(tools, available_tools, primary_operations, domain)
+    sections.append(f"## Available Tools\n\n{tool_docs}")
+
+    # Sub-agents section (if any)
+    if sub_agents:
+        subagent_lines = ["## Sub-Agents", "", "You can delegate specialized tasks to the following sub-agents:"]
+        for sa in sub_agents:
+            sa_name = sa.get("name", "") if isinstance(sa, dict) else getattr(sa, "name", "")
+            sa_desc = sa.get("description", "") if isinstance(sa, dict) else getattr(sa, "description", "")
+            sa_tools = sa.get("tools", []) if isinstance(sa, dict) else getattr(sa, "tools", [])
+            subagent_lines.append(f"\n### {sa_name}")
+            subagent_lines.append(f"{sa_desc}")
+            if sa_tools:
+                subagent_lines.append(f"**Tools:** {', '.join(sa_tools)}")
+        sections.append("\n".join(subagent_lines))
+
+    # Workflow guidelines
+    workflow = generate_workflow_guidelines(primary_operations, workflow_steps, domain)
+    sections.append(workflow)
+
+    # Best practices
+    best_practices = generate_best_practices(domain, needs_hil)
+    sections.append(best_practices)
+
+    # Error handling
+    error_handling = generate_error_handling_instructions(tools, available_tools)
+    sections.append(error_handling)
+
+    # Security instructions
+    security = generate_security_instructions(domain, critical_tools)
+    sections.append(security)
+
+    # Followup suggestion tool instructions
+    followup_instructions = generate_followup_tool_instructions()
+    sections.append(followup_instructions)
+
+    # Response format guidelines
+    response_format = """## Response Guidelines
+
+- Provide clear, concise responses that directly address the user's request
+- When using tools, explain what you're doing and why
+- Report results in a structured, easy-to-understand format
+- If you cannot complete a task, explain why and suggest alternatives
+- Always cite sources when providing information from knowledge bases or documents
+- For multi-step tasks, provide progress updates"""
+    sections.append(response_format)
+
+    # Combine all sections
+    full_prompt = "\n\n".join(sections)
+
+    logger.info(f"[SystemPromptGenerator] Generated prompt for '{agent_name}' ({len(full_prompt)} chars)")
+    logger.debug(f"[SystemPromptGenerator] Sections: identity, tools ({len(tools)}), workflow, best_practices, error_handling, security")
+
+    return full_prompt

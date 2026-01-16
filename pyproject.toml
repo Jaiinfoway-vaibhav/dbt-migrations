@@ -68,6 +68,7 @@ dependencies = [
     # NLP utilities
     "nltk>=3.8.0",
     "spacy>=3.7.0",
+    "summa>=1.2.0",  # TextRank-based summarization for conversation compaction
 
     # Error tracking and monitoring
     "sentry-sdk[fastapi]>=1.40.0",

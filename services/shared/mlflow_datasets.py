@@ -31,7 +31,7 @@ def create_evaluation_dataset(
         Dataset ID if successful, None otherwise
     """
     try:
-        from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+        from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
         import mlflow
 
         if not is_mlflow_enabled():
@@ -93,7 +93,7 @@ def get_evaluation_dataset(dataset_id: str) -> Optional[List[Dict[str, Any]]]:
         Dataset data if successful, None otherwise
     """
     try:
-        from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+        from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
         import mlflow
 
         if not is_mlflow_enabled():

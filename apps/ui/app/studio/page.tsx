@@ -44,6 +44,7 @@ import {
 } from "@/lib/store/slices/studioLayoutSlice";
 import {
   openModal,
+  setArchitectureGraphData,
 } from "@/lib/store/slices/studioModalsSlice";
 import {
   setDocuments,
@@ -59,7 +60,10 @@ import {
   setSelectedTool,
   setSelectedTools,
   setSelectedSubagents,
-  setChatMessages,
+  setChatMessages, // Deprecated: kept for backward compatibility
+  addChatMessageForAgent,
+  setChatMessagesForAgent,
+  loadChatMessagesForAgent,
   setIsProcessingChat,
   setSuggestedAgentConfig,
   setSuggestedTools,
@@ -205,6 +209,166 @@ function KnowledgePageContent({
 
         fetchAgentConfig();
     }, [selectedAgentId, userId]);
+
+    // Load agent-specific messages when agent is selected
+    useEffect(() => {
+        const loadAgentMessages = async () => {
+            if (!currentSessionId) return;
+            
+            try {
+                const { getSessionMessagesForAgent } = await import('@/lib/api/sessions');
+                const messages = await getSessionMessagesForAgent(
+                    currentSessionId,
+                    selectedAgentId,
+                    100 // Load up to 100 messages
+                );
+                
+                // Convert API messages to ChatMessage format
+                const chatMessages = messages.map((msg) => ({
+                    id: msg.message_id,
+                    role: msg.role as "user" | "assistant",
+                    content: msg.content,
+                    timestamp: msg.created_at ? new Date(msg.created_at) : new Date(),
+                    // Include sources if available
+                    ...(msg.sources && { sources: msg.sources }),
+                }));
+                
+                dispatch(loadChatMessagesForAgent({ 
+                    agentId: selectedAgentId, 
+                    messages: chatMessages 
+                }));
+                
+                console.log(
+                    `[Studio] Loaded ${chatMessages.length} messages for agent ${selectedAgentId || 'none'} ` +
+                    `in session ${currentSessionId}`
+                );
+            } catch (error) {
+                console.error('Failed to load agent messages:', error);
+                // Don't throw - just log the error, messages might not exist yet
+            }
+        };
+        
+        loadAgentMessages();
+    }, [selectedAgentId, currentSessionId, dispatch]);
+
+    // Sync WebSocket messages to Redux in real-time
+    // Use a ref to track processed message IDs per agent to avoid reprocessing
+    const processedMessageIdsRef = useRef<Map<string, Set<string>>>(new Map()); // Map<agentKey, Set<messageIds>>
+    const lastMessagesLengthRef = useRef<number>(0);
+    
+    // Reset processed messages when agent changes
+    useEffect(() => {
+        const agentKey = selectedAgentId || 'none';
+        // Clear processed messages for the previous agent (but keep others for when switching back)
+        // Actually, we'll track per agent, so no need to clear
+    }, [selectedAgentId]);
+    
+    useEffect(() => {
+        if (!wsContext?.messages) return;
+        
+        const currentMessagesLength = wsContext.messages.length;
+        // Only process if there are new messages
+        if (currentMessagesLength <= lastMessagesLengthRef.current) {
+            return;
+        }
+        
+        lastMessagesLengthRef.current = currentMessagesLength;
+        const agentKey = selectedAgentId || 'none';
+        
+        // Get or create processed set for this agent
+        if (!processedMessageIdsRef.current.has(agentKey)) {
+            processedMessageIdsRef.current.set(agentKey, new Set());
+        }
+        const processedSet = processedMessageIdsRef.current.get(agentKey)!;
+        
+        // Process new WebSocket messages and add them to Redux
+        wsContext.messages.forEach((wsMsg) => {
+            // Skip if already processed for this agent
+            if (processedSet.has(wsMsg.id)) return;
+            
+            // Extract agent_id from WebSocket message metadata
+            const wsAgentId = wsMsg.metadata?.agent_id || null;
+            
+            // Determine if this message should be added to Redux
+            let shouldAdd = false;
+            
+            if (agentKey === 'none') {
+                // No agent selected - add messages from default chat agent or no agent
+                shouldAdd = !wsAgentId || wsAgentId === 'chat-agent' || wsAgentId === 'none';
+            } else {
+                // Agent selected - only add messages for that agent
+                shouldAdd = wsAgentId === agentKey;
+            }
+            
+            if (!shouldAdd) {
+                processedSet.add(wsMsg.id); // Mark as processed even if skipped
+                return;
+            }
+            
+            // Check if message already exists in Redux (use current selector value)
+            const currentReduxMessages = chatMessages;
+            const existingMsgIndex = currentReduxMessages.findIndex(msg => msg.id === wsMsg.id);
+            
+            // Convert WebSocket message to ChatMessage format
+            // Note: ChatMessage type in Redux doesn't support metadata, but we'll store it anyway
+            // The merged messages in the UI will have the full structure with metadata
+            const chatMessage: any = {
+                id: wsMsg.id,
+                role: (wsMsg.role === "system" ? "assistant" : (wsMsg.role === "user" || wsMsg.role === "assistant" ? wsMsg.role : "assistant")) as "user" | "assistant",
+                content: wsMsg.content,
+                timestamp: wsMsg.timestamp 
+                    ? (typeof wsMsg.timestamp === 'string' 
+                        ? new Date(wsMsg.timestamp)
+                        : wsMsg.timestamp instanceof Date
+                        ? wsMsg.timestamp
+                        : new Date(wsMsg.timestamp))
+                    : new Date(),
+                sources: Array.isArray(wsMsg.metadata?.sources)
+                    ? (wsMsg.metadata!.sources as Array<{
+                        id: string;
+                        content_preview: string;
+                        score: number;
+                        metadata: Record<string, unknown>;
+                    }>)
+                    : [],
+                // Include metadata (especially suggested_followups) for display
+                // This will be preserved when messages are merged in the UI
+                metadata: wsMsg.metadata || {},
+            };
+            
+            if (existingMsgIndex >= 0) {
+                // Message exists - update it with WebSocket metadata (for real-time updates like followups)
+                // We need to replace the message in the array
+                const updatedMessages = [...currentReduxMessages];
+                updatedMessages[existingMsgIndex] = {
+                    ...updatedMessages[existingMsgIndex],
+                    ...chatMessage,
+                    // Merge metadata, with WebSocket metadata taking precedence
+                    metadata: {
+                        ...(updatedMessages[existingMsgIndex].metadata || {}),
+                        ...(wsMsg.metadata || {}),
+                    },
+                };
+                dispatch(setChatMessagesForAgent({ 
+                    agentId: selectedAgentId, 
+                    messages: updatedMessages 
+                }));
+                console.log(`[Studio] ✅ Updated existing message in Redux with WebSocket metadata (followups, etc.) for agent ${agentKey}`);
+            } else {
+                // New message - add it
+                dispatch(addChatMessageForAgent({ 
+                    agentId: selectedAgentId, 
+                    message: chatMessage 
+                }));
+                console.log(`[Studio] ✅ Added new WebSocket message to Redux for agent ${agentKey}: ${wsMsg.content.substring(0, 50)}...`);
+            }
+            
+            // Mark as processed for this agent
+            processedSet.add(wsMsg.id);
+            
+            console.log(`[Studio] ✅ Added WebSocket message to Redux for agent ${agentKey}: ${wsMsg.content.substring(0, 50)}...`);
+        });
+    }, [wsContext?.messages?.length, selectedAgentId, chatMessages, dispatch]); // Include chatMessages to check for duplicates
     const suggestedTools = useAppSelector(selectSuggestedTools);
     const conversationMessages = useAppSelector(selectConversationMessages);
     const isLoadingConversation = useAppSelector(selectIsLoadingConversation);
@@ -713,14 +877,18 @@ function KnowledgePageContent({
                                     onSubagentsChange={setSelectedSubagents}
                                     chatMessages={chatMessages}
                                     onSendChatMessage={async (message: string) => {
-                                        // Add user message
+                                        // Add user message using agent-specific action
                                         const userMessage = {
                                             id: Date.now().toString(),
                                             role: "user" as const,
                                             content: message,
-                                            timestamp: new Date().toISOString(),
+                                            timestamp: new Date(),
                                         };
-                                        dispatch(setChatMessages([...chatMessages, userMessage]));
+                                        // Use agent-specific action (AgentBuilder uses 'none' since no agent is selected during building)
+                                        dispatch(addChatMessageForAgent({ 
+                                            agentId: null, // AgentBuilder messages go to 'none' bucket
+                                            message: userMessage 
+                                        }));
                                         dispatch(setIsProcessingChat(true));
                                         
                                         try {
@@ -765,13 +933,17 @@ function KnowledgePageContent({
                                                     id: (Date.now() + 1).toString(),
                                                     role: "assistant" as const,
                                                     content: response.message || "I need more information to suggest the right tools for your agent.",
-                                                    timestamp: new Date().toISOString(),
+                                                    timestamp: new Date(),
                                                     needsClarification: true,
                                                     clarificationQuestions: questions,
                                                 };
                                                 
                                                 // Update chat messages: include user message + clarification message
-                                                dispatch(setChatMessages([...chatMessages, userMessage, clarificationMessage]));
+                                                // Use agent-specific action
+                                                dispatch(addChatMessageForAgent({ 
+                                                    agentId: null, 
+                                                    message: clarificationMessage
+                                                }));
                                                 dispatch(setIsProcessingChat(false));
                                                 return; // Exit early, don't process tools
                                             }
@@ -889,21 +1061,27 @@ function KnowledgePageContent({
                                                 id: (Date.now() + 1).toString(),
                                                 role: "assistant" as const,
                                                 content: response.message,
-                                                timestamp: new Date().toISOString(),
+                                                timestamp: new Date(),
                                                 suggestedTools: suggestedToolsList,
                                             };
-                                            // Include the user message we just added
-                                            dispatch(setChatMessages([...chatMessages, userMessage, assistantMessage]));
+                                            // Include assistant message using agent-specific action
+                                            dispatch(addChatMessageForAgent({ 
+                                                agentId: null, 
+                                                message: assistantMessage
+                                            }));
                                         } catch (error) {
                                             console.error("Failed to get suggestions:", error);
                                             const errorMessage = {
                                                 id: (Date.now() + 1).toString(),
                                                 role: "assistant" as const,
                                                 content: "Sorry, I couldn't generate suggestions. Please try again.",
-                                                timestamp: new Date().toISOString(),
+                                                timestamp: new Date(),
                                             };
-                                            // Include the user message we just added
-                                            dispatch(setChatMessages([...chatMessages, userMessage, errorMessage]));
+                                            // Include error message using agent-specific action
+                                            dispatch(addChatMessageForAgent({ 
+                                                agentId: null, 
+                                                message: errorMessage
+                                            }));
                                         } finally {
                                             dispatch(setIsProcessingChat(false));
                                         }
@@ -1072,25 +1250,91 @@ function KnowledgePageContent({
                                             (() => {
                                                 const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId || "");
                                                 const wsMessages = wsContext?.messages || [];
-                                                console.log(`[ChatPanel messages] currentSessionId=${currentSessionId}, isUUID=${isUUID}, conversationMessages.length=${conversationMessages.length}, wsMessages.length=${wsMessages.length}, isLoadingConversation=${isLoadingConversation}`);
+                                                
+                                                // Get agent-specific messages from Redux (already filtered by selector)
+                                                const agentKey = selectedAgentId || 'none';
+                                                
+                                                console.log(
+                                                    `[ChatPanel messages] currentSessionId=${currentSessionId}, ` +
+                                                    `selectedAgentId=${selectedAgentId}, agentKey=${agentKey}, ` +
+                                                    `chatMessages.length=${chatMessages.length}, ` +
+                                                    `conversationMessages.length=${conversationMessages.length}, ` +
+                                                    `wsMessages.length=${wsMessages.length}, ` +
+                                                    `isLoadingConversation=${isLoadingConversation}`
+                                                );
                                                 
                                                 // Use Map-based deduplication to ensure DB messages (source of truth) take precedence
-                                                // This prevents message jumping when messages exist in both DB and WebSocket
-                                                const messageMap = new Map<string, typeof conversationMessages[0]>();
+                                                // Message type matches what ChatPanel expects (with metadata, sources, etc.)
+                                                const messageMap = new Map<string, {
+                                                    id: string;
+                                                    role: "user" | "assistant";
+                                                    content: string;
+                                                    timestamp: Date;
+                                                    sources?: Array<{
+                                                        id: string;
+                                                        content_preview: string;
+                                                        score: number;
+                                                        metadata: Record<string, unknown>;
+                                                    }>;
+                                                    metadata?: Record<string, unknown>;
+                                                }>();
                                                 
-                                                // First, add all database messages (source of truth - these have correct timestamps from DB)
-                                                conversationMessages.forEach((msg) => {
+                                                // First, add all agent-specific messages from Redux (loaded from database with agent_id filter)
+                                                chatMessages.forEach((msg) => {
                                                     messageMap.set(msg.id, msg);
                                                 });
                                                 
-                                                console.log(`[ChatPanel messages] Starting with ${conversationMessages.length} conversation messages from database`);
+                                                console.log(`[ChatPanel messages] Starting with ${chatMessages.length} agent-specific messages from Redux (agent: ${agentKey})`);
                                                 
-                                                // Then, add WebSocket messages that don't exist in database (real-time updates)
-                                                // Only add if message doesn't already exist in map (DB messages take precedence)
+                                                // Then, add WebSocket messages that match the current agent (filtered by agent_id)
                                                 wsMessages.forEach((wsMsg) => {
-                                                    // Only add if message ID doesn't exist in map
-                                                    // Database messages are the source of truth, so don't overwrite them
-                                                    if (!messageMap.has(wsMsg.id)) {
+                                                    // Extract agent_id from WebSocket message metadata
+                                                    const wsAgentId = wsMsg.metadata?.agent_id || null;
+                                                    
+                                                    // Determine if this message should be shown
+                                                    let shouldShow = false;
+                                                    
+                                                    if (agentKey === 'none') {
+                                                        // No agent selected - show messages from:
+                                                        // - Default chat agent ("chat-agent")
+                                                        // - Messages with no agent_id (null/undefined)
+                                                        // - Messages with agent_id = "none"
+                                                        shouldShow = !wsAgentId || wsAgentId === 'chat-agent' || wsAgentId === 'none';
+                                                    } else {
+                                                        // Agent selected - only show messages for that specific agent
+                                                        shouldShow = wsAgentId === agentKey;
+                                                    }
+                                                    
+                                                    if (!shouldShow) {
+                                                        return; // Skip messages that don't match the current agent context
+                                                    }
+                                                    
+                                                    // Check if message already exists in map (from database)
+                                                    if (messageMap.has(wsMsg.id)) {
+                                                        // Message exists - merge WebSocket metadata to get real-time updates (like followups)
+                                                        const existingMsg = messageMap.get(wsMsg.id)!;
+                                                        messageMap.set(wsMsg.id, {
+                                                            ...existingMsg,
+                                                            // Merge metadata, with WebSocket metadata taking precedence for real-time fields
+                                                            metadata: {
+                                                                ...(existingMsg.metadata || {}),
+                                                                ...(wsMsg.metadata || {}),
+                                                                // Preserve user_id to identify who sent the message
+                                                                userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId || existingMsg.metadata?.userId,
+                                                            },
+                                                            // Update sources if provided in WebSocket message
+                                                            sources: Array.isArray(wsMsg.metadata?.sources)
+                                                                ? (wsMsg.metadata!.sources as Array<{
+                                                                    id: string;
+                                                                    content_preview: string;
+                                                                    score: number;
+                                                                    metadata: Record<string, unknown>;
+                                                                }>)
+                                                                : existingMsg.sources || [],
+                                                        });
+                                                        console.log(`[ChatPanel messages] Updated existing message ${wsMsg.id} with WebSocket metadata (followups, etc.)`);
+                                                    } else {
+                                                        // New message - add it
                                                         // Filter out system messages or convert to assistant
                                                         const role = wsMsg.role === "system" ? "assistant" : (wsMsg.role === "user" || wsMsg.role === "assistant" ? wsMsg.role : "assistant");
                                                         messageMap.set(wsMsg.id, {
@@ -1099,18 +1343,26 @@ function KnowledgePageContent({
                                                             content: wsMsg.content,
                                                             timestamp: wsMsg.timestamp 
                                                                 ? (typeof wsMsg.timestamp === 'string' 
-                                                                    ? wsMsg.timestamp 
-                                                                    : new Date(wsMsg.timestamp).toISOString())
-                                                                : new Date().toISOString(),
+                                                                    ? new Date(wsMsg.timestamp)
+                                                                    : wsMsg.timestamp instanceof Date
+                                                                    ? wsMsg.timestamp
+                                                                    : new Date(wsMsg.timestamp))
+                                                                : new Date(),
+                                                            sources: Array.isArray(wsMsg.metadata?.sources)
+                                                                ? (wsMsg.metadata!.sources as Array<{
+                                                                    id: string;
+                                                                    content_preview: string;
+                                                                    score: number;
+                                                                    metadata: Record<string, unknown>;
+                                                                }>)
+                                                                : [],
                                                             metadata: {
                                                                 ...(wsMsg.metadata || {}),
                                                                 // Preserve user_id to identify who sent the message
                                                                 userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId,
-                                                                // Include sources in metadata if present
-                                                                sources: Array.isArray(wsMsg.metadata?.sources) ? wsMsg.metadata?.sources : [],
                                                             }
                                                         });
-                                                        console.log(`[ChatPanel messages] Added WebSocket message from ${wsMsg.role}: ${wsMsg.content.substring(0, 50)}...`);
+                                                        console.log(`[ChatPanel messages] Added new WebSocket message for agent ${agentKey} from ${wsMsg.role}: ${wsMsg.content.substring(0, 50)}...`);
                                                     }
                                                 });
                                                 
@@ -1141,7 +1393,11 @@ function KnowledgePageContent({
                                                     // Fallback to timestamp if IDs are missing
                                                     return timeDiff;
                                                 });
-                                                console.log(`[ChatPanel messages] ✅ Returning ${merged.length} merged messages (${conversationMessages.length} from DB + ${merged.length - conversationMessages.length} from WebSocket)`);
+                                                console.log(
+                                                    `[ChatPanel messages] ✅ Returning ${merged.length} merged messages ` +
+                                                    `(${chatMessages.length} from Redux for agent ${agentKey} + ` +
+                                                    `${merged.length - chatMessages.length} from WebSocket)`
+                                                );
                                                 // ALWAYS return the merged array (even if empty) - this ensures messages from database are displayed
                                                 return merged;
                                             })()
@@ -1338,12 +1594,26 @@ function KnowledgePageContent({
             {/* Mind Map History Panel (slides in from right) */}
             {showMindMapHistory && (
                 <MindMapHistoryPanel
-                    sessionId={currentSessionId || undefined}
+                    userId={userId || undefined}
                     onClose={closeMindMapHistory}
                     onViewSnapshot={(snapshot) => {
                         console.log("[Studio] Viewing snapshot:", snapshot.snapshot_id);
-                        // TODO: Load the snapshot into ArchitectureView
-                        // You can dispatch an action to open the Architecture modal with this snapshot
+                        // Transform snapshot graph_data to ArchitectureView format
+                        const graphData = {
+                            success: true,
+                            nodes: snapshot.graph_data?.nodes || [],
+                            edges: snapshot.graph_data?.edges || [],
+                            metadata: snapshot.graph_data?.metadata || {},
+                            statistics: {
+                                tree_size: snapshot.nodes_count || 0,
+                                total_edges: snapshot.edges_count || 0,
+                                entities: snapshot.entities_count || 0,
+                                relationships: snapshot.relationships_count || 0,
+                            },
+                            source: snapshot.graph_data?.metadata?.source || "neo4j",
+                        };
+                        dispatch(setArchitectureGraphData(graphData));
+                        dispatch(openModal('showArchitecture'));
                         closeMindMapHistory();
                     }}
                 />

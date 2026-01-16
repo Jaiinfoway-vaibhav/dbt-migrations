@@ -145,15 +145,16 @@ services:
       - "5000:5000"  # MLflow UI and API
     environment:
       - MLFLOW_BACKEND_STORE_URI=postgresql://admin:${DB_PASSWORD:-devpassword123}@postgres:5432/mlflow
-      - MLFLOW_DEFAULT_ARTIFACT_ROOT=file:///mlflow/artifacts
+      - MLFLOW_DEFAULT_ARTIFACT_ROOT=mlflow-artifacts:/
+      - MLFLOW_ARTIFACTS_DESTINATION=/mlflow/artifacts
     volumes:
-      - mlflow_artifacts:/mlflow/artifacts
+      - "C:/PROJECTS/IntelliBooksStudio/mlflow_artifacts:/mlflow/artifacts"
     depends_on:
       postgres:
         condition: service_healthy
     # MLflow server reads from environment variables or command-line args
     # Using environment variables is more reliable with Docker Compose
-    command: mlflow server --host 0.0.0.0 --port 5000
+    command: mlflow server --host 0.0.0.0 --port 5000 --serve-artifacts --artifacts-destination /mlflow/artifacts
     healthcheck:
       test: [ "CMD", "wget", "-q", "--spider", "http://localhost:5000/health" ]
       interval: 30s

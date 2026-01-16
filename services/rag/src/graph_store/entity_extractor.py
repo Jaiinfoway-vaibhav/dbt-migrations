@@ -140,6 +140,31 @@ class EntityExtractor:
         else:
             logger.warning("No LLM provider configured for entity extraction")
 
+        # Initialize fallback client (always use gpt-4o-mini via OpenAI or OpenRouter)
+        # gpt-4o-mini is more reliable with structured JSON output
+        # Validate API key is not a placeholder before using it
+        openai_key = self.settings.openai_api_key
+        is_valid_openai_key = (
+            openai_key and 
+            not openai_key.startswith("your-") and 
+            not "placeholder" in openai_key.lower() and
+            len(openai_key) > 10  # Valid API keys are longer than placeholders
+        )
+        
+        if is_valid_openai_key:
+            from openai import AsyncOpenAI
+            self._fallback_client = AsyncOpenAI(api_key=openai_key)
+            self._fallback_model = "gpt-4o-mini"
+            logger.info("Fallback entity extraction model: OpenAI gpt-4o-mini")
+        elif self.settings.openrouter_api_key:
+            from openai import AsyncOpenAI
+            self._fallback_client = AsyncOpenAI(
+                base_url="https://openrouter.ai/api/v1",
+                api_key=self.settings.openrouter_api_key,
+            )
+            self._fallback_model = "openai/gpt-4o-mini"
+            logger.info("Fallback entity extraction model: OpenRouter gpt-4o-mini")
+
     async def _get_client(self):
         """Get primary client (for backward compatibility)."""
         await self._init_clients()

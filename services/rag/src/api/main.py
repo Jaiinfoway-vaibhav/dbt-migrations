@@ -532,9 +532,16 @@ async def query_knowledge_base(request: QueryRequest):
     If agent_id is provided, queries the agent-specific isolated collection.
     Otherwise, queries the default collection.
     """
+    import time
+    from services.shared.call_logger import CallLogger
+    
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
     logger.info(f"🔍 [query_knowledge_base] Query: '{request.query[:50]}...', agent_id: {request.agent_id}, top_k: {request.top_k}, filters: {request.filters}");
+    
+    start_time = time.time()
+    error = None
+    
     try:
         response = await pipeline.query(
             query=request.query,
@@ -544,7 +551,9 @@ async def query_knowledge_base(request: QueryRequest):
             agent_id=request.agent_id,  # Pass agent_id for collection isolation
         )
 
-        return {
+        duration_ms = (time.time() - start_time) * 1000
+        
+        result_dict = {
             "answer": response.answer,
             "sources": response.sources,
             "query": response.query,
@@ -552,9 +561,40 @@ async def query_knowledge_base(request: QueryRequest):
             "confidence": response.confidence,
             "retrieval_stats": response.retrieval_stats,
         }
+        
+        # Log the RAG call
+        CallLogger.log_rag_call(
+            query=request.query,
+            top_k=request.top_k,
+            filters=request.filters,
+            result=result_dict,
+            duration_ms=duration_ms,
+            agent_id=request.agent_id,
+            session_id=request.filters.get("session_id") if request.filters else None,
+            call_type="query",
+            error=None,
+        )
+
+        return result_dict
 
     except Exception as e:
+        error = e
+        duration_ms = (time.time() - start_time) * 1000
         logger.exception(f"Error querying knowledge base: {e}")
+        
+        # Log the failed call
+        CallLogger.log_rag_call(
+            query=request.query,
+            top_k=request.top_k,
+            filters=request.filters,
+            result={"error": str(e)},
+            duration_ms=duration_ms,
+            agent_id=request.agent_id,
+            session_id=request.filters.get("session_id") if request.filters else None,
+            call_type="query",
+            error=error,
+        )
+        
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -565,12 +605,15 @@ async def search_documents(request: QueryRequest):
     If agent_id is provided, searches the agent-specific isolated collection.
     Otherwise, searches the default collection.
     """
+    from services.shared.call_logger import CallLogger
+    
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
-    try:
-        start_time = time.time()
+    start_time = time.time()
+    error = None
 
+    try:
         # Log search request
         if request.agent_id:
             logger.info(f"🔍 [search_documents] Searching agent-specific collection for agent_id: {request.agent_id}, query: '{request.query[:50]}...'")
@@ -584,7 +627,9 @@ async def search_documents(request: QueryRequest):
             agent_id=request.agent_id,  # Pass agent_id for collection isolation
         )
 
-        return {
+        duration_ms = (time.time() - start_time) * 1000
+        
+        result_dict = {
             "query": request.query,
             "results": [
                 {
@@ -596,11 +641,42 @@ async def search_documents(request: QueryRequest):
                 for r in search_results
             ],
             "total_results": len(search_results),
-            "processing_time_ms": (time.time() - start_time) * 1000,
+            "processing_time_ms": duration_ms,
         }
+        
+        # Log the RAG search call
+        CallLogger.log_rag_call(
+            query=request.query,
+            top_k=request.top_k,
+            filters=request.filters,
+            result=result_dict,
+            duration_ms=duration_ms,
+            agent_id=request.agent_id,
+            session_id=request.filters.get("session_id") if request.filters else None,
+            call_type="search",
+            error=None,
+        )
+
+        return result_dict
 
     except Exception as e:
+        error = e
+        duration_ms = (time.time() - start_time) * 1000
         logger.exception(f"Error searching documents: {e}")
+        
+        # Log the failed call
+        CallLogger.log_rag_call(
+            query=request.query,
+            top_k=request.top_k,
+            filters=request.filters,
+            result={"error": str(e)},
+            duration_ms=duration_ms,
+            agent_id=request.agent_id,
+            session_id=request.filters.get("session_id") if request.filters else None,
+            call_type="search",
+            error=error,
+        )
+        
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1831,15 +1907,18 @@ async def list_knowledge_graph_snapshots(
     limit: int = 50,
     offset: int = 0,
 ):
-    """List all knowledge graph snapshots for a session."""
+    """List all knowledge graph snapshots for a session or user."""
     if not kg_repo:
         raise HTTPException(status_code=503, detail="Knowledge graph history not enabled")
 
     try:
         if session_id:
+            # Filter by session
             snapshots = await kg_repo.list_session_snapshots(session_id, limit, offset)
+        elif user_id:
+            # Get all snapshots for user across all sessions
+            snapshots = await kg_repo.list_user_snapshots(user_id, limit, offset)
         else:
-            # TODO: Add user-level listing if needed
             snapshots = []
 
         return {

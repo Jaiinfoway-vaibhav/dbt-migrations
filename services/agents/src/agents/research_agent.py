@@ -96,19 +96,24 @@ def knowledge_search(
             "error": "httpx not available",
         }
 
-    try:
-        import httpx
+    import httpx
+    import time
+    from services.shared.call_logger import CallLogger
 
-        # Extract agent_id from filters if present
-        agent_id = None
-        if filters and "agent_id" in filters:
-            agent_id = filters.get("agent_id")
-            logger.info(f"🔍 [knowledge_search] Agent ID found in filters: {agent_id}")
-        else:
-            logger.info(f"🔍 [knowledge_search] No agent_id in filters - will use default collection and filter out agent-specific docs")
-        
-        # Call the RAG service API with skip_llm=True
-        # This skips LLM synthesis in RAG since the Research agent will use its own LLM
+    # Extract agent_id from filters if present
+    agent_id = None
+    if filters and "agent_id" in filters:
+        agent_id = filters.get("agent_id")
+        logger.info(f"🔍 [knowledge_search] Agent ID found in filters: {agent_id}")
+    else:
+        logger.info(f"🔍 [knowledge_search] No agent_id in filters - will use default collection and filter out agent-specific docs")
+    
+    start_time = time.time()
+    error = None
+    
+    # Call the RAG service API with skip_llm=True
+    # This skips LLM synthesis in RAG since the Research agent will use its own LLM
+    try:
         with httpx.Client(timeout=30.0) as client:
             response = client.post(
                 f"{RAG_SERVICE_URL}/api/rag/query",
@@ -128,7 +133,17 @@ def knowledge_search(
         sources = rag_response.get("sources", [])
         confidence = rag_response.get("confidence", 0.0)
         retrieval_stats = rag_response.get("retrieval_stats", {})
-
+        
+        duration_ms = (time.time() - start_time) * 1000
+        
+        # Build result dict for logging
+        result_dict = {
+            "answer": answer,
+            "sources": sources,
+            "confidence": confidence,
+            "retrieval_stats": retrieval_stats,
+        }
+        
         # Log retrieval results
         logger.info("✅ Knowledge search completed via RAG service API")
         logger.info(f"   📊 Confidence: {confidence:.2f}")
@@ -144,7 +159,19 @@ def knowledge_search(
                 logger.info(f"      [{i}] Transcript: {transcript_id}, Score: {score:.3f}, Preview: {preview}...")
         else:
             logger.warning("   ⚠️  No sources retrieved from knowledge base")
-
+        
+        # Log the call
+        CallLogger.log_knowledge_base_call(
+            query=query,
+            top_k=top_k,
+            filters=filters,
+            result=result_dict,
+            duration_ms=duration_ms,
+            agent_id=agent_id,
+            session_id=filters.get("session_id") if filters else None,
+            error=None,
+        )
+        
         return {
             "answer": answer,
             "sources": sources,
@@ -152,26 +179,77 @@ def knowledge_search(
             "retrieval_stats": retrieval_stats,
         }
     except httpx.HTTPStatusError as e:
+        error = e
+        duration_ms = (time.time() - start_time) * 1000
         logger.error(f"❌ RAG service returned error: {e.response.status_code} - {e.response.text}")
-        return {
+        
+        error_result = {
             "answer": f"Error from knowledge base service: {e.response.status_code}",
             "sources": [],
             "error": str(e),
         }
+        
+        # Log the failed call
+        CallLogger.log_knowledge_base_call(
+            query=query,
+            top_k=top_k,
+            filters=filters,
+            result=error_result,
+            duration_ms=duration_ms,
+            agent_id=agent_id,
+            session_id=filters.get("session_id") if filters else None,
+            error=error,
+        )
+        
+        return error_result
     except httpx.ConnectError as e:
+        error = e
+        duration_ms = (time.time() - start_time) * 1000
         logger.error(f"❌ Cannot connect to RAG service at {RAG_SERVICE_URL}: {e}")
-        return {
+        
+        error_result = {
             "answer": "Knowledge base service is not available. Please ensure the RAG service is running.",
             "sources": [],
             "error": f"Connection error: {e}",
         }
+        
+        # Log the failed call
+        CallLogger.log_knowledge_base_call(
+            query=query,
+            top_k=top_k,
+            filters=filters,
+            result=error_result,
+            duration_ms=duration_ms,
+            agent_id=agent_id,
+            session_id=filters.get("session_id") if filters else None,
+            error=error,
+        )
+        
+        return error_result
     except Exception as e:
+        error = e
+        duration_ms = (time.time() - start_time) * 1000
         logger.error(f"❌ Knowledge search failed: {e}", exc_info=True)
-        return {
+        
+        error_result = {
             "answer": f"Error searching knowledge base: {str(e)}",
             "sources": [],
             "error": str(e),
         }
+        
+        # Log the failed call
+        CallLogger.log_knowledge_base_call(
+            query=query,
+            top_k=top_k,
+            filters=filters,
+            result=error_result,
+            duration_ms=duration_ms,
+            agent_id=agent_id,
+            session_id=filters.get("session_id") if filters else None,
+            error=error,
+        )
+        
+        return error_result
 
 
 def query_knowledge_base(
