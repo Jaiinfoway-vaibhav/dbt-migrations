@@ -194,7 +194,8 @@ function KnowledgePageContent({
     const containerRef = useRef<HTMLDivElement>(null);
 
     // Studio action state - controls which view is shown
-    const [selectedStudioAction, setSelectedStudioAction] = useState<string>("upload-source");
+    // Start with empty string - user must explicitly select an action
+    const [selectedStudioAction, setSelectedStudioAction] = useState<string>("");
 
     // AI context state - for AI feature integration with chat
     const [aiContext, setAIContext] = useState<import("@/lib/ai-features/types").AIContext | null>(null);
