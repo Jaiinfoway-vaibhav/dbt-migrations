@@ -1462,6 +1462,7 @@ class ResearchAgent(BaseAgent):
         self.user_id = user_id  # For accessing user's emails, repos, etc.
         self.enable_memory = enable_memory
         self.memory_manager = None  # Will be initialized if memory is enabled
+        self.document_id = None  # For document-specific RAG filtering
         
         # Get LLM settings
         llm_settings = create_llm_settings()
@@ -1686,15 +1687,22 @@ Remember: You have access to powerful integrations. Use them intelligently to he
             """Search UPLOADED documents (PDFs, docs) in current session knowledge base. NOT for emails/repos."""
             if filters is None:
                 filters = {}
-            # Add session_id filter if session_id is not "default"
-            if self.session_id and self.session_id != "default":
+            # Priority 1: Filter by document_id if specified (most specific)
+            if self.document_id:
+                filters["document_id"] = self.document_id
+            # Priority 2: Filter by session_id if session_id is not "default"
+            elif self.session_id and self.session_id != "default":
                 filters["session_id"] = self.session_id
             return knowledge_search(query, top_k=top_k, filters=filters)
 
         def session_query_knowledge_base(question: str, max_results: int = 5) -> str:
             """Query UPLOADED documents in knowledge base. Use list_gmail_messages/list_zoho_messages for emails."""
             filters = {}
-            if self.session_id and self.session_id != "default":
+            # Priority 1: Filter by document_id if specified (most specific)
+            if self.document_id:
+                filters["document_id"] = self.document_id
+            # Priority 2: Filter by session_id if session_id is not "default"
+            elif self.session_id and self.session_id != "default":
                 filters["session_id"] = self.session_id
             result = knowledge_search(question, top_k=max_results, filters=filters if filters else None)
 
@@ -1963,11 +1971,18 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 or input_data.get("message")
                 or input_data.get("text", "")
             )
-            
+
             if not query:
                 result.error = "No research query provided"
                 result.mark_complete()
                 return result
+
+            # Extract document_id if provided for document-specific RAG filtering
+            if "document_id" in input_data:
+                self.document_id = input_data.get("document_id")
+                self.logger.info(f"📄 Document-specific RAG filtering enabled: document_id={self.document_id}")
+            else:
+                self.document_id = None
 
             # Apply guardrails to input BEFORE invoking deep agent (same pattern as ChatAgent)
             from ..middleware import GuardrailsMiddleware

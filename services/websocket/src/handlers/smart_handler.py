@@ -778,16 +778,29 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
         enable_memory=True
     )
 
+    # Extract document_id from metadata if available for document-specific filtering
+    document_id = None
+    if message.metadata and isinstance(message.metadata, dict):
+        document_id = message.metadata.get("document_id")
+        if document_id:
+            logger.info(f"📄 Document-specific query detected: document_id={document_id}")
+
     # Add timeout to prevent hanging indefinitely
     try:
         logger.info(f"🤖 Starting research agent execution for session {message.session_id}")
+
+        # Prepare input data with optional document_id for RAG filtering
+        input_data = {
+            "query": message.content,
+            "question": message.content,
+            "message": message.content,
+            "text": message.content,
+        }
+        if document_id:
+            input_data["document_id"] = document_id
+
         agent_result = await asyncio.wait_for(
-            research_agent.safe_execute({
-                "query": message.content,
-                "question": message.content,
-                "message": message.content,
-                "text": message.content,
-            }),
+            research_agent.safe_execute(input_data),
             timeout=90.0  # 90 second timeout
         )
         logger.info(f"✅ Research agent completed successfully")

@@ -841,7 +841,7 @@ async def clear_knowledge_base(
 
                 try:
                     # Direct truncate on vector store
-                    pool = await pipeline._vector_store._get_pool()
+                    pool = await pipeline.vector_store._get_pool()
                     async with pool.acquire() as conn:
                         # Truncate tables
                         await conn.execute("TRUNCATE TABLE document_embeddings CASCADE;")
