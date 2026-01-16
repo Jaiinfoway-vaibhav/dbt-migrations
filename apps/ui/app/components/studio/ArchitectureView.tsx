@@ -415,32 +415,13 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                         </div>
                     </div>
                     <div className="flex items-center gap-1">
-                        <button
-                            onClick={fetchKnowledgeGraph}
-                            disabled={isLoading}
-                            className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-50"
-                            title="Refresh"
-                        >
-                            <RefreshCw size={isModal ? 18 : 16} className={isLoading ? 'animate-spin' : ''} />
-                        </button>
-                        <button
-                            onClick={onExpand}
-                            className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors"
-                        >
-                            <Maximize2 size={isModal ? 18 : 16} />
-                        </button>
                         {isModal && (
-                            <>
-                                <button className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                                    <Download size={18} />
-                                </button>
-                                <button
-                                    onClick={onClose}
-                                    className="ml-4 w-8 h-8 flex items-center justify-center bg-gray-100 text-gray-500 rounded-full hover:bg-gray-200 hover:text-gray-900 transition-all font-light text-xl"
-                                >
-                                    ×
-                                </button>
-                            </>
+                            <button
+                                onClick={onClose}
+                                className="w-8 h-8 flex items-center justify-center bg-gray-100 text-gray-500 rounded-full hover:bg-gray-200 hover:text-gray-900 transition-all font-light text-xl"
+                            >
+                                ×
+                            </button>
                         )}
                     </div>
                 </div>
