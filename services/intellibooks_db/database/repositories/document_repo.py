@@ -184,6 +184,50 @@ class DocumentRepository:
             logger.error(f"Failed to get documents for session: {e}")
             return []
 
+    async def get_by_user(
+        self,
+        user_id: str,
+        status: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """Get all documents for a specific user across all sessions."""
+        try:
+            async with self.pool.acquire() as conn:
+                if status:
+                    rows = await conn.fetch(
+                        """
+                        SELECT d.*, cs.session_id as session_string_id
+                        FROM documents d
+                        JOIN chat_sessions cs ON d.session_id = cs.id
+                        WHERE cs.user_id = $1 AND d.status = $2
+                        ORDER BY d.created_at DESC
+                        LIMIT $3 OFFSET $4
+                        """,
+                        user_id,
+                        status,
+                        limit,
+                        offset,
+                    )
+                else:
+                    rows = await conn.fetch(
+                        """
+                        SELECT d.*, cs.session_id as session_string_id
+                        FROM documents d
+                        JOIN chat_sessions cs ON d.session_id = cs.id
+                        WHERE cs.user_id = $1
+                        ORDER BY d.created_at DESC
+                        LIMIT $2 OFFSET $3
+                        """,
+                        user_id,
+                        limit,
+                        offset,
+                    )
+                return [dict(row) for row in rows]
+        except Exception as e:
+            logger.error(f"Failed to get documents for user {user_id}: {e}")
+            return []
+
     async def list_all(
         self,
         status: Optional[str] = None,

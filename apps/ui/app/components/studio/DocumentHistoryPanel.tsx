@@ -39,14 +39,16 @@ const DocumentHistoryPanel: React.FC<DocumentHistoryPanelProps> = ({ sessionId, 
 
             console.log('[DocumentHistory] 📄 Fetching documents...');
             console.log('[DocumentHistory] 📋 Session ID:', sessionId);
-            console.log('[DocumentHistory] 👤 User ID:', userId);
+            console.log('[DocumentHistory] 👤 User ID:', user?.id);
 
+            // Fetch ALL user's documents across all sessions for persistence
+            // This ensures documents are always visible even after switching sessions
             const params = new URLSearchParams();
-            if (sessionId) {
-                params.append('session_id', sessionId);
-                console.log('[DocumentHistory] ✅ Added session_id filter:', sessionId);
+            if (user?.id) {
+                params.append('user_id', user.id);
+                console.log('[DocumentHistory] ✅ Fetching documents for user:', user.id);
             } else {
-                console.warn('[DocumentHistory] ⚠️ No session_id provided - will fetch all documents');
+                console.log('[DocumentHistory] ⚠️ No user ID - fetching all documents');
             }
 
             const url = `${RAG_API_URL}/api/rag/documents?${params.toString()}`;
@@ -74,7 +76,7 @@ const DocumentHistoryPanel: React.FC<DocumentHistoryPanelProps> = ({ sessionId, 
 
     useEffect(() => {
         fetchDocuments();
-    }, [sessionId]);
+    }, [user?.id]); // Re-fetch when user changes, not session
 
     const handleDelete = async (documentId: string) => {
         if (!confirm('Are you sure you want to delete this document? This will remove it from the knowledge base.')) {
