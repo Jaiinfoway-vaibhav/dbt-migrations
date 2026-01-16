@@ -862,15 +862,20 @@ function KnowledgePageContent({
     const handleQuery = (query: string) => {
         if (!query.trim()) return;
 
-        console.log(`[Studio] Sending query from mind map: "${query.trim()}"`);
+        console.log(`[Studio] 🔍 Sending query: "${query.trim()}"`);
+        console.log(`[Studio] 🔌 WebSocket connected:`, wsContext?.isConnected);
+        console.log(`[Studio] 📋 Session ID:`, currentSessionId);
+        console.log(`[Studio] 👤 User ID:`, userId);
+        console.log(`[Studio] 🌐 WebSocket URL:`, wsContext ? 'initialized' : 'NOT initialized');
 
         // Use WebSocket's sendMessage - it goes through smart handler
         // which auto-detects intent (general_chat vs knowledge_query)
-        if (wsContext.isConnected && currentSessionId) {
+        if (wsContext?.isConnected && currentSessionId) {
+            console.log(`[Studio] ✅ Sending via WebSocket to session ${currentSessionId}`);
             wsContext.sendMessage(query.trim(), currentSessionId);
-            console.log(`[Studio] Query sent via WebSocket to session ${currentSessionId}`);
         } else {
-            console.warn("WebSocket not connected, cannot send query");
+            console.error(`[Studio] ❌ Cannot send - WS connected: ${wsContext?.isConnected}, Session: ${currentSessionId}`);
+            console.error(`[Studio] 🔴 WebSocket context:`, wsContext);
             alert("Chat is not connected. Please refresh the page.");
         }
     };

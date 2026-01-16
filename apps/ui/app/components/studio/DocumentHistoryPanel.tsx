@@ -37,21 +37,35 @@ const DocumentHistoryPanel: React.FC<DocumentHistoryPanelProps> = ({ sessionId, 
             setLoading(true);
             setError(null);
 
+            console.log('[DocumentHistory] 📄 Fetching documents...');
+            console.log('[DocumentHistory] 📋 Session ID:', sessionId);
+            console.log('[DocumentHistory] 👤 User ID:', userId);
+
             const params = new URLSearchParams();
             if (sessionId) {
                 params.append('session_id', sessionId);
+                console.log('[DocumentHistory] ✅ Added session_id filter:', sessionId);
+            } else {
+                console.warn('[DocumentHistory] ⚠️ No session_id provided - will fetch all documents');
             }
 
-            const response = await fetch(`${RAG_API_URL}/api/rag/documents?${params.toString()}`);
+            const url = `${RAG_API_URL}/api/rag/documents?${params.toString()}`;
+            console.log('[DocumentHistory] 🌐 API URL:', url);
+
+            const response = await fetch(url);
 
             if (!response.ok) {
                 throw new Error('Failed to fetch documents');
             }
 
             const data = await response.json();
+            console.log('[DocumentHistory] 📦 Response:', data);
+            console.log('[DocumentHistory] 📄 Documents count:', data.documents?.length || 0);
+            console.log('[DocumentHistory] 📄 Documents:', data.documents);
+
             setDocuments(data.documents || []);
         } catch (err) {
-            console.error('Error fetching documents:', err);
+            console.error('[DocumentHistory] ❌ Error fetching documents:', err);
             setError('Failed to load document history');
         } finally {
             setLoading(false);
