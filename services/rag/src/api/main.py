@@ -815,27 +815,24 @@ async def clear_knowledge_base(
             # User-specific clear - clears ALL user's documents across all sessions
             logger.info(f"🗑️ Clearing all documents for user: {user_id}")
 
-            # Get all user's sessions to clear from vector store
+            # Clear vector store directly by user_id (doesn't rely on documents table)
+            vector_deleted_count = 0
+            try:
+                vector_deleted_count = await pipeline._vector_store.delete_by_user_id(user_id)
+                logger.info(f"Vector store cleared for user {user_id}: {vector_deleted_count} chunks deleted")
+            except Exception as e:
+                logger.error(f"Failed to clear vector store for user {user_id}: {e}")
+
+            # Get all user's sessions from documents table (if available) to clear Neo4j
             user_sessions = []
             if document_repo:
                 try:
                     # Get all documents for this user to find their sessions
                     user_docs = await document_repo.get_by_user(user_id)
                     user_sessions = list(set(doc.get("session_string_id") for doc in user_docs if doc.get("session_string_id")))
-                    logger.info(f"Found {len(user_sessions)} sessions for user {user_id}")
+                    logger.info(f"Found {len(user_sessions)} sessions for user {user_id} in documents table")
                 except Exception as e:
                     logger.warning(f"Failed to get user sessions: {e}")
-
-            # Clear vector store for all user's sessions
-            vector_cleared_count = 0
-            for session_id in user_sessions:
-                try:
-                    if await pipeline.clear_session(session_id):
-                        vector_cleared_count += 1
-                except Exception as e:
-                    logger.warning(f"Failed to clear vector store for session {session_id}: {e}")
-
-            logger.info(f"Vector store cleared for {vector_cleared_count}/{len(user_sessions)} sessions")
 
             # Clear PostgreSQL documents for this user
             db_cleared = False
@@ -861,14 +858,14 @@ async def clear_knowledge_base(
                 logger.info(f"Neo4j cleared for {neo4j_cleared_count}/{len(user_sessions)} sessions")
 
             return {
-                "success": db_cleared,
-                "vector_store_cleared": vector_cleared_count > 0,
-                "vector_sessions_cleared": vector_cleared_count,
+                "success": vector_deleted_count > 0 or db_cleared,
+                "vector_store_cleared": vector_deleted_count > 0,
+                "vector_chunks_deleted": vector_deleted_count,
                 "db_cleared": db_cleared,
                 "documents_deleted": deleted_count,
                 "neo4j_cleared": neo4j_cleared_count > 0,
                 "neo4j_sessions_cleared": neo4j_cleared_count,
-                "message": f"Cleared {deleted_count} documents across {len(user_sessions)} sessions for user {user_id}",
+                "message": f"Cleared {vector_deleted_count} chunks from vector store and {deleted_count} documents from database for user {user_id}",
                 "user_id": user_id,
             }
 

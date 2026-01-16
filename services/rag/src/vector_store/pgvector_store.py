@@ -450,6 +450,33 @@ class PgVectorStore:
             logger.error(f"Failed to delete session documents: {e}")
             return False
 
+    async def delete_by_user_id(self, user_id: str) -> int:
+        """Delete all documents for a user across all sessions.
+
+        Args:
+            user_id: The user_id to delete documents for
+
+        Returns:
+            Number of chunks deleted
+        """
+        await self._ensure_initialized()
+
+        try:
+            pool = await self._get_pool()
+            async with pool.acquire() as conn:
+                # Delete where metadata contains user_id
+                result = await conn.execute(
+                    "DELETE FROM document_embeddings WHERE metadata->>'user_id' = $1",
+                    user_id
+                )
+                # Extract count from result string like "DELETE 62"
+                deleted_count = int(result.split()[-1]) if result and result.split() else 0
+                logger.info(f"Deleted {deleted_count} chunks for user {user_id} from vector store")
+                return deleted_count
+        except Exception as e:
+            logger.error(f"Failed to delete user documents from vector store: {e}")
+            return 0
+
     async def get_document(self, doc_id: str) -> Optional[Document]:
         """Get a document by ID."""
         await self._ensure_initialized()
