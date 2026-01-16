@@ -59,9 +59,10 @@ const STUDIO_ITEMS = [
 ];
 
 // Supported languages for audio overview
-const SUPPORTED_LANGUAGES = [
-    "हिन्दी", "বাংলা", "ગુજરાતી", "ಕನ್ನಡ", "മലയാളം", "मराठी", "ਪੰਜਾਬੀ", "தமிழ்", "తెలుగు"
-];
+// Temporarily disabled - will be enabled in future release
+// const SUPPORTED_LANGUAGES = [
+//     "हिन्दी", "বাংলা", "ગુજરાતી", "ಕನ್ನಡ", "മലയാളം", "मराठी", "ਪੰਜਾਬੀ", "தமிழ்", "తెలుగు"
+// ];
 
 interface GeneratedNote {
     id: string;
@@ -296,8 +297,8 @@ const StudioPanel: FC<StudioPanelProps> = ({
             </div>
 
             <div className={`flex-1 overflow-y-auto p-3 space-y-3 min-h-0 overflow-x-hidden transition-all duration-500 ${!hasSources ? 'opacity-60 grayscale scale-[0.98]' : 'opacity-100 grayscale-0 scale-100'}`}>
-                {/* Language Overview Banner */}
-                <div className="bg-[#f0fdf4] border border-[#dcfce7] p-3 rounded-xl shrink-0">
+                {/* Language Overview Banner - Temporarily disabled */}
+                {/* <div className="bg-[#f0fdf4] border border-[#dcfce7] p-3 rounded-xl shrink-0">
                     <p className="text-xs text-[#166534] leading-relaxed break-words">
                         Create an <span className="font-semibold whitespace-nowrap">Audio Overview</span> in:
                         <span className="whitespace-normal">
@@ -308,7 +309,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
                             ))}
                         </span>
                     </p>
-                </div>
+                </div> */}
 
                 {/* Grid Area */}
                 <div className="grid grid-cols-2 gap-2 shrink-0">
