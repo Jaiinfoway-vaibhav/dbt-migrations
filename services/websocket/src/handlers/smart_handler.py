@@ -8,6 +8,7 @@ This handler automatically determines whether to:
 Based on the user's message content and context.
 """
 
+import asyncio
 import logging
 import re
 import sys
