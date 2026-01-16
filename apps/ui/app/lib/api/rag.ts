@@ -70,11 +70,16 @@ export async function clearRAGDocuments(sessionId?: string): Promise<ClearRespon
 }
 
 /**
- * Clear entire knowledge base (all sessions)
+ * Clear knowledge base for a specific user
+ * @param userId - User ID to clear documents for (required for safety)
  */
-export async function clearKnowledgeBase(): Promise<ClearResponse> {
-  // No session_id means clear everything
-  const response = await ragApiClient.delete("/api/rag/clear");
+export async function clearKnowledgeBase(userId: string): Promise<ClearResponse> {
+  if (!userId) {
+    throw new Error("User ID is required to clear knowledge base");
+  }
+  const response = await ragApiClient.delete("/api/rag/clear", {
+    params: { user_id: userId }
+  });
   return response.data;
 }
 
