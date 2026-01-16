@@ -20,7 +20,6 @@ import {
 } from '@/lib/store/slices/studioDocumentsSlice';
 import { Document, UploadProgress } from '@/lib/store/slices/studioDocumentsSlice';
 import { uploadDocument, generateSessionId, createSession } from '@/lib/api/sessions';
-import { getDocumentSummary } from '@/lib/api/rag';
 import { useWebSocketContext } from '@/lib/websocket';
 
 export const useStudioDocuments = (userId: string) => {
@@ -137,37 +136,21 @@ export const useStudioDocuments = (userId: string) => {
           };
           dispatch(addDocument(newDocument));
 
-          // Generate and display document summary in chat via WebSocket context
-          try {
-            const summaryResult = await getDocumentSummary(result.document_id);
-
-            if (summaryResult.success && summaryResult.summary) {
-              const summaryMessage = {
-                id: `summary-${result.document_id}`,
-                role: "assistant" as const,
-                content: `📄 **${file.name}** uploaded successfully!\n\n**Summary:** ${summaryResult.summary}\n\n_${result.chunks_created} chunks indexed. You can now ask questions about this document._`,
-                timestamp: new Date(),
-              };
-              wsContext.addMessage(summaryMessage);
-            } else {
-              const basicMessage = {
-                id: `upload-${result.document_id}`,
-                role: "assistant" as const,
-                content: `📄 **${file.name}** uploaded successfully! ${result.chunks_created} chunks indexed. You can now ask questions about this document.`,
-                timestamp: new Date(),
-              };
-              wsContext.addMessage(basicMessage);
-            }
-          } catch (summaryError) {
-            console.error("Failed to generate summary:", summaryError);
-            const basicMessage = {
-              id: `upload-${result.document_id}`,
-              role: "assistant" as const,
-              content: `📄 **${file.name}** uploaded successfully! ${result.chunks_created} chunks indexed. You can now ask questions about this document.`,
-              timestamp: new Date(),
-            };
-            wsContext.addMessage(basicMessage);
-          }
+          // Show success message with suggested follow-up questions
+          const successMessage = {
+            id: `upload-${result.document_id}`,
+            role: "assistant" as const,
+            content: `✅ **${file.name}** uploaded successfully!\n\n${result.chunks_created} chunks have been indexed and are ready for analysis. You can now ask questions about this document.`,
+            timestamp: new Date(),
+            metadata: {
+              suggested_followups: [
+                `What is the main topic of ${file.name}?`,
+                `Summarize the key points from ${file.name}`,
+                `What are the important details in this document?`,
+              ],
+            },
+          };
+          wsContext.addMessage(successMessage);
         } else {
           throw new Error(result.error || "Upload failed");
         }
@@ -238,28 +221,21 @@ export const useStudioDocuments = (userId: string) => {
         };
         dispatch(addDocument(newDocument));
 
-        try {
-          const summaryResult = await getDocumentSummary(result.document_id);
-
-          if (summaryResult.success && summaryResult.summary) {
-            const summaryMessage = {
-              id: `summary-${result.document_id}`,
-              role: "assistant" as const,
-              content: `📄 **${filename}** added successfully!\n\n**Summary:** ${summaryResult.summary}\n\n_${result.chunks_created} chunks indexed. You can now ask questions about this content._`,
-              timestamp: new Date(),
-            };
-            wsContext.addMessage(summaryMessage);
-          }
-        } catch (summaryError) {
-          console.error("Failed to generate summary:", summaryError);
-          const basicMessage = {
-            id: `upload-${result.document_id}`,
-            role: "assistant" as const,
-            content: `📄 **${filename}** added successfully! ${result.chunks_created} chunks indexed. You can now ask questions about this content.`,
-            timestamp: new Date(),
-          };
-          wsContext.addMessage(basicMessage);
-        }
+        // Show success message with suggested follow-up questions
+        const successMessage = {
+          id: `upload-${result.document_id}`,
+          role: "assistant" as const,
+          content: `✅ **${filename}** added successfully!\n\n${result.chunks_created} chunks have been indexed and are ready for analysis. You can now ask questions about this content.`,
+          timestamp: new Date(),
+          metadata: {
+            suggested_followups: [
+              `What is the main topic of this content?`,
+              `Summarize the key points`,
+              `What are the important details in this content?`,
+            ],
+          },
+        };
+        wsContext.addMessage(successMessage);
       } else {
         throw new Error(result.error || "Upload failed");
       }
