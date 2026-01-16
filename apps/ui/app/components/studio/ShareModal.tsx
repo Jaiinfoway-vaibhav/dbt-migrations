@@ -61,13 +61,13 @@ const ShareModal: FC<ShareModalProps> = ({
     const searchInputRef = useRef<HTMLInputElement>(null);
 
     // Load collaborators when modal opens
-    useEffect(() => {
-        if (isOpen && sessionId && currentUserId) {
-            // Reset state when modal opens
-            setError("");
-            fetchCollaborators(sessionId);
-        }
-    }, [isOpen, sessionId, currentUserId]);
+    // useEffect(() => {
+    //     if (isOpen && sessionId && currentUserId) {
+    //         // Reset state when modal opens
+    //         setError("");
+    //         fetchCollaborators(sessionId);
+    //     }
+    // }, [isOpen, sessionId, currentUserId]);
 
     // User search with debounce
     useEffect(() => {
