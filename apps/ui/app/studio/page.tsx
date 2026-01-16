@@ -68,6 +68,15 @@ import {
   setSuggestedAgentConfig,
   setSuggestedTools,
 } from "@/lib/store/slices/studioAgentsSlice";
+import {
+  addMessage as addAgentBuilderMessage,
+  setIsProcessing as setAgentBuilderIsProcessing,
+  reset as resetAgentBuilder,
+} from "@/lib/store/slices/agentBuilderSlice";
+import {
+  selectAgentBuilderMessages,
+  selectAgentBuilderIsProcessing,
+} from "@/lib/store/selectors/agentBuilderSelectors";
 import { useQuery } from "@tanstack/react-query";
 import { motion, AnimatePresence } from "framer-motion";
 import Sidebar from "@/components/studio/Sidebar";
@@ -169,6 +178,14 @@ function KnowledgePageContent({
         }
     }, [dispatch, sidebarMode, isMobile]);
 
+    // Reset agent builder messages when entering create-agent mode
+    useEffect(() => {
+        if (sidebarMode === "create-agent") {
+            // Reset agent builder messages when entering create-agent mode
+            dispatch(resetAgentBuilder());
+        }
+    }, [sidebarMode, dispatch]);
+
     // Redux state - documents, agents, session
     const documents = useAppSelector(selectDocuments);
     const uploadProgress = useAppSelector(selectUploadProgress);
@@ -178,6 +195,8 @@ function KnowledgePageContent({
     const selectedSubagents = useAppSelector(selectSelectedSubagents);
     const chatMessages = useAppSelector(selectChatMessages);
     const isProcessingChat = useAppSelector(selectIsProcessingChat);
+    const agentBuilderMessages = useAppSelector(selectAgentBuilderMessages);
+    const isProcessingAgentBuilder = useAppSelector(selectAgentBuilderIsProcessing);
     const suggestedAgentConfig = useAppSelector(selectSuggestedAgentConfig);
     const selectedAgentId = useAppSelector(selectSelectedAgentId);
     const [agentFileUploadConfig, setAgentFileUploadConfig] = useState<{
@@ -875,30 +894,39 @@ function KnowledgePageContent({
                                     suggestedTools={suggestedTools}
                                     selectedSubagents={selectedSubagents}
                                     onSubagentsChange={setSelectedSubagents}
-                                    chatMessages={chatMessages}
+                                    chatMessages={sidebarMode === "create-agent" ? agentBuilderMessages : chatMessages}
                                     onSendChatMessage={async (message: string) => {
-                                        // Add user message using agent-specific action
+                                        const isAgentBuilder = sidebarMode === "create-agent";
+                                        
+                                        // Add user message using appropriate action based on mode
                                         const userMessage = {
                                             id: Date.now().toString(),
                                             role: "user" as const,
                                             content: message,
                                             timestamp: new Date(),
                                         };
-                                        // Use agent-specific action (AgentBuilder uses 'none' since no agent is selected during building)
-                                        dispatch(addChatMessageForAgent({ 
-                                            agentId: null, // AgentBuilder messages go to 'none' bucket
-                                            message: userMessage 
-                                        }));
-                                        dispatch(setIsProcessingChat(true));
+                                        
+                                        if (isAgentBuilder) {
+                                            // Use agent builder slice for create-agent mode (ephemeral, not saved to DB)
+                                            dispatch(addAgentBuilderMessage(userMessage));
+                                            dispatch(setAgentBuilderIsProcessing(true));
+                                        } else {
+                                            // Use global chat slice for other modes (persistent, saved to DB)
+                                            dispatch(addChatMessageForAgent({ 
+                                                agentId: null,
+                                                message: userMessage 
+                                            }));
+                                            dispatch(setIsProcessingChat(true));
+                                        }
                                         
                                         try {
                                             // Call backend API to get suggestions
-                                            // Backend will fetch conversation history from DB using session_id
+                                            // Don't pass session_id for agent builder (ephemeral chat)
                                             const { suggestTools } = await import('@/lib/api/agent_factory');
                                             const response = await suggestTools(
                                                 {
                                                     description: message,
-                                                    session_id: currentSessionId || undefined,
+                                                    session_id: isAgentBuilder ? undefined : (currentSessionId || undefined),
                                                 },
                                                 userId || "user-123"
                                             );
@@ -939,12 +967,16 @@ function KnowledgePageContent({
                                                 };
                                                 
                                                 // Update chat messages: include user message + clarification message
-                                                // Use agent-specific action
-                                                dispatch(addChatMessageForAgent({ 
-                                                    agentId: null, 
-                                                    message: clarificationMessage
-                                                }));
-                                                dispatch(setIsProcessingChat(false));
+                                                if (isAgentBuilder) {
+                                                    dispatch(addAgentBuilderMessage(clarificationMessage));
+                                                    dispatch(setAgentBuilderIsProcessing(false));
+                                                } else {
+                                                    dispatch(addChatMessageForAgent({ 
+                                                        agentId: null, 
+                                                        message: clarificationMessage
+                                                    }));
+                                                    dispatch(setIsProcessingChat(false));
+                                                }
                                                 return; // Exit early, don't process tools
                                             }
 
@@ -1064,11 +1096,16 @@ function KnowledgePageContent({
                                                 timestamp: new Date(),
                                                 suggestedTools: suggestedToolsList,
                                             };
-                                            // Include assistant message using agent-specific action
-                                            dispatch(addChatMessageForAgent({ 
-                                                agentId: null, 
-                                                message: assistantMessage
-                                            }));
+                                            
+                                            // Include assistant message using appropriate action based on mode
+                                            if (isAgentBuilder) {
+                                                dispatch(addAgentBuilderMessage(assistantMessage));
+                                            } else {
+                                                dispatch(addChatMessageForAgent({ 
+                                                    agentId: null, 
+                                                    message: assistantMessage
+                                                }));
+                                            }
                                         } catch (error) {
                                             console.error("Failed to get suggestions:", error);
                                             const errorMessage = {
@@ -1077,16 +1114,25 @@ function KnowledgePageContent({
                                                 content: "Sorry, I couldn't generate suggestions. Please try again.",
                                                 timestamp: new Date(),
                                             };
-                                            // Include error message using agent-specific action
-                                            dispatch(addChatMessageForAgent({ 
-                                                agentId: null, 
-                                                message: errorMessage
-                                            }));
+                                            
+                                            // Include error message using appropriate action based on mode
+                                            if (isAgentBuilder) {
+                                                dispatch(addAgentBuilderMessage(errorMessage));
+                                            } else {
+                                                dispatch(addChatMessageForAgent({ 
+                                                    agentId: null, 
+                                                    message: errorMessage
+                                                }));
+                                            }
                                         } finally {
-                                            dispatch(setIsProcessingChat(false));
+                                            if (isAgentBuilder) {
+                                                dispatch(setAgentBuilderIsProcessing(false));
+                                            } else {
+                                                dispatch(setIsProcessingChat(false));
+                                            }
                                         }
                                     }}
-                                    isProcessingChat={isProcessingChat}
+                                    isProcessingChat={sidebarMode === "create-agent" ? isProcessingAgentBuilder : isProcessingChat}
                                     onConversationSelect={async (sessionId: string) => {
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (userId) {

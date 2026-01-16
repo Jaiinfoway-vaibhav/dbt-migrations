@@ -229,7 +229,7 @@ class MCPRegistry:
                 "name": "github-mcp",
                 "version": "1.0.0",
                 "description": "GitHub integration MCP server",
-                "endpoint": os.getenv("GITHUB_MCP_URL", "http://localhost:8766"),
+                "endpoint": os.getenv("GITHUB_MCP_URL", "http://localhost:8772"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_repos", "description": "List repositories for the authenticated user"},
@@ -246,7 +246,7 @@ class MCPRegistry:
                 "name": "slack-mcp",
                 "version": "1.0.0",
                 "description": "Slack integration MCP server",
-                "endpoint": os.getenv("SLACK_MCP_URL", "http://localhost:8012"),
+                "endpoint": os.getenv("SLACK_MCP_URL", "http://localhost:8773"),
                 "transport": "http",
                 "tools": [
                     {"name": "send_message", "description": "Send a Slack message"},
@@ -260,7 +260,7 @@ class MCPRegistry:
                 "name": "teams-mcp",
                 "version": "1.0.0",
                 "description": "Microsoft Teams integration MCP server",
-                "endpoint": os.getenv("TEAMS_MCP_URL", "http://localhost:8013"),
+                "endpoint": os.getenv("TEAMS_MCP_URL", "http://localhost:8774"),
                 "transport": "http",
                 "tools": [
                     {"name": "send_channel_message", "description": "Send a Teams channel message"},
@@ -274,7 +274,7 @@ class MCPRegistry:
                 "name": "gmail-mcp",
                 "version": "1.0.0",
                 "description": "Gmail integration MCP server via Nango OAuth",
-                "endpoint": os.getenv("GMAIL_MCP_URL", "http://localhost:8014"),
+                "endpoint": os.getenv("GMAIL_MCP_URL", "http://localhost:8771"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_messages", "description": "List Gmail messages with optional filters"},
@@ -305,7 +305,7 @@ class MCPRegistry:
                 "name": "drive-mcp",
                 "version": "1.0.0",
                 "description": "Google Drive integration MCP server",
-                "endpoint": os.getenv("DRIVE_MCP_URL", "http://localhost:8015"),
+                "endpoint": os.getenv("DRIVE_MCP_URL", "http://localhost:8779"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_files", "description": "List Drive files"},
@@ -319,7 +319,7 @@ class MCPRegistry:
                 "name": "clickup-mcp",
                 "version": "1.0.0",
                 "description": "ClickUp integration MCP server",
-                "endpoint": os.getenv("CLICKUP_MCP_URL", "http://localhost:8016"),
+                "endpoint": os.getenv("CLICKUP_MCP_URL", "http://localhost:8776"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_workspaces", "description": "List all ClickUp workspaces (teams) the user belongs to"},
@@ -338,7 +338,7 @@ class MCPRegistry:
                 "name": "azure-devops-mcp",
                 "version": "1.0.0",
                 "description": "Azure DevOps integration MCP server",
-                "endpoint": os.getenv("AZURE_DEVOPS_MCP_URL", "http://localhost:8017"),
+                "endpoint": os.getenv("AZURE_DEVOPS_MCP_URL", "http://localhost:8780"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_work_items", "description": "List work items"},
@@ -352,7 +352,7 @@ class MCPRegistry:
                 "name": "zoom-mcp",
                 "version": "1.0.0",
                 "description": "Zoom integration MCP server",
-                "endpoint": os.getenv("ZOOM_MCP_URL", "http://localhost:8018"),
+                "endpoint": os.getenv("ZOOM_MCP_URL", "http://localhost:8775"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_meetings", "description": "List Zoom meetings"},
@@ -394,7 +394,7 @@ class MCPRegistry:
                 "name": "jira-mcp",
                 "version": "1.0.0",
                 "description": "Jira integration MCP server via Nango OAuth",
-                "endpoint": os.getenv("JIRA_MCP_URL", "http://localhost:8023"),
+                "endpoint": os.getenv("JIRA_MCP_URL", "http://localhost:8778"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_projects", "description": "List Jira projects"},
@@ -413,7 +413,7 @@ class MCPRegistry:
                 "name": "notion-mcp",
                 "version": "1.0.0",
                 "description": "Notion integration MCP server via Nango OAuth",
-                "endpoint": os.getenv("NOTION_MCP_URL", "http://localhost:8024"),
+                "endpoint": os.getenv("NOTION_MCP_URL", "http://localhost:8777"),
                 "transport": "http",
                 "tools": [
                     {"name": "search", "description": "Search Notion pages and databases"},
