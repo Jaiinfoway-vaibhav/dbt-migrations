@@ -101,7 +101,17 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
             } else {
               const errorText = await accessCheck.text();
               console.warn(`[Studio] ❌ Access denied: ${accessCheck.status} - ${errorText}`);
-              alert(`You don't have access to this session.`);
+              console.warn(`[Studio] Session: ${sessionId}, User: ${userId}`);
+
+              // If it's a 404, the session doesn't exist - continue to load user's sessions
+              if (accessCheck.status === 404) {
+                console.log(`[Studio] Session ${sessionId} not found, will load user's sessions instead...`);
+                // Fall through to load user's sessions below
+              } else {
+                // For 403 (permission denied), show error
+                alert(`You don't have access to this session. Loading your own sessions instead.`);
+              }
+              // Don't return here - let it fall through to load user's sessions
             }
           } catch (err) {
             console.error(`[Studio] ❌ Error checking access:`, err);

@@ -369,6 +369,12 @@ async def get_session(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    # Check if user owns this session (allow access if session has no owner for backwards compatibility)
+    session_user_id = session.get("user_id")
+    if session_user_id and session_user_id != user_id:
+        logger.warning(f"User {user_id} attempted to access session {session_id} owned by {session_user_id}")
+        raise HTTPException(status_code=403, detail="You don't have access to this session")
+
     result = {
         "session_id": session["session_id"],
         "title": session["title"],

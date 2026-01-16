@@ -41,14 +41,27 @@ def get_asyncpg():
 
 
 def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
-    """Lazy load sentence transformer model."""
+    """Lazy load sentence transformer model with caching."""
     global _sentence_transformer
     if _sentence_transformer is None:
         try:
             from sentence_transformers import SentenceTransformer
-            logger.info(f"Loading embedding model: {model_name}")
-            _sentence_transformer = SentenceTransformer(model_name)
-            logger.info(f"Loaded embedding model: {model_name}")
+            import os
+
+            # Set cache directory to avoid re-downloading
+            cache_dir = os.getenv("TRANSFORMERS_CACHE", os.path.expanduser("~/.cache/huggingface"))
+
+            logger.info(f"Loading embedding model: {model_name} (cache: {cache_dir})")
+
+            # Use local_files_only if model is already cached to avoid HuggingFace timeouts
+            try:
+                _sentence_transformer = SentenceTransformer(model_name, cache_folder=cache_dir, local_files_only=True)
+                logger.info(f"Loaded embedding model from cache: {model_name}")
+            except Exception as e:
+                # If not in cache, download with increased timeout
+                logger.info(f"Model not in cache, downloading (this may take a while): {e}")
+                _sentence_transformer = SentenceTransformer(model_name, cache_folder=cache_dir)
+                logger.info(f"Downloaded and loaded embedding model: {model_name}")
         except ImportError:
             logger.warning("SentenceTransformer not available, using simple embeddings")
             _sentence_transformer = SimpleEmbedder()

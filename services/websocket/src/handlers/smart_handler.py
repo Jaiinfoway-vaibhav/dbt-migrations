@@ -647,7 +647,7 @@ async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
 
 async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
     """Process message with research agent (RAG + live MCP calls)."""
-    
+
     if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
         return ChatResponse(
             type="message",
@@ -661,12 +661,42 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
 
     # Pass session_id to ResearchAgent so it can filter documents by session
     research_agent = ResearchAgent(session_id=message.session_id, enable_memory=True)
-    agent_result = await research_agent.safe_execute({
-        "query": message.content,
-        "question": message.content,
-        "message": message.content,
-        "text": message.content,
-    })
+
+    # Add timeout to prevent hanging indefinitely
+    try:
+        logger.info(f"🤖 Starting research agent execution for session {message.session_id}")
+        agent_result = await asyncio.wait_for(
+            research_agent.safe_execute({
+                "query": message.content,
+                "question": message.content,
+                "message": message.content,
+                "text": message.content,
+            }),
+            timeout=90.0  # 90 second timeout
+        )
+        logger.info(f"✅ Research agent completed successfully")
+    except asyncio.TimeoutError:
+        logger.error(f"⏱️ Research agent timed out after 90 seconds for session {message.session_id}")
+        return ChatResponse(
+            type="message",
+            content="⏱️ **Request Timeout**\n\nThe research took too long to complete (over 90 seconds). This might be due to:\n- Complex query requiring many knowledge base searches\n- LLM service being slow or unresponsive\n- Network issues\n\nPlease try:\n1. Simplifying your question\n2. Asking about a more specific topic\n3. Trying again in a moment",
+            role="assistant",
+            session_id=message.session_id,
+            message_id=str(uuid4()),
+            timestamp=datetime.utcnow(),
+            metadata={"intent": "knowledge_query", "rag_used": False, "timeout": True, "error": True},
+        )
+    except Exception as e:
+        logger.exception(f"❌ Research agent failed with exception: {e}")
+        return ChatResponse(
+            type="message",
+            content=f"I encountered an error while researching: {str(e)}. Please try again.",
+            role="assistant",
+            session_id=message.session_id,
+            message_id=str(uuid4()),
+            timestamp=datetime.utcnow(),
+            metadata={"intent": "knowledge_query", "rag_used": False, "error": True},
+        )
 
     if agent_result.success and agent_result.data:
         response_data = agent_result.data
