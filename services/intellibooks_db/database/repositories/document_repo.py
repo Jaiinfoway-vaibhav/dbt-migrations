@@ -48,41 +48,55 @@ class DocumentRepository:
                 logger.info(f"✅ [DocumentRepo.create] Session found, proceeding with INSERT")
 
                 import json
+                import asyncio
                 logger.info(f"📝 [DocumentRepo.create] INSERT params: doc_id={document_id}, session_uuid={session_uuid}, filename={filename}")
 
-                row = await conn.fetchrow(
-                    """
-                    INSERT INTO documents (
-                        document_id, session_id, filename, file_type,
-                        file_extension, file_size_bytes, chunks_count,
-                        total_chars, content_hash, extra_metadata, status
+                try:
+                    # Add timeout to prevent hanging
+                    row = await asyncio.wait_for(
+                        conn.fetchrow(
+                            """
+                            INSERT INTO documents (
+                                document_id, session_id, filename, file_type,
+                                file_extension, file_size_bytes, chunks_count,
+                                total_chars, content_hash, extra_metadata, status
+                            )
+                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'processing')
+                            ON CONFLICT (document_id) DO UPDATE SET
+                                filename = EXCLUDED.filename,
+                                file_type = EXCLUDED.file_type,
+                                updated_at = NOW()
+                            RETURNING *
+                            """,
+                            document_id,
+                            session_uuid,
+                            filename,
+                            file_type,
+                            file_extension,
+                            file_size_bytes,
+                            chunks_count,
+                            total_chars,
+                            content_hash,
+                            json.dumps(extra_metadata or {}),
+                        ),
+                        timeout=5.0  # 5 second timeout for INSERT
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'processing')
-                    ON CONFLICT (document_id) DO UPDATE SET
-                        filename = EXCLUDED.filename,
-                        file_type = EXCLUDED.file_type,
-                        updated_at = NOW()
-                    RETURNING *
-                    """,
-                    document_id,
-                    session_uuid,
-                    filename,
-                    file_type,
-                    file_extension,
-                    file_size_bytes,
-                    chunks_count,
-                    total_chars,
-                    content_hash,
-                    json.dumps(extra_metadata or {}),
-                )
 
-                logger.info(f"📝 [DocumentRepo.create] INSERT completed, row={'EXISTS' if row else 'NULL'}")
-                if row:
-                    logger.info(f"✅ [DocumentRepo.create] Document inserted successfully: {document_id}")
-                else:
-                    logger.error(f"❌ [DocumentRepo.create] INSERT returned NULL for document: {document_id}")
+                    logger.info(f"📝 [DocumentRepo.create] INSERT completed, row={'EXISTS' if row else 'NULL'}")
+                    if row:
+                        logger.info(f"✅ [DocumentRepo.create] Document inserted successfully: {document_id}")
+                    else:
+                        logger.error(f"❌ [DocumentRepo.create] INSERT returned NULL for document: {document_id}")
 
-                return dict(row) if row else None
+                    return dict(row) if row else None
+
+                except asyncio.TimeoutError:
+                    logger.error(f"❌ [DocumentRepo.create] INSERT TIMEOUT after 5s for document: {document_id}")
+                    return None
+                except Exception as insert_error:
+                    logger.error(f"❌ [DocumentRepo.create] INSERT ERROR: {insert_error}")
+                    logger.exception("Full INSERT error traceback:")
+                    return None
         except Exception as e:
             logger.error(f"Failed to create document: {e}")
             return None
