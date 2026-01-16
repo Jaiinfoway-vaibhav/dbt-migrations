@@ -293,6 +293,7 @@ async def list_sessions(x_user_id: Optional[str] = Header(None, alias="X-User-Id
                     "created_at": session["created_at"].isoformat() if session.get("created_at") else None,
                     "updated_at": session["updated_at"].isoformat() if session.get("updated_at") else None,
                     "last_message_at": session["last_message_at"].isoformat() if session.get("last_message_at") else None,
+                    "last_message_preview": (session.get("last_message_preview") or "")[:100] if session.get("last_message_preview") else None,
                 }
                 for session in db_sessions
             ],
@@ -554,13 +555,28 @@ async def notify_approval_request(
 
 
 @app.delete("/api/sessions/{session_id}")
-async def delete_session(session_id: str):
+async def delete_session(
+    session_id: str,
+    user_id: Optional[str] = Header(None, alias="X-User-Id")
+):
     """Delete a session and all its messages/documents."""
     if not session_repo:
         raise HTTPException(status_code=503, detail="Session persistence not enabled")
-
+    
+    # Verify user owns the session
+    if user_id:
+        session = await session_repo.get_by_session_id(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if session.get("user_id") != user_id:
+            raise HTTPException(status_code=403, detail="Not authorized to delete this session")
+    
     success = await session_repo.delete(session_id)
-    return {"success": success, "session_id": session_id}
+    if not success:
+        raise HTTPException(status_code=404, detail="Session not found or already deleted")
+    
+    logger.info(f"Session {session_id} deleted by user {user_id}")
+    return {"success": True, "session_id": session_id}
 
 
 @app.get("/api/sessions/{session_id}/messages")
@@ -590,11 +606,13 @@ async def get_session_messages(
                 "message_id": msg["message_id"],
                 "role": msg["role"],
                 "content": msg["content"],
+                "user_id": msg.get("user_id"),  # Include user_id for message attribution in shared sessions
                 "sources": msg.get("sources", []),
                 "intent": msg.get("intent"),
                 "rag_used": msg.get("rag_used", False),
                 "processing_time_ms": msg.get("processing_time_ms"),
                 "created_at": msg["created_at"].isoformat() if msg.get("created_at") else None,
+                "metadata": msg.get("metadata", {}),  # Include full metadata (contains requesting_user_id for AI responses)
             }
             for msg in messages
         ],
@@ -837,8 +855,15 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                         
                         if public_check and public_check.get("is_public"):
                             # Public session - allow connection without user_id requirement
-                            logger.info(f"✅ Allowing public session WebSocket: {session_id} (public share, user_id: {user_id or 'public'})")
-                            await manager.connect(websocket, session_id, user_id or "public")
+                            # For public sessions, check role (viewer by default, but could be collaborator if user_id provided)
+                            public_role = "viewer"  # Default for public access
+                            if user_id:
+                                # Check if user has explicit permission (collaborator)
+                                role_check = await get_session_user_role(db_pool, session_id, user_id, is_public_request=True)
+                                if role_check and role_check in ("owner", "editor"):
+                                    public_role = role_check
+                            logger.info(f"✅ Allowing public session WebSocket: {session_id} (public share, user_id: {user_id or 'public'}, role: {public_role})")
+                            await manager.connect(websocket, session_id, user_id or "public", role=public_role)
                             is_public_session = True  # Mark as public so we skip permission check
                         elif public_check:
                             # Session exists but is not public
@@ -855,7 +880,7 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
                             await websocket.close(code=1008, reason="Permission denied") # Policy Violation
                             return
                         logger.info(f"✅ User {user_id} has role {role} for session {session_id}")
-                        await manager.connect(websocket, session_id, user_id)
+                        await manager.connect(websocket, session_id, user_id, role=role)
                 except Exception as e:
                     logger.error(f"Error checking permissions for session {session_id}: {e}", exc_info=True)
                     # If permission check fails, still allow connection for temporary sessions
@@ -909,6 +934,18 @@ async def websocket_chat_endpoint(websocket: WebSocket, session_id: str, user_id
             message_type = message_data.get("type", "message")
 
             if message_type in ("message", "research", "smart"):
+                # Check permission: viewers cannot send messages
+                user_role = manager.get_connection_role(websocket)
+                if user_role == "viewer":
+                    error_msg = ErrorMessage(
+                        error="You don't have permission to send messages. This is a view-only session.",
+                        code="PERMISSION_DENIED",
+                        session_id=session_id,
+                    )
+                    await manager.send_personal_message(error_msg.model_dump(mode="json"), websocket)
+                    logger.warning(f"❌ Viewer {user_id} attempted to send message in session {session_id}")
+                    continue
+                
                 # Use message_id from frontend if provided, otherwise generate one
                 # This ensures the message_id matches between frontend and backend for consistency
                 user_message_id = message_data.get("message_id") or f"user-{int(time.time() * 1000)}-{uuid4().hex[:8]}"

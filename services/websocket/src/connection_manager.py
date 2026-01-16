@@ -20,9 +20,11 @@ class ConnectionManager:
         self.user_connections: Dict[str, Set[WebSocket]] = {}
         # WebSocket -> user_id mapping
         self.connection_users: Dict[WebSocket, str] = {}
+        # WebSocket -> role mapping (owner, editor, viewer)
+        self.connection_roles: Dict[WebSocket, str] = {}
 
-    async def connect(self, websocket: WebSocket, session_id: str, user_id: Optional[str] = None):
-        """Connect a WebSocket to a session, optionally tracking by user_id."""
+    async def connect(self, websocket: WebSocket, session_id: str, user_id: Optional[str] = None, role: Optional[str] = None):
+        """Connect a WebSocket to a session, optionally tracking by user_id and role."""
         # Note: websocket.accept() should already be called before this method
         
         if session_id not in self.active_connections:
@@ -38,9 +40,14 @@ class ConnectionManager:
             self.user_connections[user_id].add(websocket)
             self.connection_users[websocket] = user_id
         
+        # Track role if provided
+        if role:
+            self.connection_roles[websocket] = role
+        
         logger.info(
             f"Client connected to session {session_id}" +
             (f" (user: {user_id})" if user_id else "") +
+            (f" (role: {role})" if role else "") +
             f". Total connections: {len(self.active_connections[session_id])}"
         )
 
@@ -69,7 +76,15 @@ class ConnectionManager:
                     del self.user_connections[user_id]
             del self.connection_users[websocket]
         
+        # Remove role tracking if present
+        if websocket in self.connection_roles:
+            del self.connection_roles[websocket]
+        
         logger.info(f"Client disconnected from session {session_id}")
+    
+    def get_connection_role(self, websocket: WebSocket) -> Optional[str]:
+        """Get the role for a WebSocket connection."""
+        return self.connection_roles.get(websocket)
 
     async def send_personal_message(self, message: dict, websocket: WebSocket):
         """Send a message to a specific WebSocket connection."""

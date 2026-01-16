@@ -27,11 +27,15 @@ import {
   selectSelectedAgentId,
   selectSuggestedTools,
   selectCurrentSessionId,
+  selectActiveSessionId,
   selectConversationMessages,
   selectIsLoadingConversation,
   selectUserConversationRole,
   selectPendingGeneration,
   selectIsInitialized,
+  selectActiveSessionGlobalChat,
+  selectShareToken,
+  selectIsSharedSession,
 } from "@/lib/store/selectors/studioSelectors";
 import {
   setMobileSidebar,
@@ -55,11 +59,19 @@ import {
   setConversationMessages,
   setUserConversationRole,
   setIsLoadingConversation,
+  setActiveSessionId,
+  setGlobalChatMessages,
+  addGlobalChatMessage,
+  removeSessionFromState,
+  setShareToken,
+  setIsSharedSession,
+  setShareTokenForSession,
 } from "@/lib/store/slices/studioSessionSlice";
 import {
   setSelectedTool,
   setSelectedTools,
   setSelectedSubagents,
+  setSelectedAgentId,
   setChatMessages, // Deprecated: kept for backward compatibility
   addChatMessageForAgent,
   setChatMessagesForAgent,
@@ -98,6 +110,11 @@ import {
     listSessions,
     updateSessionTitle,
     fetchDocuments,
+    getGlobalChatMessages,
+    createNewSession,
+    deleteSession,
+    getPublicSession,
+    getSessionWithRole,
 } from "@/lib/api/sessions";
 // Document operations are now handled by useStudioDocuments hook
 import { getRAGStats, uploadAgentFile } from "@/lib/api/rag";
@@ -203,6 +220,7 @@ function KnowledgePageContent({
         allowFileUpload: boolean;
         allowedFileTypes: string[];
     }>({ allowFileUpload: false, allowedFileTypes: [] });
+    const activeSessionId = useAppSelector((state) => state.studioSession.activeSessionId);
 
     // Fetch agent config when selectedAgentId changes
     useEffect(() => {
@@ -228,6 +246,216 @@ function KnowledgePageContent({
 
         fetchAgentConfig();
     }, [selectedAgentId, userId]);
+
+    // Session switching and new chat handlers
+    const globalChats = useAppSelector((state) => state.studioSession.globalChats);
+    const shareToken = useAppSelector(selectShareToken);
+    const isSharedSession = useAppSelector(selectIsSharedSession);
+    
+    // Check for shareToken in URL and load public session
+    useEffect(() => {
+        const loadSharedSession = async () => {
+            if (!userId) return;
+            
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlShareToken = urlParams.get('shareToken');
+            
+            if (urlShareToken && urlShareToken !== shareToken) {
+                try {
+                    console.log(`[Studio] 🔗 Loading shared session with token: ${urlShareToken}`);
+                    dispatch(setIsLoadingConversation(true));
+                    
+                    const session = await getPublicSession(urlShareToken, userId);
+                    
+                    // Set shared session state
+                    dispatch(setShareToken(urlShareToken));
+                    dispatch(setIsSharedSession(true));
+                    dispatch(setShareTokenForSession({ sessionId: session.session_id, token: urlShareToken }));
+                    dispatch(setCurrentSessionId(session.session_id));
+                    dispatch(setActiveSessionId(session.session_id));
+                    dispatch(setUserConversationRole(session.user_role || "viewer"));
+                    
+                    // Load all messages for the shared session (from all users)
+                    if (session.messages && session.messages.length > 0) {
+                        const reduxMessages = session.messages.map(msg => ({
+                            id: msg.message_id,
+                            role: msg.role as "user" | "assistant",
+                            content: msg.content,
+                            timestamp: msg.created_at || new Date().toISOString(),
+                            metadata: {
+                                ...(msg.metadata || {}),
+                                // Include user_id and requesting_user_id for attribution
+                                ...(msg.user_id ? { user_id: msg.user_id } : {}),
+                                ...(msg.metadata?.requesting_user_id ? { requesting_user_id: msg.metadata.requesting_user_id } : {}),
+                                sources: msg.sources,
+                                intent: msg.intent,
+                                rag_used: msg.rag_used,
+                                processing_time_ms: msg.processing_time_ms,
+                            },
+                        }));
+                        dispatch(setGlobalChatMessages({ sessionId: session.session_id, messages: reduxMessages }));
+                        console.log(`[Studio] ✅ Loaded ${reduxMessages.length} messages for shared session`);
+                    } else {
+                        dispatch(setGlobalChatMessages({ sessionId: session.session_id, messages: [] }));
+                    }
+                    
+                    // Update URL without shareToken (use sessionId instead)
+                    router.push(`/studio?sessionId=${session.session_id}`, { scroll: false });
+                } catch (error) {
+                    console.error(`[Studio] ❌ Failed to load shared session:`, error);
+                    alert("Failed to load shared session. It may not exist or is no longer public.");
+                    // Clear shareToken from URL
+                    router.push('/studio', { scroll: false });
+                } finally {
+                    dispatch(setIsLoadingConversation(false));
+                }
+            } else if (!urlShareToken && shareToken) {
+                // shareToken was removed from URL, clear shared session state
+                dispatch(setShareToken(null));
+                dispatch(setIsSharedSession(false));
+            }
+        };
+        
+        loadSharedSession();
+    }, [userId, router, dispatch, shareToken]);
+  
+    // Handle session switching (Redux-first approach)
+    const handleSessionSwitch = async (sessionId: string) => {
+        console.log(`[Studio] Switching to session: ${sessionId}`);
+        
+        // Check Redux store first
+        const existingMessages = globalChats[sessionId];
+        
+        if (existingMessages && existingMessages.length > 0) {
+            // Load from Redux cache
+            console.log(`[Studio] ✅ Loading ${existingMessages.length} messages from Redux cache`);
+            dispatch(setActiveSessionId(sessionId));
+            dispatch(setCurrentSessionId(sessionId));
+            dispatch(setSelectedAgentId(null)); // Reset to global chat
+            onSessionChange(sessionId);
+            router.push(`/studio?sessionId=${sessionId}`, { scroll: false });
+        } else {
+            // Fetch from backend
+            console.log(`[Studio] 📡 Fetching messages from backend for session: ${sessionId}`);
+            dispatch(setIsLoadingConversation(true));
+            dispatch(setActiveSessionId(sessionId));
+            dispatch(setCurrentSessionId(sessionId));
+            dispatch(setSelectedAgentId(null)); // Reset to global chat
+            
+            try {
+                const messages = await getGlobalChatMessages(sessionId, 100);
+                // Convert API messages to Redux format
+                const reduxMessages = messages.map(msg => ({
+                    id: msg.message_id,
+                    role: msg.role as "user" | "assistant",
+                    content: msg.content,
+                    timestamp: msg.created_at || new Date().toISOString(),
+                    metadata: {
+                        ...(msg.metadata || {}),
+                        // Preserve user attribution for shared sessions
+                        ...(msg.user_id ? { user_id: msg.user_id } : {}),
+                        ...(msg.metadata?.requesting_user_id ? { requesting_user_id: msg.metadata.requesting_user_id } : {}),
+                        sources: msg.sources,
+                        intent: msg.intent,
+                        rag_used: msg.rag_used,
+                        processing_time_ms: msg.processing_time_ms,
+                    },
+                }));
+                
+                // Store in Redux
+                dispatch(setGlobalChatMessages({ sessionId, messages: reduxMessages }));
+                console.log(`[Studio] ✅ Loaded and cached ${reduxMessages.length} messages for session ${sessionId}`);
+                
+                // Reconnect WebSocket and update URL
+                onSessionChange(sessionId);
+                router.push(`/studio?sessionId=${sessionId}`, { scroll: false });
+            } catch (error) {
+                console.error(`[Studio] ❌ Failed to load session messages:`, error);
+                alert("Failed to load session. Please try again.");
+            } finally {
+                dispatch(setIsLoadingConversation(false));
+            }
+        }
+    };
+
+    // Handle new chat creation
+    const handleNewChat = async () => {
+        console.log(`[Studio] 🆕 Creating new chat session`);
+        console.log(`[Studio] Current activeSessionId before new chat:`, activeSessionId);
+        console.log(`[Studio] Current globalChats keys:`, Object.keys(globalChats));
+        console.log(`[Studio] Current globalChats:`, globalChats);
+        
+        if (!userId) {
+            alert("Please sign in to create a new chat");
+            return;
+        }
+        
+        try {
+            // Backend creates new session and generates session_id
+            const newSession = await createNewSession(userId, "New Notebook");
+            const newSessionId = newSession.session_id;
+            
+            console.log(`[Studio] ✅ Created new session: ${newSessionId}`);
+            console.log(`[Studio] 📝 Setting activeSessionId to: ${newSessionId}`);
+            console.log(`[Studio] 📝 Setting currentSessionId to: ${newSessionId}`);
+            console.log(`[Studio] 📝 Clearing selectedAgentId (setting to null)`);
+            console.log(`[Studio] 📝 Initializing globalChats[${newSessionId}] = []`);
+            
+            // Switch to new session
+            dispatch(setActiveSessionId(newSessionId));
+            dispatch(setCurrentSessionId(newSessionId));
+            dispatch(setSelectedAgentId(null)); // Reset to global chat
+            dispatch(setGlobalChatMessages({ sessionId: newSessionId, messages: [] })); // Empty array for new session
+            
+            console.log(`[Studio] ✅ Redux actions dispatched`);
+            console.log(`[Studio] 📡 Calling onSessionChange with: ${newSessionId}`);
+            
+            // Reconnect WebSocket and update URL
+            onSessionChange(newSessionId);
+            router.push(`/studio?sessionId=${newSessionId}`, { scroll: false });
+            
+            console.log(`[Studio] ✅ New chat session setup complete`);
+        } catch (error) {
+            console.error(`[Studio] ❌ Failed to create new session:`, error);
+            alert("Failed to create new chat. Please try again.");
+        }
+    };
+
+    // Handle session deletion
+    const handleSessionDelete = async (sessionId: string) => {
+        if (!userId) {
+            throw new Error("Please sign in to delete sessions");
+        }
+
+        const wasActiveSession = sessionId === activeSessionId || sessionId === currentSessionId;
+        
+        try {
+            // Delete from backend (cascades to messages and documents)
+            await deleteSession(sessionId, userId);
+            
+            // Remove from Redux state
+            dispatch(removeSessionFromState(sessionId));
+            
+            // If deleted session was active, switch to another session
+            if (wasActiveSession) {
+                // Get remaining sessions
+                const remainingSessions = await listSessions(userId);
+                const otherSessions = remainingSessions.sessions.filter(s => s.session_id !== sessionId);
+                
+                if (otherSessions.length > 0) {
+                    // Switch to the latest session
+                    const latestSession = otherSessions[0]; // Sessions are sorted by last_message_at DESC
+                    await handleSessionSwitch(latestSession.session_id);
+                } else {
+                    // No sessions left, create a new one
+                    await handleNewChat();
+                }
+            }
+        } catch (error) {
+            console.error(`[Studio] ❌ Failed to delete session:`, error);
+            throw error; // Re-throw to let SessionManagementPanel handle the error display
+        }
+    };
 
     // Load agent-specific messages when agent is selected
     useEffect(() => {
@@ -376,43 +604,69 @@ function KnowledgePageContent({
                 metadata: wsMsg.metadata || {},
             };
             
-            if (existingMsgIndex >= 0) {
-                // Message exists - update it with WebSocket metadata (for real-time updates like followups)
-                // We need to replace the message in the array
-                const updatedMessages = [...currentReduxMessages];
-                updatedMessages[existingMsgIndex] = {
-                    ...updatedMessages[existingMsgIndex],
-                    ...chatMessage,
-                    // Merge metadata, with WebSocket metadata taking precedence
-                    metadata: {
-                        ...(updatedMessages[existingMsgIndex].metadata || {}),
-                        ...(wsMsg.metadata || {}),
-                    },
-                };
-                dispatch(setChatMessagesForAgent({ 
-                    agentId: selectedAgentId, 
-                    messages: updatedMessages 
-                }));
-                console.log(`[Studio] ✅ Updated existing message in Redux with WebSocket metadata (followups, etc.) for agent ${agentKey}`);
-            } else {
-                // New message - add it
-                dispatch(addChatMessageForAgent({ 
-                    agentId: selectedAgentId, 
-                    message: chatMessage 
-                }));
-                console.log(`[Studio] ✅ Added new WebSocket message to Redux for agent ${agentKey}: ${wsMsg.content.substring(0, 50)}...`);
+            if (agentKey === 'none' && activeSessionId) {
+                // Global chat: Add to global chat Redux slice for active session
+                const currentGlobalMessages = globalChats[activeSessionId] || [];
+                const globalMsgIndex = currentGlobalMessages.findIndex(msg => msg.id === wsMsg.id);
+                
+                if (globalMsgIndex >= 0) {
+                    // Message exists - update it
+                    const updatedMessages = [...currentGlobalMessages];
+                    updatedMessages[globalMsgIndex] = {
+                        ...updatedMessages[globalMsgIndex],
+                        ...chatMessage,
+                        metadata: {
+                            ...(updatedMessages[globalMsgIndex].metadata || {}),
+                            ...(wsMsg.metadata || {}),
+                        },
+                    };
+                    dispatch(setGlobalChatMessages({ sessionId: activeSessionId, messages: updatedMessages }));
+                    console.log(`[Studio] ✅ Updated existing global chat message in Redux for session ${activeSessionId}`);
+                } else {
+                    // New message - add to global chat
+                    dispatch(addGlobalChatMessage({ sessionId: activeSessionId, message: chatMessage }));
+                    console.log(`[Studio] ✅ Added new WebSocket message to global chat Redux for session ${activeSessionId}`);
+                }
+            } else if (selectedAgentId) {
+                // Agent-specific chat: Add to agent-specific Redux slice
+                if (existingMsgIndex >= 0) {
+                    // Message exists - update it with WebSocket metadata (for real-time updates like followups)
+                    const updatedMessages = [...currentReduxMessages];
+                    updatedMessages[existingMsgIndex] = {
+                        ...updatedMessages[existingMsgIndex],
+                        ...chatMessage,
+                        // Merge metadata, with WebSocket metadata taking precedence
+                        metadata: {
+                            ...(updatedMessages[existingMsgIndex].metadata || {}),
+                            ...(wsMsg.metadata || {}),
+                        },
+                    };
+                    dispatch(setChatMessagesForAgent({ 
+                        agentId: selectedAgentId, 
+                        messages: updatedMessages 
+                    }));
+                    console.log(`[Studio] ✅ Updated existing message in Redux with WebSocket metadata (followups, etc.) for agent ${agentKey}`);
+                } else {
+                    // New message - add it
+                    dispatch(addChatMessageForAgent({ 
+                        agentId: selectedAgentId, 
+                        message: chatMessage 
+                    }));
+                    console.log(`[Studio] ✅ Added new WebSocket message to Redux for agent ${agentKey}: ${wsMsg.content.substring(0, 50)}...`);
+                }
             }
             
             // Mark as processed for this agent
             processedSet.add(wsMsg.id);
-            
-            console.log(`[Studio] ✅ Added WebSocket message to Redux for agent ${agentKey}: ${wsMsg.content.substring(0, 50)}...`);
         });
-    }, [wsContext?.messages?.length, selectedAgentId, chatMessages, dispatch]); // Include chatMessages to check for duplicates
+    }, [wsContext?.messages?.length, selectedAgentId, chatMessages, dispatch, activeSessionId, globalChats]); // Include activeSessionId and globalChats for global chat updates
     const suggestedTools = useAppSelector(selectSuggestedTools);
     const conversationMessages = useAppSelector(selectConversationMessages);
+    const activeSessionGlobalChat = useAppSelector(selectActiveSessionGlobalChat);
     const isLoadingConversation = useAppSelector(selectIsLoadingConversation);
     const userConversationRole = useAppSelector(selectUserConversationRole);
+    const shareTokenFromState = useAppSelector(selectShareToken);
+    const isSharedFromState = useAppSelector(selectIsSharedSession);
     const pendingGeneration = useAppSelector(selectPendingGeneration);
 
     // Meeting recording state - managed at page level so it persists when modal closes
@@ -687,13 +941,7 @@ function KnowledgePageContent({
         }
     }, [dispatch, sidebarMode, isStudioCollapsed, studioWidth, containerRef]);
 
-    // NOTE: startResizingSidebar and startResizingStudio are now provided by useStudioLayout hook
-    // The duplicate definitions below have been removed.
 
-    // OLD HANDLER CODE REMOVED - All handlers are now in hooks:
-    // - handleFileUpload, handleTextUpload, handleDeleteDocument, handleClearAll, handleClearKnowledgeBase from useStudioDocuments
-    // - handleAgentSelect, handleAgentEdit, handleAgentDelete from useStudioAgents
-    // - startResizingSidebar, startResizingStudio from useStudioLayout
 
     // Check if we have sources
     const hasSources = documents.length > 0;
@@ -807,29 +1055,8 @@ function KnowledgePageContent({
                             console.log(`[Studio] Access check response status: ${accessCheck.status}`);
 
                             if (accessCheck.ok) {
-                                const conversationData = await accessCheck.json();
-                                console.log(`[Studio] ✅ Access verified, conversation data:`, {
-                                    id: conversationData.id,
-                                    title: conversationData.title,
-                                    messageCount: conversationData.messages?.length || 0
-                                });
-
-                                // Clear previous conversation messages and state
-                                dispatch(setConversationMessages([]));
-                                dispatch(setUserConversationRole(null));
-                                dispatch(setIsLoadingConversation(true));
-                                
-                                // Set the new conversation ID - this will trigger loadConversation useEffect
-                                console.log(`[Studio] Setting currentSessionId to: ${conversationId}`);
-                                dispatch(setCurrentSessionId(conversationId));
-                                
-                                // Call onSessionChange to ensure WebSocket connects
-                                console.log(`[Studio] Calling onSessionChange with: ${conversationId}`);
-                                onSessionChange(conversationId);
-
-                                // Update URL without reload to reflect the conversation
-                                router.push(`/studio?conversationId=${conversationId}`, { scroll: false });
-
+                                // Use handleSessionSwitch for Redux-first loading
+                                await handleSessionSwitch(conversationId);
                                 console.log(`[Studio] ✅ Conversation switch initiated for: ${conversationId}`);
                             } else {
                                 const errorText = await accessCheck.text();
@@ -1168,6 +1395,7 @@ function KnowledgePageContent({
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (userId) {
                                             try {
+                                                // Verify access first
                                                 const accessCheckHeaders: Record<string, string> = {};
                                                 if (userId) {
                                                     accessCheckHeaders["X-User-Id"] = userId;
@@ -1176,12 +1404,8 @@ function KnowledgePageContent({
                                                     headers: accessCheckHeaders
                                                 });
                                                 if (accessCheck.ok) {
-                                                    dispatch(setConversationMessages([]));
-                                                    dispatch(setUserConversationRole(null));
-                                                    dispatch(setIsLoadingConversation(true));
-                                                    dispatch(setCurrentSessionId(sessionId));
-                                                    onSessionChange(sessionId);
-                                                    router.push(`/studio?sessionId=${sessionId}`, { scroll: false });
+                                                    // Use handleSessionSwitch for Redux-first loading
+                                                    await handleSessionSwitch(sessionId);
                                                 } else {
                                                     alert("You don't have access to this session.");
                                                 }
@@ -1191,6 +1415,7 @@ function KnowledgePageContent({
                                             }
                                         }
                                     }}
+                                    onNewChat={handleNewChat}
                                 />
                             </div>
                         </motion.div>
@@ -1321,167 +1546,17 @@ function KnowledgePageContent({
                                             allowFileUpload={agentFileUploadConfig.allowFileUpload}
                                             allowedFileTypes={agentFileUploadConfig.allowedFileTypes}
                                             onFileSelect={handleAgentFileUpload}
-                                            messages={
-                                            // ALWAYS use conversationMessages (loaded from database) for ALL session types
-                                            // Merge with WebSocket messages for real-time updates
-                                            (() => {
-                                                const isUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(currentSessionId || "");
-                                                const wsMessages = wsContext?.messages || [];
-                                                
-                                                // Get agent-specific messages from Redux (already filtered by selector)
-                                                const agentKey = selectedAgentId || 'none';
-                                                
-                                                console.log(
-                                                    `[ChatPanel messages] currentSessionId=${currentSessionId}, ` +
-                                                    `selectedAgentId=${selectedAgentId}, agentKey=${agentKey}, ` +
-                                                    `chatMessages.length=${chatMessages.length}, ` +
-                                                    `conversationMessages.length=${conversationMessages.length}, ` +
-                                                    `wsMessages.length=${wsMessages.length}, ` +
-                                                    `isLoadingConversation=${isLoadingConversation}`
-                                                );
-                                                
-                                                // Use Map-based deduplication to ensure DB messages (source of truth) take precedence
-                                                // Message type matches what ChatPanel expects (with metadata, sources, etc.)
-                                                const messageMap = new Map<string, {
-                                                    id: string;
-                                                    role: "user" | "assistant";
-                                                    content: string;
-                                                    timestamp: string; // ISO string format for Redux serialization
-                                                    sources?: Array<{
-                                                        id: string;
-                                                        content_preview: string;
-                                                        score: number;
-                                                        metadata: Record<string, unknown>;
-                                                    }>;
-                                                    metadata?: Record<string, unknown>;
-                                                }>();
-                                                
-                                                // First, add all agent-specific messages from Redux (loaded from database with agent_id filter)
-                                                chatMessages.forEach((msg) => {
-                                                    messageMap.set(msg.id, msg);
-                                                });
-                                                
-                                                console.log(`[ChatPanel messages] Starting with ${chatMessages.length} agent-specific messages from Redux (agent: ${agentKey})`);
-                                                
-                                                // Then, add WebSocket messages that match the current agent (filtered by agent_id)
-                                                wsMessages.forEach((wsMsg) => {
-                                                    // Extract agent_id from WebSocket message metadata
-                                                    const wsAgentId = wsMsg.metadata?.agent_id || null;
-                                                    
-                                                    // Determine if this message should be shown
-                                                    let shouldShow = false;
-                                                    
-                                                    if (agentKey === 'none') {
-                                                        // No agent selected - show messages from:
-                                                        // - Default chat agent ("chat-agent")
-                                                        // - Messages with no agent_id (null/undefined)
-                                                        // - Messages with agent_id = "none"
-                                                        shouldShow = !wsAgentId || wsAgentId === 'chat-agent' || wsAgentId === 'none';
-                                                    } else {
-                                                        // Agent selected - only show messages for that specific agent
-                                                        shouldShow = wsAgentId === agentKey;
-                                                    }
-                                                    
-                                                    if (!shouldShow) {
-                                                        return; // Skip messages that don't match the current agent context
-                                                    }
-                                                    
-                                                    // Check if message already exists in map (from database)
-                                                    if (messageMap.has(wsMsg.id)) {
-                                                        // Message exists - merge WebSocket metadata to get real-time updates (like followups)
-                                                        const existingMsg = messageMap.get(wsMsg.id)!;
-                                                        messageMap.set(wsMsg.id, {
-                                                            ...existingMsg,
-                                                            // Merge metadata, with WebSocket metadata taking precedence for real-time fields
-                                                            metadata: {
-                                                                ...(existingMsg.metadata || {}),
-                                                                ...(wsMsg.metadata || {}),
-                                                                // Preserve user_id to identify who sent the message
-                                                                userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId || existingMsg.metadata?.userId,
-                                                            },
-                                                            // Update sources if provided in WebSocket message
-                                                            sources: Array.isArray(wsMsg.metadata?.sources)
-                                                                ? (wsMsg.metadata!.sources as Array<{
-                                                                    id: string;
-                                                                    content_preview: string;
-                                                                    score: number;
-                                                                    metadata: Record<string, unknown>;
-                                                                }>)
-                                                                : existingMsg.sources || [],
-                                                        });
-                                                        console.log(`[ChatPanel messages] Updated existing message ${wsMsg.id} with WebSocket metadata (followups, etc.)`);
-                                                    } else {
-                                                        // New message - add it
-                                                        // Filter out system messages or convert to assistant
-                                                        const role = wsMsg.role === "system" ? "assistant" : (wsMsg.role === "user" || wsMsg.role === "assistant" ? wsMsg.role : "assistant");
-                                                        messageMap.set(wsMsg.id, {
-                                                            id: wsMsg.id,
-                                                            role: role as "user" | "assistant",
-                                                            content: wsMsg.content,
-                                                            timestamp: wsMsg.timestamp 
-                                                                ? (typeof wsMsg.timestamp === 'string' 
-                                                                    ? wsMsg.timestamp
-                                                                    : (wsMsg.timestamp as any) instanceof Date
-                                                                    ? (wsMsg.timestamp as Date).toISOString()
-                                                                    : new Date(wsMsg.timestamp as string | number).toISOString())
-                                                                : new Date().toISOString(),
-                                                            sources: Array.isArray(wsMsg.metadata?.sources)
-                                                                ? (wsMsg.metadata!.sources as Array<{
-                                                                    id: string;
-                                                                    content_preview: string;
-                                                                    score: number;
-                                                                    metadata: Record<string, unknown>;
-                                                                }>)
-                                                                : [],
-                                                            metadata: {
-                                                                ...(wsMsg.metadata || {}),
-                                                                // Preserve user_id to identify who sent the message
-                                                                userId: wsMsg.metadata?.user_id || wsMsg.metadata?.userId,
-                                                            }
-                                                        });
-                                                        console.log(`[ChatPanel messages] Added new WebSocket message for agent ${agentKey} from ${wsMsg.role}: ${wsMsg.content.substring(0, 50)}...`);
-                                                    }
-                                                });
-                                                
-                                                // Convert map to array
-                                                const merged = Array.from(messageMap.values());
-                                                
-                                                // Sort by timestamp to maintain chronological order
-                                                // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
-                                                merged.sort((a, b) => {
-                                                    // Primary: Timestamp (chronological order)
-                                                    const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
-                                                    
-                                                    // If timestamps differ significantly (>1ms), use timestamp
-                                                    if (Math.abs(timeDiff) > 1) {
-                                                        return timeDiff;
-                                                    }
-                                                    
-                                                    // Secondary: Role (user before assistant) for logical conversation flow
-                                                    if (a.role === "user" && b.role === "assistant") return -1;
-                                                    if (a.role === "assistant" && b.role === "user") return 1;
-                                                    
-                                                    // Tertiary: Message ID (lexicographic) for stable ordering when timestamps/roles are identical
-                                                    // This ensures consistent ordering when multiple users send messages simultaneously
-                                                    if (a.id && b.id) {
-                                                        return a.id.localeCompare(b.id);
-                                                    }
-                                                    
-                                                    // Fallback to timestamp if IDs are missing
-                                                    return timeDiff;
-                                                });
-                                                console.log(
-                                                    `[ChatPanel messages] ✅ Returning ${merged.length} merged messages ` +
-                                                    `(${chatMessages.length} from Redux for agent ${agentKey} + ` +
-                                                    `${merged.length - chatMessages.length} from WebSocket)`
-                                                );
-                                                // ALWAYS return the merged array (even if empty) - this ensures messages from database are displayed
-                                                return merged;
-                                            })()
-                                        }
+                                            isStudio={true}
+                                            userId={userId || undefined}
+                                            onSessionSelect={handleSessionSwitch}
+                                            onNewSession={handleNewChat}
+                                            onSessionDelete={handleSessionDelete}
+                                            isShared={isSharedFromState || !!shareTokenFromState}
+                                            shareToken={shareTokenFromState || undefined}
+                                            userRole={userConversationRole || undefined}
+                                            currentUserId={userId || undefined}
                                             readOnly={(() => {
                                                 const readOnlyValue = userConversationRole === "viewer";
-                                                console.log(`[ChatPanel readOnly] userConversationRole=${userConversationRole}, readOnly=${readOnlyValue}`);
                                                 return readOnlyValue;
                                             })()}
                                             aiContext={aiContext}

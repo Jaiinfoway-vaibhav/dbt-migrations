@@ -434,72 +434,7 @@ const Sidebar: FC<SidebarProps> = ({
                             />
                         )}
                     </>
-                ) : mode === "conversations" ? (
-                    <div className="flex-1 overflow-y-auto p-3 md:p-4">
-                        {isLoadingConversations ? (
-                            <div className="flex items-center justify-center py-8">
-                                <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
-                            </div>
-                        ) : conversations.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-8 text-center">
-                                <MessageSquare className="w-12 h-12 text-gray-300 mb-3" />
-                                <p className="text-sm font-medium text-gray-600 mb-1">No conversations yet</p>
-                                <p className="text-xs text-gray-400">Start a new chat to see it here</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-1">
-                                {conversations.map((conv: Conversation) => {
-                                    const lastMessage = conv.messages && conv.messages.length > 0
-                                        ? conv.messages[conv.messages.length - 1]
-                                        : null;
-                                    const messagePreview = lastMessage
-                                        ? (lastMessage.content.length > 50
-                                            ? lastMessage.content.substring(0, 50) + "..."
-                                            : lastMessage.content)
-                                        : "No messages yet";
-                                    const updatedTime = new Date(conv.updated_at || conv.created_at);
-                                    const timeAgo = updatedTime.toLocaleDateString() === new Date().toLocaleDateString()
-                                        ? updatedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                                        : updatedTime.toLocaleDateString([], { month: 'short', day: 'numeric' });
-
-                                    return (
-                                        <button
-                                            key={conv.id}
-                                            onClick={() => {
-                                                onConversationSelect?.(conv.id);
-                                                // Keep in conversations mode to show the selected conversation
-                                            }}
-                                            className="w-full flex items-start gap-3 p-3 rounded-lg hover:bg-gray-50 transition-colors text-left group border border-transparent hover:border-gray-200"
-                                        >
-                                            <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center shrink-0">
-                                                <MessageSquare className="w-5 h-5 text-white" />
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="flex items-center justify-between gap-2 mb-1">
-                                                    <p className="text-sm font-medium text-gray-900 truncate">
-                                                        {conv.title || "Untitled Chat"}
-                                                    </p>
-                                                    <div className="flex items-center gap-1 text-xs text-gray-400 shrink-0">
-                                                        <Clock size={12} />
-                                                        <span>{timeAgo}</span>
-                                                    </div>
-                                                </div>
-                                                <p className="text-xs text-gray-500 truncate line-clamp-1">
-                                                    {messagePreview}
-                                                </p>
-                                                {conv.messages && conv.messages.length > 0 && (
-                                                    <p className="text-[10px] text-gray-400 mt-1">
-                                                        {conv.messages.length} message{conv.messages.length !== 1 ? 's' : ''}
-                                                    </p>
-                                                )}
-                                            </div>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
-                ) : sources.length === 0 && !isUploading && uploadProgress.length === 0 ? (
+                ) :  sources.length === 0 && !isUploading && uploadProgress.length === 0 ? (
                     // Empty state with welcome message
                     <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
                         <div className="w-14 h-14 bg-gradient-to-br from-purple-500 to-purple-600 rounded-2xl flex items-center justify-center shadow-lg shadow-purple-500/20">

@@ -2768,13 +2768,21 @@ async def handle_chat_message(
             
             try:
                 from .smart_handler import persist_message
+                # Prepare metadata with requesting_user_id for shared session attribution
+                assistant_metadata = response.metadata.copy() if response.metadata else {}
+                if chat_message.user_id:
+                    assistant_metadata["requesting_user_id"] = chat_message.user_id
+                
+                # Update response metadata to include requesting_user_id for WebSocket broadcasting
+                response.metadata = assistant_metadata
+                
                 success = await persist_message(
                     session_id=session_id,
                     message_id=response.message_id,
                     role="assistant",
                     content=response.content,
                     agent_id=final_agent_id,  # Pass agent_id for message isolation
-                    metadata=response.metadata,
+                    metadata=assistant_metadata,
                     user_id=chat_message.user_id,
                 )
                 if success:
