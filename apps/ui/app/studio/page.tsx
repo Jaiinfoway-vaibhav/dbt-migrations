@@ -932,10 +932,9 @@ function KnowledgePageContent({
             handleClearKnowledgeBase();
             return; // Don't change the selected action
         } else if (action === "upload-source") {
-            // Create a fresh new session when uploading a new source
-            console.log("[Studio] Creating new session for upload-source");
-            await handleNewChat(); // Create new clean session
-            dispatch(openModal('showUploadModal')); // Then open upload modal
+            // Just open upload modal - new session will be created after upload completes
+            console.log("[Studio] Opening upload modal");
+            dispatch(openModal('showUploadModal'));
             return;
         }
 
