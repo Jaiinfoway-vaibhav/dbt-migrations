@@ -127,6 +127,7 @@ interface ArchitectureViewProps {
     graphData?: KnowledgeGraphData | null;
     agentId?: string;
     sessionId?: string | null;
+    documentId?: string | null; // NEW: Filter by specific document (recommended)
 }
 
 const ArchitectureView: React.FC<ArchitectureViewProps> = ({
@@ -137,6 +138,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     graphData: externalGraphData,
     agentId,
     sessionId,
+    documentId,
 }) => {
     const { user } = useUser();
     const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['root']));
@@ -155,6 +157,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 user_id: user?.id || 'anonymous',
                 max_nodes: 50,
                 mode: 'auto',
+                ...(documentId ? { document_id: documentId } : {}), // Priority: document_id
                 ...(agentId ? { agent_id: agentId } : {}),
                 ...(sessionId ? { session_id: sessionId } : {})
             };
@@ -196,7 +199,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
         } finally {
             setIsLoading(false);
         }
-    }, [user, agentId]);
+    }, [user, agentId, documentId, sessionId]);
 
     // Fetch data on mount if not provided externally, or when agentId changes
     useEffect(() => {

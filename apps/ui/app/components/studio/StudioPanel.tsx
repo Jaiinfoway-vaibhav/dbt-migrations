@@ -45,6 +45,7 @@ interface StudioPanelProps {
     agentFeaturesOnNoteClick?: (viewName: string) => void;
     agentFeaturesPendingGeneration?: string;
     sessionId?: string | null;
+    latestDocumentId?: string | null; // NEW: Most recently uploaded document ID
 }
 
 // Static configuration for studio items
@@ -106,6 +107,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
     agentFeaturesOnNoteClick,
     agentFeaturesPendingGeneration,
     sessionId,
+    latestDocumentId,
 }) => {
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
@@ -270,6 +272,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
                                     onMindMapNodeClick(nodeData.label, nodeData);
                                 }
                             }}
+                            documentId={latestDocumentId}
                             sessionId={sessionId}
                         />
                     )}

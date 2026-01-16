@@ -1705,6 +1705,7 @@ function KnowledgePageContent({
                             }}
                             agentFeaturesPendingGeneration={pendingGeneration}
                             sessionId={currentSessionId}
+                            latestDocumentId={documents.length > 0 ? documents[documents.length - 1].id : null}
                         />
                     </div>
                 </div>
