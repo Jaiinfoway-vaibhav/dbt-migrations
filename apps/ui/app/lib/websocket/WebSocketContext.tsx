@@ -48,6 +48,7 @@ export function WebSocketProvider({
   const [sessionId, setSessionIdState] = useState<string | null>(initialSessionId || null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [processingStatus, setProcessingStatus] = useState<ProcessingStatus | null>(null);
+  const [processingStartTime, setProcessingStartTime] = useState<number | null>(null);
   const [pendingApproval, setPendingApproval] = useState<{
     approvalId: string;
     agentId: string;
@@ -85,6 +86,50 @@ export function WebSocketProvider({
       console.log(`[WebSocketContext] No WebSocket URL (sessionId: ${sessionId})`);
     }
   }, [wsUrl, sessionId, userId]);
+
+  // Timeout detection - show helpful messages when processing takes too long
+  useEffect(() => {
+    if (!processingStatus || !processingStartTime) return;
+
+    const checkTimeout = () => {
+      const elapsed = Date.now() - processingStartTime;
+
+      // After 15 seconds, show "still working" message
+      if (elapsed > 15000 && elapsed < 16000) {
+        setProcessingStatus({
+          intent: processingStatus.intent,
+          description: "Still working... This is taking longer than usual.",
+        });
+      }
+
+      // After 30 seconds, show warning
+      if (elapsed > 30000 && elapsed < 31000) {
+        setProcessingStatus({
+          intent: processingStatus.intent,
+          description: "This is taking quite a while... The request might be complex or the server may be busy.",
+        });
+      }
+
+      // After 60 seconds, show timeout error
+      if (elapsed > 60000) {
+        setProcessingStatus(null);
+        setProcessingStartTime(null);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `timeout-${Date.now()}`,
+            role: "assistant",
+            content: "⏱️ **Request Timeout**\n\nThe request took too long to complete. This could be due to:\n- Complex query requiring extensive processing\n- Server load or temporary connectivity issues\n- Large document processing\n\nPlease try again, or simplify your request.",
+            timestamp: new Date(),
+            metadata: { error: true, timeout: true },
+          },
+        ]);
+      }
+    };
+
+    const interval = setInterval(checkTimeout, 1000);
+    return () => clearInterval(interval);
+  }, [processingStatus, processingStartTime]);
 
   const handleMessage = useCallback((wsMessage: WebSocketMessage) => {
     // CRITICAL: Ignore notification messages - they should only be handled by NotificationCenter
@@ -159,11 +204,12 @@ export function WebSocketProvider({
     // Handle error messages
     if (wsMessage.type === WebSocketMessageType.ERROR) {
       setProcessingStatus(null); // Clear processing status
+      setProcessingStartTime(null); // Clear timeout tracking
       setMessages((prev) => {
         const errorMessage: Message = {
           id: `error-${Date.now()}-${Math.random()}`,
           role: "assistant",
-          content: wsMessage.error || "An error occurred",
+          content: `❌ **Error**\n\n${wsMessage.error || "An error occurred. Please try again."}`,
           timestamp: new Date(),
           metadata: { error: true, code: wsMessage.code },
         };
@@ -176,6 +222,7 @@ export function WebSocketProvider({
     // Handle regular chat messages and research messages
     if ((wsMessage.type === WebSocketMessageType.MESSAGE || wsMessage.type === WebSocketMessageType.RESEARCH) && wsMessage.content) {
       setProcessingStatus(null); // Clear processing status when response arrives
+      setProcessingStartTime(null); // Clear timeout tracking
       setMessages((prev) => {
         // Check if message already exists to prevent duplicates
         const messageId = wsMessage.message_id || `msg-${Date.now()}`;
@@ -324,11 +371,12 @@ export function WebSocketProvider({
         },
       };
 
-      // Set processing status to show loading
+      // Set processing status to show loading and track start time
       setProcessingStatus({
         intent: "general_chat",
         description: "Sending message...",
       });
+      setProcessingStartTime(Date.now());
 
       // Add user message to local state immediately
       setMessages((prev) => {
