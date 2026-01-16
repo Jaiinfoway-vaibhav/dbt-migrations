@@ -921,7 +921,7 @@ function KnowledgePageContent({
     // above. The duplicate definitions below have been removed.
 
     // Handle action selection (clear session, clear knowledge base, etc.)
-    const handleActionSelect = (action: string) => {
+    const handleActionSelect = async (action: string) => {
         console.log("[Studio] Action selected:", action);
 
         // Handle immediate actions (don't change selectedAction)
@@ -931,6 +931,12 @@ function KnowledgePageContent({
         } else if (action === "clear-knowledge-base") {
             handleClearKnowledgeBase();
             return; // Don't change the selected action
+        } else if (action === "upload-source") {
+            // Create a fresh new session when uploading a new source
+            console.log("[Studio] Creating new session for upload-source");
+            await handleNewChat(); // Create new clean session
+            dispatch(openModal('showUploadModal')); // Then open upload modal
+            return;
         }
 
         // For all other actions, update the selected action
