@@ -168,6 +168,7 @@ app.add_middleware(
 class QueryRequest(BaseModel):
     query: str
     session_id: Optional[str] = None  # Session ID for session-scoped filtering (CRITICAL for isolation)
+    document_id: Optional[str] = None  # Document ID for document-specific queries (RECOMMENDED - more accurate)
     top_k: Optional[int] = 5
     filters: Optional[Dict[str, Any]] = None
     skip_llm: Optional[bool] = False  # Skip LLM synthesis, return raw sources only
@@ -574,17 +575,30 @@ async def query_knowledge_base(request: QueryRequest):
     
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
-    logger.info(f"🔍 [query_knowledge_base] Query: '{request.query[:50]}...', agent_id: {request.agent_id}, top_k: {request.top_k}, filters: {request.filters}");
-    
+
+    # Build filters with priority: document_id > filters > session_id
+    query_filters = request.filters.copy() if request.filters else {}
+
+    if request.document_id:
+        # Priority 1: Filter by specific document (most accurate)
+        query_filters["document_id"] = request.document_id
+        logger.info(f"🔍 [query_knowledge_base] Document-specific query: doc_id={request.document_id}")
+    elif request.session_id and "document_id" not in query_filters:
+        # Priority 2: Filter by session (all session documents)
+        query_filters["session_id"] = request.session_id
+        logger.info(f"🔍 [query_knowledge_base] Session-scoped query: session_id={request.session_id}")
+
+    logger.info(f"🔍 [query_knowledge_base] Query: '{request.query[:50]}...', agent_id: {request.agent_id}, top_k: {request.top_k}, filters: {query_filters}");
+
     start_time = time.time()
     error = None
-    
+
     try:
         response = await pipeline.query(
             query=request.query,
-            session_id=request.session_id,  # CRITICAL: Pass session_id for isolation
+            session_id=request.session_id,  # Still pass session_id for context
             top_k=request.top_k,
-            filters=request.filters,
+            filters=query_filters,  # Use enhanced filters with document_id priority
             skip_llm=request.skip_llm or False,
             agent_id=request.agent_id,  # Pass agent_id for collection isolation
         )
