@@ -289,30 +289,42 @@ export const useStudioDocuments = (userId: string) => {
   }, [dispatch, queryClient]);
 
   const handleClearAll = useCallback(async () => {
-    if (!confirm("Are you sure you want to clear all documents from this session?")) {
+    if (!confirm("Are you sure you want to clear all documents from this session only?")) {
       return;
     }
 
     try {
       const { clearRAGDocuments } = await import('@/lib/api/rag');
-      await clearRAGDocuments();
+      // Pass current session ID to clear only this session
+      await clearRAGDocuments(currentSessionId || undefined);
       dispatch(clearDocuments());
       dispatch(setNotebookTitle("Knowledge Base"));
       queryClient.invalidateQueries({ queryKey: ["ragStats"] });
+      queryClient.invalidateQueries({ queryKey: ["ragHistory"] });
+      alert("Session documents cleared successfully!");
     } catch (error) {
       console.error("Failed to clear documents:", error);
+      alert("Failed to clear session documents. Please try again.");
     }
-  }, [dispatch, queryClient]);
+  }, [dispatch, queryClient, currentSessionId]);
 
   const handleClearKnowledgeBase = useCallback(async () => {
+    if (!confirm("⚠️ WARNING: This will delete ALL documents from ALL sessions. This cannot be undone. Are you sure?")) {
+      return;
+    }
+
     try {
       const { clearKnowledgeBase } = await import('@/lib/api/rag');
+      // No session_id = clear everything
       await clearKnowledgeBase();
       dispatch(clearDocuments());
       dispatch(setNotebookTitle("Knowledge Base"));
       queryClient.invalidateQueries({ queryKey: ["ragStats"] });
+      queryClient.invalidateQueries({ queryKey: ["ragHistory"] });
+      alert("Knowledge base cleared successfully!");
     } catch (error) {
       console.error("Failed to clear knowledge base:", error);
+      alert("Failed to clear knowledge base. Please try again.");
       throw error;
     }
   }, [dispatch, queryClient]);
