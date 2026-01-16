@@ -286,9 +286,9 @@ export function ActionPanel({
       case "document-history":
         return (
           <DocumentHistoryPanel
-            sessionId={sessionId}
-            onClose={onClose}
-            onRefresh={onRefresh}
+            sessionId={undefined}
+            onClose={() => {}}
+            onRefresh={() => {}}
           />
         );
 
