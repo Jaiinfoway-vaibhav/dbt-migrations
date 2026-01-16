@@ -926,21 +926,13 @@ function KnowledgePageContent({
     // handleAgentDelete) are now provided by useStudioDocuments and useStudioAgents hooks
     // above. The duplicate definitions below have been removed.
 
-    // Handle action selection (clear session, clear knowledge base, etc.)
+    // Handle action selection
     const handleActionSelect = async (action: string) => {
         console.log("[Studio] Action selected:", action);
 
-        // Handle immediate actions (don't change selectedAction)
-        if (action === "clear-session") {
-            handleClearAll();
-            return; // Don't change the selected action
-        } else if (action === "clear-knowledge-base") {
-            handleClearKnowledgeBase();
-            return; // Don't change the selected action
-        } else if (action === "upload-source") {
-            // Just open upload modal - new session will be created after upload completes
-            console.log("[Studio] Opening upload modal");
-            dispatch(openModal('showUploadModal'));
+        // Handle document-history action by opening the unified documents panel
+        if (action === "document-history") {
+            toggleDocumentHistory();
             return;
         }
 
