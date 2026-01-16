@@ -11,7 +11,7 @@ import {
     NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Expand, Minimize } from "lucide-react";
+import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Expand, Minimize, XCircle, Database } from "lucide-react";
 import { useUser } from '@clerk/nextjs';
 
 // RAG API Configuration
@@ -193,11 +193,15 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 setExpandedNodes(new Set(['root']));
             } else {
                 console.log('[ArchitectureView] ❌ No nodes or error:', data.error || 'No data available');
-                setError(data.error || 'No data available');
+                const errorMsg = data.error || (documentId
+                    ? 'No knowledge graph found for this document. The document may still be processing or may not have enough content to generate a graph.'
+                    : 'No documents indexed yet. Upload documents to generate a knowledge graph.');
+                setError(errorMsg);
             }
         } catch (err) {
             console.error('Error fetching knowledge graph:', err);
-            setError('Failed to load knowledge graph');
+            const errorMsg = err instanceof Error ? err.message : 'Failed to load knowledge graph';
+            setError(`⚠️ ${errorMsg}. Please try again or check your connection.`);
         } finally {
             setIsLoading(false);
         }
@@ -442,12 +446,22 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                         </div>
                     ) : error ? (
                         <div className="absolute inset-0 flex items-center justify-center">
-                            <div className="flex flex-col items-center gap-3 text-center px-4">
-                                <p className="text-sm text-gray-500">{error}</p>
+                            <div className="flex flex-col items-center gap-4 text-center px-6 max-w-md">
+                                <div className="p-3 bg-red-50 rounded-full">
+                                    <XCircle className="w-8 h-8 text-red-500" />
+                                </div>
+                                <div>
+                                    <p className="text-sm font-medium text-gray-900 mb-1">Unable to Load Knowledge Graph</p>
+                                    <p className="text-sm text-gray-600">{error}</p>
+                                    {documentName && (
+                                        <p className="text-xs text-gray-400 mt-2">Document: {documentName}</p>
+                                    )}
+                                </div>
                                 <button
                                     onClick={fetchKnowledgeGraph}
-                                    className="px-4 py-2 bg-purple-500 text-white rounded-lg text-sm font-medium hover:bg-purple-600 transition-colors"
+                                    className="flex items-center gap-2 px-4 py-2 bg-purple-500 text-white rounded-lg text-sm font-medium hover:bg-purple-600 transition-colors"
                                 >
+                                    <RefreshCw size={14} />
                                     Try Again
                                 </button>
                             </div>
@@ -455,8 +469,11 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                     ) : flowNodes.length === 0 ? (
                         <div className="absolute inset-0 flex items-center justify-center">
                             <div className="flex flex-col items-center gap-3 text-center px-4">
-                                <p className="text-sm text-gray-500">No documents indexed yet</p>
-                                <p className="text-xs text-gray-400">Upload documents to generate a knowledge graph</p>
+                                <Database className="w-12 h-12 text-gray-300" />
+                                <div>
+                                    <p className="text-sm font-medium text-gray-600 mb-1">No Knowledge Graph Available</p>
+                                    <p className="text-xs text-gray-400">Upload documents to generate a knowledge graph</p>
+                                </div>
                             </div>
                         </div>
                     ) : (

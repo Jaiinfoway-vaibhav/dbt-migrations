@@ -48,9 +48,11 @@ import { useStudioDocuments } from '@/lib/hooks/use-studio-documents';
 import { selectUser } from '@/lib/store/selectors';
 
 interface ModalsContainerProps {
-  onQuery?: (query: string) => void;
+  onQuery?: (query: string, documentId?: string | null) => void;
   currentSessionId?: string | null;
   currentUserId?: string;
+  activeDocumentId?: string | null;
+  activeDocumentName?: string | null;
   recordingState?: {
     isRecording: boolean;
     duration: number;
@@ -68,10 +70,12 @@ interface ModalsContainerProps {
   onSessionUpdate?: () => void;
 }
 
-const ModalsContainer: FC<ModalsContainerProps> = ({ 
+const ModalsContainer: FC<ModalsContainerProps> = ({
   onQuery,
   currentSessionId,
   currentUserId,
+  activeDocumentId,
+  activeDocumentName,
   recordingState,
   onSessionUpdate,
 }) => {
@@ -113,13 +117,16 @@ const ModalsContainer: FC<ModalsContainerProps> = ({
           }}
           agentId={agentId}
           sessionId={currentSessionId}
+          documentId={activeDocumentId}
+          documentName={activeDocumentName}
           graphData={architectureGraphData}
           onNodeClick={(nodeId: string, nodeData: any) => {
             if (onQuery) {
               const nodeLabel = nodeData?.label || nodeId;
               const rootContext = nodeData?.rootLabel || 'the knowledge base';
               const query = `Discuss what these sources say about ${nodeLabel}, in the larger context of ${rootContext}.`;
-              onQuery(query);
+              // Pass documentId to query handler for document-specific context
+              onQuery(query, activeDocumentId);
             }
           }}
         />

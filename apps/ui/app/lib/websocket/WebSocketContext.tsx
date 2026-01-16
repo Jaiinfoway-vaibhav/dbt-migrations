@@ -17,7 +17,7 @@ interface ProcessingStatus {
 interface WebSocketContextValue {
   status: WebSocketStatus;
   error: string | null;
-  sendMessage: (content: string, sessionId?: string, metadata?: { agent_id?: string }) => boolean;
+  sendMessage: (content: string, sessionId?: string, metadata?: { agent_id?: string; document_id?: string }) => boolean;
   // Keep sendResearchMessage for backwards compatibility - now just calls sendMessage
   sendResearchMessage: (content: string, sessionId?: string, researchParams?: { top_k?: number; filters?: Record<string, unknown>; use_rag?: boolean }) => boolean;
   messages: Message[];
@@ -348,7 +348,7 @@ export function WebSocketProvider({
   });
 
   const sendMessage = useCallback(
-    (content: string, targetSessionId?: string, metadata?: { agent_id?: string }) => {
+    (content: string, targetSessionId?: string, metadata?: { agent_id?: string; document_id?: string }) => {
       const targetId = targetSessionId || sessionId;
       if (!targetId) {
         console.error("No session ID available");
@@ -357,7 +357,7 @@ export function WebSocketProvider({
 
       // Check if message was already sent (prevent duplicates)
       const messageId = `user-${Date.now()}-${Math.random()}`;
-      // Use a timestamp slightly in the past to ensure AI response (which comes later) 
+      // Use a timestamp slightly in the past to ensure AI response (which comes later)
       // will always have a timestamp after this user message
       const userMessageTimestamp = new Date(Date.now() - 100); // 100ms in the past
       const userMessage: Message = {
@@ -367,7 +367,7 @@ export function WebSocketProvider({
         timestamp: userMessageTimestamp,
         metadata: {
           localMessage: true, // Mark as locally added message
-          ...metadata, // Include agent_id if provided
+          ...metadata, // Include agent_id and document_id if provided
         },
       };
 

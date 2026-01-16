@@ -896,10 +896,11 @@ function KnowledgePageContent({
     }, [dispatch, documents, notebookTitle, currentSessionId, persistenceEnabled]);
 
     // RAG Query handler - uses WebSocket for smart handler processing
-    const handleQuery = (query: string) => {
+    const handleQuery = (query: string, documentId?: string | null) => {
         if (!query.trim()) return;
 
         console.log(`[Studio] 🔍 Sending query: "${query.trim()}"`);
+        console.log(`[Studio] 📄 Document ID:`, documentId);
         console.log(`[Studio] 🔌 WebSocket connected:`, wsContext?.isConnected);
         console.log(`[Studio] 📋 Session ID:`, currentSessionId);
         console.log(`[Studio] 👤 User ID:`, userId);
@@ -909,11 +910,16 @@ function KnowledgePageContent({
         // which auto-detects intent (general_chat vs knowledge_query)
         if (wsContext?.isConnected && currentSessionId) {
             console.log(`[Studio] ✅ Sending via WebSocket to session ${currentSessionId}`);
-            wsContext.sendMessage(query.trim(), currentSessionId);
+            // Pass documentId as metadata if available
+            if (documentId) {
+                wsContext.sendMessage(query.trim(), currentSessionId, { document_id: documentId });
+            } else {
+                wsContext.sendMessage(query.trim(), currentSessionId);
+            }
         } else {
             console.error(`[Studio] ❌ Cannot send - WS connected: ${wsContext?.isConnected}, Session: ${currentSessionId}`);
             console.error(`[Studio] 🔴 WebSocket context:`, wsContext);
-            alert("Chat is not connected. Please refresh the page.");
+            alert("⚠️ Chat connection lost. Please refresh the page to reconnect.");
         }
     };
 
@@ -1720,6 +1726,8 @@ function KnowledgePageContent({
                 onQuery={handleQuery}
                 currentSessionId={currentSessionId}
                 currentUserId={userId || undefined}
+                activeDocumentId={activeDocumentId}
+                activeDocumentName={activeDocumentName}
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
