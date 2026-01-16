@@ -28,6 +28,7 @@ const sidebars: SidebarsConfig = {
         'architecture/agent-creation',
         'architecture/agent-creation-ux',
         'architecture/daily-briefing-architecture',
+        'architecture/message-flow',
       ],
     },
     {

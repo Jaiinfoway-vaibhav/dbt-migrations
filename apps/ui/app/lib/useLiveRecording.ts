@@ -215,7 +215,13 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
 
     // Extract base URL and append path
     const baseUrl = WEBSOCKET_URL.replace(/\/$/, ''); // Remove trailing slash if present
-    const wsUrl = `${baseUrl}/ws/chat/${sessionId}`;
+
+    // Add user_id query parameter if available (like WebSocketContext does)
+    const url = new URL(`/ws/chat/${sessionId}`, baseUrl);
+    if (userId) {
+      url.searchParams.set("user_id", userId);
+    }
+    const wsUrl = url.toString();
 
     try {
       const ws = new WebSocket(wsUrl);
@@ -267,7 +273,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
     } catch (error) {
       console.error("Failed to create WebSocket connection:", error);
     }
-  }, [onTranscriptUpdate]);
+  }, [onTranscriptUpdate, userId]);
 
   const disconnectWebSocket = useCallback(() => {
     if (wsRef.current) {
@@ -349,6 +355,18 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       // Connect WebSocket for real-time transcript updates
       connectWebSocket(sessionId);
 
+      // Check if browser supports getUserMedia
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const isHttps = window.location.protocol === 'https:';
+        const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+        if (!isHttps && !isLocalhost) {
+          throw new Error("getUserMedia: Microphone access requires HTTPS. Please access the application via HTTPS (https://...) instead of HTTP. For development, you can use localhost.");
+        } else {
+          throw new Error("getUserMedia: Your browser does not support microphone access. Please use a modern browser like Chrome, Firefox, or Edge.");
+        }
+      }
+
       // Get microphone access
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -426,7 +444,17 @@ export function useLiveRecording(options: UseLiveRecordingOptions = {}) {
       // More specific error messages
       let userFriendlyMessage = errorMessage;
       if (errorMessage.includes("getUserMedia")) {
+        if (errorMessage.includes("not support")) {
+          userFriendlyMessage = "Your browser does not support microphone access. Please use a modern browser like Chrome, Firefox, or Edge.";
+        } else {
+          userFriendlyMessage = "Microphone access denied. Please allow microphone permissions in your browser settings.";
+        }
+      } else if (errorMessage.includes("NotAllowedError") || errorMessage.includes("Permission denied")) {
         userFriendlyMessage = "Microphone access denied. Please allow microphone permissions in your browser settings.";
+      } else if (errorMessage.includes("NotFoundError")) {
+        userFriendlyMessage = "No microphone found. Please connect a microphone and try again.";
+      } else if (errorMessage.includes("NotReadableError")) {
+        userFriendlyMessage = "Microphone is already in use by another application. Please close other apps and try again.";
       } else if (errorMessage.includes("Network") || errorMessage.includes("ECONNREFUSED")) {
         userFriendlyMessage = "Cannot connect to server. Make sure the WebSocket service is running on port 8004.";
       } else if (errorMessage.includes("timeout")) {

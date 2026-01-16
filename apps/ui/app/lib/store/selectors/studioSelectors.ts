@@ -31,6 +31,7 @@ export const selectPendingGeneration = (state: RootState) => state.studioModals.
 export const selectAudioConfig = (state: RootState) => state.studioModals.audioConfig;
 export const selectVideoConfig = (state: RootState) => state.studioModals.videoConfig;
 export const selectLiveTranscript = (state: RootState) => state.studioModals.liveTranscript;
+export const selectArchitectureGraphData = (state: RootState) => state.studioModals.architectureGraphData;
 
 // Document Selectors
 export const selectDocuments = (state: RootState) => state.studioDocuments.documents;
@@ -44,10 +45,32 @@ export const selectSelectedTools = (state: RootState) => state.studioAgents.sele
 export const selectSelectedTool = (state: RootState) => state.studioAgents.selectedTool;
 export const selectSuggestedTools = (state: RootState) => state.studioAgents.suggestedTools;
 export const selectSelectedSubagents = (state: RootState) => state.studioAgents.selectedSubagents;
-export const selectChatMessages = (state: RootState) => state.studioAgents.chatMessages;
 export const selectIsProcessingChat = (state: RootState) => state.studioAgents.isProcessingChat;
 export const selectSuggestedAgentConfig = (state: RootState) => state.studioAgents.suggestedAgentConfig;
 export const selectSelectedAgentId = (state: RootState) => state.studioAgents.selectedAgentId;
+
+// Message Selectors - Agent-Isolated
+// Get messages for a specific agent (or 'none' if agentId is null)
+export const selectChatMessagesForAgent = (agentId: string | null) => 
+  (state: RootState) => {
+    const agentKey = agentId || 'none';
+    return state.studioAgents.chatMessagesByAgent[agentKey] || [];
+  };
+
+// Get messages for currently selected agent (or 'none' if no agent selected)
+export const selectCurrentAgentChatMessages = (state: RootState) => {
+  const agentId = state.studioAgents.selectedAgentId;
+  const agentKey = agentId || 'none';
+  return state.studioAgents.chatMessagesByAgent[agentKey] || [];
+};
+
+// Get all messages grouped by agent (for debugging/admin)
+export const selectAllAgentMessages = (state: RootState) => {
+  return state.studioAgents.chatMessagesByAgent;
+};
+
+// Deprecated: Updated to use new structure for backward compatibility
+export const selectChatMessages = selectCurrentAgentChatMessages;
 
 // Session Selectors
 export const selectCurrentSessionId = (state: RootState) => state.studioSession.currentSessionId;

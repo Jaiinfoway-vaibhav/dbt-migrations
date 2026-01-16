@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 # Import Phoenix tracing utilities
 try:
-    from shared.tracing.phoenix_tracer import trace_span, add_session_context, add_agent_context
+    from services.shared.tracing.phoenix_tracer import trace_span, add_session_context, add_agent_context
     PHOENIX_AVAILABLE = True
 except ImportError:
     PHOENIX_AVAILABLE = False
@@ -252,27 +252,81 @@ async def handle_approval_response(
                                 decision_span.set_attribute("hil.resume_triggered", True)
                                 decision_span.set_attribute("hil.resume_success", True)
                             
-                            # Extract response from agent result
+                            # Extract response from agent result - use same logic as chat_handler
+                            response_content = ""
                             if isinstance(agent_result, dict):
                                 messages = agent_result.get("messages", [])
                                 if messages:
-                                    last_message = messages[-1]
-                                    if isinstance(last_message, dict):
-                                        response_content = last_message.get("content", "")
-                                    else:
-                                        response_content = getattr(last_message, "content", "")
-                                    
-                                    # Send response to UI via WebSocket
-                                    await manager.broadcast_to_session(
-                                        {
-                                            "type": "message",
-                                            "role": "assistant",
-                                            "content": response_content,
-                                            "session_id": session_id,
-                                            "timestamp": datetime.utcnow().isoformat(),
-                                        },
-                                        session_id=session_id,
-                                    )
+                                    # Find the last assistant message with content
+                                    for msg in reversed(messages):
+                                        if isinstance(msg, dict):
+                                            msg_role = msg.get("role", "")
+                                            msg_type = msg.get("type", "")
+                                            # Check if this is an assistant message
+                                            if msg_role == "assistant" or "AI" in str(msg_type) or "Assistant" in str(msg_type):
+                                                content = msg.get("content", "")
+                                                if content and content.strip():
+                                                    response_content = content
+                                                    break
+                                        else:
+                                            # Handle LangChain message objects
+                                            try:
+                                                msg_type = getattr(msg, "type", None) or (getattr(msg, "__class__", {}).__name__ if hasattr(msg, "__class__") else "unknown")
+                                                if "AI" in str(msg_type) or "ai" in str(msg_type).lower() or "Assistant" in str(msg_type):
+                                                    content = getattr(msg, "content", "")
+                                                    if content and content.strip():
+                                                        response_content = content
+                                                        break
+                                            except Exception:
+                                                pass
+                                
+                                # If no content found in messages, try to extract from result dict
+                                if not response_content:
+                                    response_content = str(agent_result.get("response", agent_result.get("answer", "")))
+                            else:
+                                response_content = str(agent_result)
+                            
+                            # If still no content, use a default message
+                            if not response_content or not response_content.strip():
+                                response_content = "I've processed your request. Let me try a different approach."
+                                logger.warning(f"⚠️ No response content found in agent result, using default message")
+                            
+                            # Send response to UI via WebSocket
+                            await manager.broadcast_to_session(
+                                {
+                                    "type": "message",
+                                    "role": "assistant",
+                                    "content": response_content,
+                                    "session_id": session_id,
+                                    "timestamp": datetime.utcnow().isoformat(),
+                                },
+                                session_id=session_id,
+                            )
+                            
+                            logger.info(f"✅ Sent response to UI: {response_content[:100]}...")
+                            
+                            # Persist assistant message to database
+                            try:
+                                from .smart_handler import persist_message
+                                from uuid import uuid4
+                                import time
+                                
+                                response_message_id = f"assistant-{int(time.time() * 1000)}-{uuid4().hex[:8]}"
+                                await persist_message(
+                                    session_id=session_id,
+                                    message_id=response_message_id,
+                                    role="assistant",
+                                    content=response_content,
+                                    agent_id=agent_id,  # Pass agent_id for message isolation
+                                    user_id=user_id,
+                                    metadata={
+                                        "source": "hil_resume",
+                                        "approval_ids": approval_ids,
+                                    },
+                                )
+                                logger.info(f"✅ Persisted assistant message to database for agent {agent_id}")
+                            except Exception as e:
+                                logger.warning(f"⚠️ Failed to persist assistant message after resume: {e}", exc_info=True)
                             
                             # Clean up interrupt data after successful resume
                             await delete_interrupt_data(session_id)

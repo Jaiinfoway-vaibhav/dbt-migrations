@@ -191,16 +191,34 @@ export async function deleteSession(sessionId: string): Promise<void> {
 export async function getSessionMessages(
     sessionId: string,
     limit: number = 100,
-    offset: number = 0
+    offset: number = 0,
+    agentId?: string | null
 ): Promise<Message[]> {
-    const response = await fetch(
-        `${WS_API_URL}/api/sessions/${sessionId}/messages?limit=${limit}&offset=${offset}`
-    );
+    const url = new URL(`${WS_API_URL}/api/sessions/${sessionId}/messages`);
+    url.searchParams.set('limit', limit.toString());
+    url.searchParams.set('offset', offset.toString());
+    if (agentId) {
+        url.searchParams.set('agent_id', agentId);
+    }
+    
+    const response = await fetch(url.toString());
     if (!response.ok) {
         throw new Error(`Failed to get messages: ${response.statusText}`);
     }
     const data = await response.json();
-    return data.messages;
+    return data.messages || [];
+}
+
+/**
+ * Get messages for a specific agent in a session
+ */
+export async function getSessionMessagesForAgent(
+    sessionId: string,
+    agentId: string | null,
+    limit: number = 100,
+    offset: number = 0
+): Promise<Message[]> {
+    return getSessionMessages(sessionId, limit, offset, agentId || undefined);
 }
 
 // Document API functions

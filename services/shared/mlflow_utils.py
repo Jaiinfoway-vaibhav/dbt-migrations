@@ -3,13 +3,12 @@
 import logging
 import json
 import time
-import re
-import sys
 from typing import Dict, Any, Optional, List
 from contextlib import contextmanager
-from pathlib import Path
+from services.shared.text_cleaner import clean_dict_for_mlflow
 
 logger = logging.getLogger(__name__)
+
 
 
 def sanitize_text_for_mlflow(text: str) -> str:
@@ -19,41 +18,16 @@ def sanitize_text_for_mlflow(text: str) -> str:
     This is needed because MLflow's log_text() on Windows may use 'charmap' encoding
     which can't handle Unicode emojis.
     
+    Uses the standalone text_cleaner utility for consistency.
+    
     Args:
         text: Input text that may contain emojis
         
     Returns:
         Sanitized text with emojis removed
     """
-    if not isinstance(text, str):
-        return text
-    
-    # Remove emojis and other non-ASCII characters that might cause encoding issues
-    # Keep ASCII and common Unicode characters (letters, numbers, punctuation)
-    # This regex removes emojis but keeps most Unicode text
-    emoji_pattern = re.compile(
-        "["
-        "\U0001F600-\U0001F64F"  # emoticons
-        "\U0001F300-\U0001F5FF"  # symbols & pictographs
-        "\U0001F680-\U0001F6FF"  # transport & map symbols
-        "\U0001F1E0-\U0001F1FF"  # flags (iOS)
-        "\U00002702-\U000027B0"  # dingbats
-        "\U000024C2-\U0001F251"  # enclosed characters
-        "]+",
-        flags=re.UNICODE
-    )
-    
-    # Remove emojis
-    sanitized = emoji_pattern.sub('', text)
-    
-    # Ensure the text can be encoded as UTF-8
-    try:
-        sanitized.encode('utf-8')
-    except UnicodeEncodeError:
-        # If still can't encode, remove all non-ASCII characters
-        sanitized = sanitized.encode('ascii', errors='ignore').decode('ascii')
-    
-    return sanitized
+    from services.shared.text_cleaner import sanitize_for_encoding
+    return sanitize_for_encoding(text, encoding='utf-8')
 
 
 def safe_log_text(mlflow_module, text: str, artifact_path: str) -> bool:
@@ -69,21 +43,35 @@ def safe_log_text(mlflow_module, text: str, artifact_path: str) -> bool:
         True if successful, False otherwise
     """
     try:
+        # logger.info("[CharmapTest] Logging text -> : %s", text)
         # Try to log as-is first (MLflow should handle UTF-8)
         mlflow_module.log_text(text, artifact_path)
         return True
     except (UnicodeEncodeError, UnicodeDecodeError) as e:
         # If encoding fails, sanitize and try again
-        logger.warning(f"Encoding error logging {artifact_path}, sanitizing text: {e}")
+        logger.warning(
+            ("Encoding error logging %s, sanitizing text: %s"),
+            artifact_path,
+            sanitize_text_for_mlflow(str(e)),
+        )
         try:
             sanitized = sanitize_text_for_mlflow(text)
-            mlflow_module.log_text(sanitized, artifact_path)
+            logger.info("Sanitized text for %s, retrying log_text", artifact_path)
+            mlflow_module.log_text(str(sanitized), str(artifact_path))
             return True
         except Exception as e2:
-            logger.error(f"Failed to log {artifact_path} even after sanitization: {e2}")
+            logger.error(
+                "Failed to log %s even after sanitization: %s",
+                artifact_path,
+                sanitize_text_for_mlflow(str(e2)),
+            )
             return False
     except Exception as e:
-        logger.error(f"Unexpected error logging {artifact_path}: {e}")
+        logger.error(
+            "Unexpected error logging %s: %s",
+            artifact_path,
+            sanitize_text_for_mlflow(str(e)),
+        )
         return False
 
 
@@ -106,7 +94,7 @@ def log_agent_config(
         MLflow run ID if successful, None otherwise
     """
     try:
-        from shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
+        from services.shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
         import mlflow
 
         if not is_mlflow_enabled():
@@ -136,7 +124,16 @@ def log_agent_config(
             "memory_enabled": memory_config.get("enable_memory", False),
             "hil_enabled": hil_config.get("enable_hil", False) if hil_config else False,
         }
-        logger.info(f"📊 [MLflow] Prepared parameters: {params}")
+        # Clean all parameter values to remove emojis
+        cleaned_params = {}
+        for key, value in params.items():
+            cleaned_key = sanitize_text_for_mlflow(str(key))
+            # Convert value to string and clean it, but preserve numeric/boolean types
+            if isinstance(value, (int, float, bool)):
+                cleaned_params[cleaned_key] = value
+            else:
+                cleaned_params[cleaned_key] = sanitize_text_for_mlflow(str(value))
+        logger.info(f"📊 [MLflow] Prepared parameters: {cleaned_params}")
 
         # Prepare tags
         tags = {
@@ -147,24 +144,76 @@ def log_agent_config(
             tags["phoenix_trace_id"] = phoenix_trace_id
         logger.info(f"📊 [MLflow] Prepared tags: {tags}")
 
-        # Start MLflow run
+        # Start MLflow run - clean run name
         run_name = f"agent_{agent_id}"
-        logger.info(f"📊 [MLflow] Starting MLflow run: {run_name}")
-        with mlflow.start_run(run_name=run_name, nested=False) as run:
+        cleaned_run_name = sanitize_text_for_mlflow(run_name)
+        logger.info(f"📊 [MLflow] Starting MLflow run: {cleaned_run_name}")
+        with mlflow.start_run(run_name=cleaned_run_name, nested=False) as run:
+            # Add description content for quick inspection in UI
+            tool_names = []
+            for tool in tools_config:
+                if isinstance(tool, dict):
+                    name = tool.get("name")
+                    if name:
+                        tool_names.append(name)
+                else:
+                    try:
+                        name = getattr(tool, "name", None)
+                        if name:
+                            tool_names.append(name)
+                    except Exception:
+                        pass
+
+            description_payload = {
+                "type": "agent_config",
+                "agent_id": agent_id,
+                "user_id": user_id,
+                "run_id": run.info.run_id,
+                "artifact_uri": mlflow.get_artifact_uri(),
+                "system_prompt": agent_config.get("system_prompt", ""),
+                "tools_count": len(tools_config),
+                "tool_names": tool_names,
+                "subagents_count": len(sub_agents_config),
+                "hil_enabled": hil_config.get("enable_hil", False) if hil_config else False,
+            }
+            description_json = json.dumps(description_payload, indent=2, default=str, ensure_ascii=True)
+            # MLflow tag values have a 5000 character limit - trim if necessary
+            max_tag_length = 5000
+            if len(description_json) > max_tag_length:
+                truncated_json = description_json[:max_tag_length]
+                # Add truncation indicator if we had to trim
+                original_length = len(description_json)
+                truncation_msg = f"\n... [TRUNCATED: original length was {original_length} chars, trimmed to {max_tag_length}]"
+                # Ensure we don't exceed limit with truncation message
+                available_space = max_tag_length - len(truncated_json)
+                if available_space > len(truncation_msg):
+                    truncated_json = truncated_json[:max_tag_length - len(truncation_msg)] + truncation_msg
+                else:
+                    # If no space, just truncate more aggressively
+                    truncated_json = description_json[:max_tag_length - 50] + "\n... [TRUNCATED]"
+                mlflow.set_tag("mlflow.note.content", truncated_json)
+            else:
+                mlflow.set_tag("mlflow.note.content", description_json)
+
             # Log parameters
             logger.info(f"📊 [MLflow] Sending parameters to MLflow...")
-            mlflow.log_params(params)
+            mlflow.log_params(cleaned_params)
             logger.info(f"📊 [MLflow] ✅ Parameters sent successfully")
 
             # Log tags
             logger.info(f"📊 [MLflow] Sending tags to MLflow...")
             for key, value in tags.items():
-                mlflow.set_tag(key, value)
+                # Clean tag values to remove emojis
+                cleaned_key = sanitize_text_for_mlflow(str(key))
+                cleaned_value = sanitize_text_for_mlflow(str(value))
+                mlflow.set_tag(cleaned_key, cleaned_value)
             logger.info(f"📊 [MLflow] ✅ Tags sent successfully")
 
             # Store full agent config as artifact
             logger.info(f"📊 [MLflow] Uploading agent_config.json artifact...")
-            config_json = json.dumps(agent_config, indent=2, default=str)
+            # Clean agent config before converting to JSON
+            cleaned_config = clean_dict_for_mlflow(agent_config)
+            config_json = json.dumps(cleaned_config, indent=2, default=str)
             if not safe_log_text(mlflow, config_json, "agent_config.json"):
                 logger.warning(f"📊 [MLflow] ⚠️ Failed to upload agent_config.json")
             else:
@@ -174,7 +223,8 @@ def log_agent_config(
             system_prompt = agent_config.get("system_prompt", "")
             if system_prompt:
                 logger.info(f"📊 [MLflow] Uploading system_prompt.txt artifact...")
-                if not safe_log_text(mlflow, system_prompt, "system_prompt.txt"):
+                cleaned_prompt = sanitize_text_for_mlflow(str(system_prompt))
+                if not safe_log_text(mlflow, cleaned_prompt, "system_prompt.txt"):
                     logger.warning(f"📊 [MLflow] ⚠️ Failed to upload system_prompt.txt")
                 else:
                     logger.info(f"📊 [MLflow] ✅ system_prompt.txt uploaded")
@@ -182,7 +232,9 @@ def log_agent_config(
             # Store tools list
             if tools_config:
                 logger.info(f"📊 [MLflow] Uploading tools_config.json artifact...")
-                tools_json = json.dumps(tools_config, indent=2, default=str)
+                # Clean tools config before converting to JSON
+                cleaned_tools = clean_dict_for_mlflow(tools_config)
+                tools_json = json.dumps(cleaned_tools, indent=2, default=str)
                 if not safe_log_text(mlflow, tools_json, "tools_config.json"):
                     logger.warning(f"📊 [MLflow] ⚠️ Failed to upload tools_config.json")
                 else:
@@ -191,7 +243,9 @@ def log_agent_config(
             # Store sub-agents configuration
             if sub_agents_config:
                 logger.info(f"📊 [MLflow] Uploading sub_agents_config.json artifact...")
-                sub_agents_json = json.dumps(sub_agents_config, indent=2, default=str)
+                # Clean sub-agents config before converting to JSON
+                cleaned_sub_agents = clean_dict_for_mlflow(sub_agents_config)
+                sub_agents_json = json.dumps(cleaned_sub_agents, indent=2, default=str)
                 if not safe_log_text(mlflow, sub_agents_json, "sub_agents_config.json"):
                     logger.warning(f"📊 [MLflow] ⚠️ Failed to upload sub_agents_config.json")
                 else:
@@ -200,7 +254,9 @@ def log_agent_config(
             # Store memory configuration
             if memory_config:
                 logger.info(f"📊 [MLflow] Uploading memory_config.json artifact...")
-                memory_json = json.dumps(memory_config, indent=2, default=str)
+                # Clean memory config before converting to JSON
+                cleaned_memory = clean_dict_for_mlflow(memory_config)
+                memory_json = json.dumps(cleaned_memory, indent=2, default=str)
                 if not safe_log_text(mlflow, memory_json, "memory_config.json"):
                     logger.warning(f"📊 [MLflow] ⚠️ Failed to upload memory_config.json")
                 else:
@@ -209,7 +265,9 @@ def log_agent_config(
             # Store HIL configuration
             if hil_config:
                 logger.info(f"📊 [MLflow] Uploading hil_config.json artifact...")
-                hil_json = json.dumps(hil_config, indent=2, default=str)
+                # Clean HIL config before converting to JSON
+                cleaned_hil = clean_dict_for_mlflow(hil_config)
+                hil_json = json.dumps(cleaned_hil, indent=2, default=str)
                 if not safe_log_text(mlflow, hil_json, "hil_config.json"):
                     logger.warning(f"📊 [MLflow] ⚠️ Failed to upload hil_config.json")
                 else:
@@ -218,7 +276,9 @@ def log_agent_config(
             # Store metadata if available
             if metadata:
                 logger.info(f"📊 [MLflow] Uploading metadata.json artifact...")
-                metadata_json = json.dumps(metadata, indent=2, default=str)
+                # Clean metadata before converting to JSON
+                cleaned_metadata = clean_dict_for_mlflow(metadata)
+                metadata_json = json.dumps(cleaned_metadata, indent=2, default=str)
                 if not safe_log_text(mlflow, metadata_json, "metadata.json"):
                     logger.warning(f"📊 [MLflow] ⚠️ Failed to upload metadata.json")
                 else:
@@ -229,7 +289,7 @@ def log_agent_config(
             return run_id
 
     except Exception as e:
-        logger.warning(f"Failed to log agent config to MLflow: {e}")
+        logger.warning(f"Failed to log agent config to MLflow: {e}", json.dumps(agent_config, indent=2, default=str))
         return None
 
 
@@ -264,7 +324,7 @@ def log_agent_execution_metrics(
         MLflow run ID if successful, None otherwise
     """
     try:
-        from shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
+        from services.shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
         import mlflow
 
         if not is_mlflow_enabled():
@@ -287,14 +347,60 @@ def log_agent_execution_metrics(
         logger.info(f"📊 [MLflow] Prepared execution metrics: {metrics}")
         logger.info(f"📊 [MLflow] Prepared tags: {tags}")
 
+        # Prepare description content for execution runs
+        tool_call_names = []
+        if tool_calls:
+            for call in tool_calls:
+                if isinstance(call, dict):
+                    name = call.get("name")
+                    if name:
+                        tool_call_names.append(name)
+                else:
+                    try:
+                        name = getattr(call, "name", None)
+                        if name:
+                            tool_call_names.append(name)
+                    except Exception:
+                        pass
+
+        description_payload = {
+            "type": "agent_execution",
+            "agent_id": agent_id,
+            "session_id": session_id,
+            "user_input": str(user_input) if user_input else None,
+            "error_info": error_info,
+            "tool_calls_count": len(tool_calls) if tool_calls else 0,
+            "tool_names": tool_call_names,
+        }
+        description_json = json.dumps(description_payload, indent=2, default=str, ensure_ascii=True)
+        
+        # Helper function to safely set MLflow note tag with 5000 char limit
+        def safe_set_note_tag(tag_value: str):
+            """Set mlflow.note.content tag, trimming to 5000 chars if needed."""
+            max_tag_length = 5000
+            if len(tag_value) > max_tag_length:
+                truncated = tag_value[:max_tag_length]
+                original_length = len(tag_value)
+                truncation_msg = f"\n... [TRUNCATED: original length was {original_length} chars, trimmed to {max_tag_length}]"
+                available_space = max_tag_length - len(truncated)
+                if available_space > len(truncation_msg):
+                    truncated = truncated[:max_tag_length - len(truncation_msg)] + truncation_msg
+                else:
+                    truncated = tag_value[:max_tag_length - 50] + "\n... [TRUNCATED]"
+                mlflow.set_tag("mlflow.note.content", truncated)
+            else:
+                mlflow.set_tag("mlflow.note.content", tag_value)
+
         # Helper function to log artifacts
         def log_execution_artifacts(run_context):
             artifacts_logged = []
             
             # Log user input
             if user_input:
+                # Clean user input before logging
+                cleaned_input = sanitize_text_for_mlflow(str(user_input))
                 logger.info(f"📊 [MLflow] Uploading user_input.txt artifact...")
-                if safe_log_text(mlflow, user_input, "user_input.txt"):
+                if safe_log_text(mlflow, cleaned_input, "user_input.txt"):
                     artifacts_logged.append("user_input.txt")
                     logger.info(f"📊 [MLflow] ✅ user_input.txt uploaded")
                 else:
@@ -303,12 +409,16 @@ def log_agent_execution_metrics(
             # Log agent response
             if agent_response:
                 try:
-                    if isinstance(agent_response, dict):
-                        response_json = json.dumps(agent_response, indent=2, default=str)
-                    elif isinstance(agent_response, list):
-                        response_json = json.dumps(agent_response, indent=2, default=str)
+                    # Clean the response data before converting to JSON
+                    from services.shared.text_cleaner import clean_dict_for_mlflow
+                    cleaned_response = clean_dict_for_mlflow(agent_response)
+                    
+                    if isinstance(cleaned_response, dict):
+                        response_json = json.dumps(cleaned_response, indent=2, default=str)
+                    elif isinstance(cleaned_response, list):
+                        response_json = json.dumps(cleaned_response, indent=2, default=str)
                     else:
-                        response_json = str(agent_response)
+                        response_json = sanitize_text_for_mlflow(str(cleaned_response))
                     
                     logger.info(f"📊 [MLflow] Uploading agent_response.json artifact...")
                     if safe_log_text(mlflow, response_json, "agent_response.json"):
@@ -316,13 +426,27 @@ def log_agent_execution_metrics(
                         logger.info(f"📊 [MLflow] ✅ agent_response.json uploaded")
                     else:
                         logger.warning(f"📊 [MLflow] ⚠️ Failed to upload agent_response.json")
+                    
+                    # Also log the complete result structure as a separate artifact for detailed analysis
+                    # This includes the full messages array, todos, files, and any other top-level keys
+                    if isinstance(cleaned_response, dict):
+                        complete_result_json = json.dumps(cleaned_response, indent=2, default=str, ensure_ascii=False)
+                        logger.info(f"📊 [MLflow] Uploading complete_agent_result.json artifact (full structure)...")
+                        if safe_log_text(mlflow, complete_result_json, "complete_agent_result.json"):
+                            artifacts_logged.append("complete_agent_result.json")
+                            logger.info(f"📊 [MLflow] ✅ complete_agent_result.json uploaded")
+                        else:
+                            logger.warning(f"📊 [MLflow] ⚠️ Failed to upload complete_agent_result.json")
                 except Exception as e:
                     logger.warning(f"📊 [MLflow] Failed to log agent response: {e}")
             
             # Log tool calls
             if tool_calls:
                 try:
-                    tool_calls_json = json.dumps(tool_calls, indent=2, default=str)
+                    # Clean tool calls before converting to JSON
+                    from services.shared.text_cleaner import clean_dict_for_mlflow
+                    cleaned_tool_calls = clean_dict_for_mlflow(tool_calls)
+                    tool_calls_json = json.dumps(cleaned_tool_calls, indent=2, default=str)
                     logger.info(f"📊 [MLflow] Uploading tool_calls.json artifact...")
                     if safe_log_text(mlflow, tool_calls_json, "tool_calls.json"):
                         artifacts_logged.append("tool_calls.json")
@@ -335,7 +459,10 @@ def log_agent_execution_metrics(
             # Log error information if any
             if error_info:
                 try:
-                    error_json = json.dumps(error_info, indent=2, default=str)
+                    # Clean error info before converting to JSON
+                    from services.shared.text_cleaner import clean_dict_for_mlflow
+                    cleaned_error_info = clean_dict_for_mlflow(error_info)
+                    error_json = json.dumps(cleaned_error_info, indent=2, default=str)
                     logger.info(f"📊 [MLflow] Uploading error_info.json artifact...")
                     if safe_log_text(mlflow, error_json, "error_info.json"):
                         artifacts_logged.append("error_info.json")
@@ -353,15 +480,31 @@ def log_agent_execution_metrics(
         # Start nested run if parent_run_id provided, otherwise standalone
         if parent_run_id:
             run_name = f"execution_{agent_id}_{int(time.time())}"
-            logger.info(f"📊 [MLflow] Starting nested MLflow run: {run_name} (parent: {parent_run_id})")
-            with mlflow.start_run(run_name=run_name, nested=True) as run:
+            cleaned_run_name = sanitize_text_for_mlflow(run_name)
+            logger.info(f"📊 [MLflow] Starting nested MLflow run: {cleaned_run_name} (parent: {parent_run_id})")
+            with mlflow.start_run(run_name=cleaned_run_name, nested=True) as run:
+                description_payload["run_id"] = run.info.run_id
+                description_payload["artifact_uri"] = mlflow.get_artifact_uri()
+                description_json_updated = json.dumps(description_payload, indent=2, default=str, ensure_ascii=True)
+                safe_set_note_tag(description_json_updated)
                 logger.info(f"📊 [MLflow] Sending metrics to MLflow: {metrics}")
-                mlflow.log_metrics(metrics)
+                # Clean metric values (convert to strings and sanitize if needed)
+                cleaned_metrics = {}
+                for key, value in metrics.items():
+                    cleaned_key = sanitize_text_for_mlflow(str(key))
+                    if isinstance(value, (int, float, bool)):
+                        cleaned_metrics[cleaned_key] = value
+                    else:
+                        cleaned_metrics[cleaned_key] = sanitize_text_for_mlflow(str(value))
+                mlflow.log_metrics(cleaned_metrics)
                 logger.info(f"📊 [MLflow] ✅ Metrics sent successfully")
                 
                 logger.info(f"📊 [MLflow] Sending tags to MLflow...")
                 for key, value in tags.items():
-                    mlflow.set_tag(key, value)
+                    # Clean tag values to remove emojis
+                    cleaned_key = sanitize_text_for_mlflow(str(key))
+                    cleaned_value = sanitize_text_for_mlflow(str(value))
+                    mlflow.set_tag(cleaned_key, cleaned_value)
                 logger.info(f"📊 [MLflow] ✅ Tags sent successfully")
                 
                 # Log artifacts
@@ -374,8 +517,20 @@ def log_agent_execution_metrics(
             # Log to existing run
             logger.info(f"📊 [MLflow] Logging to existing run: {run_id}")
             with mlflow.start_run(run_id=run_id):
+                description_payload["run_id"] = run_id
+                description_payload["artifact_uri"] = mlflow.get_artifact_uri()
+                description_json_updated = json.dumps(description_payload, indent=2, default=str, ensure_ascii=True)
+                safe_set_note_tag(description_json_updated)
                 logger.info(f"📊 [MLflow] Sending metrics to MLflow: {metrics}")
-                mlflow.log_metrics(metrics)
+                # Clean metric values (convert to strings and sanitize if needed)
+                cleaned_metrics = {}
+                for key, value in metrics.items():
+                    cleaned_key = sanitize_text_for_mlflow(str(key))
+                    if isinstance(value, (int, float, bool)):
+                        cleaned_metrics[cleaned_key] = value
+                    else:
+                        cleaned_metrics[cleaned_key] = sanitize_text_for_mlflow(str(value))
+                mlflow.log_metrics(cleaned_metrics)
                 logger.info(f"📊 [MLflow] ✅ Metrics sent successfully")
                 
                 # Log artifacts
@@ -386,15 +541,31 @@ def log_agent_execution_metrics(
         else:
             # Standalone run
             run_name = f"execution_{agent_id}_{int(time.time())}"
-            logger.info(f"📊 [MLflow] Starting standalone MLflow run: {run_name}")
-            with mlflow.start_run(run_name=run_name) as run:
+            cleaned_run_name = sanitize_text_for_mlflow(run_name)
+            logger.info(f"📊 [MLflow] Starting standalone MLflow run: {cleaned_run_name}")
+            with mlflow.start_run(run_name=cleaned_run_name) as run:
+                description_payload["run_id"] = run.info.run_id
+                description_payload["artifact_uri"] = mlflow.get_artifact_uri()
+                description_json_updated = json.dumps(description_payload, indent=2, default=str, ensure_ascii=True)
+                safe_set_note_tag(description_json_updated)
                 logger.info(f"📊 [MLflow] Sending metrics to MLflow: {metrics}")
-                mlflow.log_metrics(metrics)
+                # Clean metric values (convert to strings and sanitize if needed)
+                cleaned_metrics = {}
+                for key, value in metrics.items():
+                    cleaned_key = sanitize_text_for_mlflow(str(key))
+                    if isinstance(value, (int, float, bool)):
+                        cleaned_metrics[cleaned_key] = value
+                    else:
+                        cleaned_metrics[cleaned_key] = sanitize_text_for_mlflow(str(value))
+                mlflow.log_metrics(cleaned_metrics)
                 logger.info(f"📊 [MLflow] ✅ Metrics sent successfully")
                 
                 logger.info(f"📊 [MLflow] Sending tags to MLflow...")
                 for key, value in tags.items():
-                    mlflow.set_tag(key, value)
+                    # Clean tag values to remove emojis
+                    cleaned_key = sanitize_text_for_mlflow(str(key))
+                    cleaned_value = sanitize_text_for_mlflow(str(value))
+                    mlflow.set_tag(cleaned_key, cleaned_value)
                 logger.info(f"📊 [MLflow] ✅ Tags sent successfully")
                 
                 # Log artifacts
@@ -426,7 +597,7 @@ def log_rag_evaluation(
         MLflow run ID if successful, None otherwise
     """
     try:
-        from shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
+        from services.shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
         import mlflow
 
         if not is_mlflow_enabled():
@@ -460,11 +631,19 @@ def log_rag_evaluation(
         logger.info(f"📊 [MLflow] Prepared tags: {tags}")
 
         run_name = f"rag_eval_{dataset_name or 'default'}_{int(time.time())}"
-        logger.info(f"📊 [MLflow] Starting MLflow run: {run_name}")
-        with mlflow.start_run(run_name=run_name) as run:
-            # Log configuration parameters
-            logger.info(f"📊 [MLflow] Sending config parameters to MLflow: {config}")
-            mlflow.log_params(config)
+        cleaned_run_name = sanitize_text_for_mlflow(run_name)
+        logger.info(f"📊 [MLflow] Starting MLflow run: {cleaned_run_name}")
+        with mlflow.start_run(run_name=cleaned_run_name) as run:
+            # Log configuration parameters - clean config values first
+            cleaned_config = {}
+            for key, value in config.items():
+                cleaned_key = sanitize_text_for_mlflow(str(key))
+                if isinstance(value, (int, float, bool)):
+                    cleaned_config[cleaned_key] = value
+                else:
+                    cleaned_config[cleaned_key] = sanitize_text_for_mlflow(str(value))
+            logger.info(f"📊 [MLflow] Sending config parameters to MLflow: {cleaned_config}")
+            mlflow.log_params(cleaned_config)
             logger.info(f"📊 [MLflow] ✅ Parameters sent successfully")
 
             # Log metrics
@@ -478,12 +657,18 @@ def log_rag_evaluation(
             # Log tags
             logger.info(f"📊 [MLflow] Sending tags to MLflow...")
             for key, value in tags.items():
-                mlflow.set_tag(key, value)
+                # Clean tag values to remove emojis
+                cleaned_key = sanitize_text_for_mlflow(str(key))
+                cleaned_value = sanitize_text_for_mlflow(str(value))
+                mlflow.set_tag(cleaned_key, cleaned_value)
             logger.info(f"📊 [MLflow] ✅ Tags sent successfully")
 
             # Store full evaluation result as artifact
             logger.info(f"📊 [MLflow] Uploading evaluation_result.json artifact...")
-            result_json = json.dumps(evaluation_result, indent=2, default=str)
+            # Clean evaluation result before converting to JSON
+            from services.shared.text_cleaner import clean_dict_for_mlflow
+            cleaned_eval_result = clean_dict_for_mlflow(evaluation_result)
+            result_json = json.dumps(cleaned_eval_result, indent=2, default=str)
             if not safe_log_text(mlflow, result_json, "evaluation_result.json"):
                 logger.warning(f"📊 [MLflow] ⚠️ Failed to upload evaluation_result.json")
             else:
@@ -513,7 +698,7 @@ def mlflow_run_context(
             mlflow.log_metric("metric1", 0.95)
     """
     try:
-        from shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
+        from services.shared.mlflow_config import get_mlflow_client, is_mlflow_enabled
         import mlflow
 
         if not is_mlflow_enabled():
@@ -525,12 +710,24 @@ def mlflow_run_context(
             yield None
             return
 
-        with mlflow.start_run(run_name=run_name) as run:
+        cleaned_run_name = sanitize_text_for_mlflow(run_name)
+        with mlflow.start_run(run_name=cleaned_run_name) as run:
             if params:
-                mlflow.log_params(params)
+                # Clean params values
+                cleaned_params = {}
+                for key, value in params.items():
+                    cleaned_key = sanitize_text_for_mlflow(str(key))
+                    if isinstance(value, (int, float, bool)):
+                        cleaned_params[cleaned_key] = value
+                    else:
+                        cleaned_params[cleaned_key] = sanitize_text_for_mlflow(str(value))
+                mlflow.log_params(cleaned_params)
             if tags:
                 for key, value in tags.items():
-                    mlflow.set_tag(key, value)
+                    # Clean tag values to remove emojis
+                    cleaned_key = sanitize_text_for_mlflow(str(key))
+                    cleaned_value = sanitize_text_for_mlflow(str(value))
+                    mlflow.set_tag(cleaned_key, cleaned_value)
             yield run
 
     except Exception as e:

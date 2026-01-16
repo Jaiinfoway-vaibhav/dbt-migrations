@@ -186,8 +186,8 @@ class RAGEvaluator:
         
         # Log evaluation to MLflow
         try:
-            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
-            from shared.mlflow_utils import log_rag_evaluation
+            from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            from services.shared.mlflow_utils import log_rag_evaluation
             
             # Initialize MLflow if not already done
             init_mlflow()
@@ -261,8 +261,8 @@ class RAGEvaluator:
 
         # Log benchmark to MLflow
         try:
-            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
-            from shared.mlflow_utils import mlflow_run_context
+            from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            from services.shared.mlflow_utils import mlflow_run_context
             import mlflow
             
             # Initialize MLflow if not already done
@@ -387,7 +387,7 @@ class RAGEvaluator:
         background workers, not during user request handling.
         """
         try:
-            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
             import mlflow
 
             if not is_mlflow_enabled():
@@ -450,7 +450,7 @@ class RAGEvaluator:
             # Set up default scorers if not provided
             if scorers is None:
                 try:
-                    from mlflow.genai.scorers import Correctness, Guidelines
+                    from services.shared.mlflow.genai.scorers import Correctness, Guidelines
                     scorers = [
                         Correctness(),
                         Guidelines(

@@ -17,7 +17,7 @@
     "docs": 3030
   },
   "infrastructure": {
-    "postgres": 5433,
+    "postgres": 5432,
     "redis": 6379,
     "neo4j": 7687,
     "rabbitmq": 5672,
@@ -36,4 +36,3 @@
     "azure-devops-mcp": 8780
   }
 }
-

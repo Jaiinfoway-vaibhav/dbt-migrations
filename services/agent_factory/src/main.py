@@ -1778,7 +1778,44 @@ async def list_user_agents_endpoint(
         
         result = {"agents": agent_list}
         logger.info(f"Returning {len(result['agents'])} agents in response")
-        logger.info(f"Response structure: {[{'id': a.agent_id, 'name': a.name} for a in result['agents']]}")
+        response_structure = [{"id": a.agent_id, "name": a.name} for a in result["agents"]]
+        logger.info(f"Response structure: {response_structure}")
+
+        # Store response structure in MLflow for audit/debugging
+        try:
+            from services.shared.mlflow_config import is_mlflow_enabled
+            from services.shared.mlflow_utils import safe_log_text, sanitize_text_for_mlflow
+            import mlflow
+
+            if is_mlflow_enabled():
+                response_payload = {
+                    "event": "list_user_agents_response",
+                    "user_id": user_id,
+                    "agents_count": len(result["agents"]),
+                    "response_structure": response_structure,
+                }
+                response_json = json.dumps(response_payload, indent=2, default=str, ensure_ascii=True)
+                with mlflow.start_run(run_name="list_user_agents_response", nested=True):
+                    safe_log_text(mlflow, response_json, "list_user_agents_response.json")
+                    # MLflow tag limit is 5000 characters, trim if needed
+                    if len(response_json) > 5000:
+                        # Reserve space for truncation message
+                        truncation_msg = f"\n\n... (truncated, original length: {len(response_json)} chars)"
+                        max_content_length = 5000 - len(truncation_msg)
+                        tag_content = response_json[:max_content_length] + truncation_msg
+                    else:
+                        tag_content = response_json
+                    mlflow.set_tag("mlflow.note.content", tag_content)
+        except Exception as e:
+            try:
+                from services.shared.mlflow_utils import sanitize_text_for_mlflow
+                logger.warning(
+                    "Failed to log list_user_agents response payload to MLflow: %s",
+                    sanitize_text_for_mlflow(str(e)),
+                )
+            except Exception:
+                logger.warning("Failed to log list_user_agents response payload to MLflow: %s", str(e))
+
         return result
     except Exception as e:
         logger.error(f"Failed to list agents: {e}", exc_info=True)
@@ -2264,8 +2301,10 @@ async def startup():
     
     # Initialize Phoenix tracing
     try:
-        from shared.tracing.phoenix_tracer import init_phoenix_tracing, shutdown_tracing
-        init_phoenix_tracing()
+        from services.shared.tracing.phoenix_tracer import init_phoenix_tracing, init_phoenix_logging
+        if init_phoenix_tracing():
+            # Initialize logging after tracing (logging requires tracing to be initialized)
+            init_phoenix_logging()
     except ImportError:
         logger.info("Phoenix tracing not available (packages not installed)")
     except Exception as e:
@@ -2274,7 +2313,7 @@ async def startup():
     # Initialize MLflow tracking
     logger.info("📊 [MLflow] Starting MLflow initialization...")
     try:
-        from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+        from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
         import os
         
         # Log environment variables before initialization
@@ -2505,9 +2544,10 @@ async def get_seeded_claims_stats(
 @app.on_event("shutdown")
 async def shutdown_event():
     """Cleanup on shutdown."""
-    # Shutdown Phoenix tracing
+    # Shutdown Phoenix logging and tracing
     try:
-        from shared.tracing.phoenix_tracer import shutdown_tracing
+        from services.shared.tracing.phoenix_tracer import shutdown_logging, shutdown_tracing
+        shutdown_logging()
         shutdown_tracing()
     except Exception:
         pass

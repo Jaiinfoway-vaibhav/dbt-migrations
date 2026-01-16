@@ -51,7 +51,7 @@ class AgentEvaluator:
         background workers, not during user request handling.
         """
         try:
-            from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+            from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
             import mlflow
 
             if not is_mlflow_enabled():

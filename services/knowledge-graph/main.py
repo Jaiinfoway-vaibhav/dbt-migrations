@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
+from datetime import datetime
 import logging
 import os
 
@@ -611,9 +612,6 @@ async def get_project_health_risks():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-
-# Import datetime for timestamps
-from datetime import datetime
 
 if __name__ == "__main__":
     import uvicorn

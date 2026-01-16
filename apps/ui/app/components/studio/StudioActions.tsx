@@ -24,12 +24,12 @@ export type StudioAction =
   | "document-history"
   | "create-agent"
   | "my-agents"
-  | "plan-my-day"
-  | "schedule-meeting"
-  | "view-calendar"
-  | "summarize-emails"
-  | "prioritize-tasks"
-  | "knowledge-graph"
+  | "ai-day-planner"
+  | "ai-meeting-assistant"
+  | "ai-calendar-brain"
+  | "ai-email-concierge"
+  | "ai-task-commander"
+  | "ai-knowledge-navigator"
   | "intelligence";
 
 interface ActionItem {
@@ -70,45 +70,45 @@ const actions: ActionItem[] = [
     color: "slate",
   },
   {
-    id: "plan-my-day",
+    id: "ai-day-planner",
     icon: Sparkles,
-    label: "Plan My Day",
-    description: "AI-powered task prioritization",
+    label: "AI Day Planner",
+    description: "Your AI-optimized daily schedule",
     color: "purple",
   },
   {
-    id: "schedule-meeting",
+    id: "ai-meeting-assistant",
     icon: Video,
-    label: "Schedule Meeting",
-    description: "Find optimal meeting times",
+    label: "AI Meeting Assistant",
+    description: "Your AI-powered meeting coordinator",
     color: "green",
   },
   {
-    id: "view-calendar",
+    id: "ai-calendar-brain",
     icon: Calendar,
-    label: "View Calendar",
-    description: "See your upcoming events",
+    label: "AI Calendar Brain",
+    description: "Your AI-powered time manager",
     color: "orange",
   },
   {
-    id: "summarize-emails",
+    id: "ai-email-concierge",
     icon: Mail,
-    label: "Summarize Emails",
-    description: "Get email digests and insights",
+    label: "AI Email Concierge",
+    description: "Your AI-powered inbox manager",
     color: "pink",
   },
   {
-    id: "prioritize-tasks",
+    id: "ai-task-commander",
     icon: CheckSquare,
-    label: "Prioritize Tasks",
-    description: "Smart task recommendations",
+    label: "AI Task Commander",
+    description: "Your AI-powered task strategist",
     color: "indigo",
   },
   {
-    id: "knowledge-graph",
+    id: "ai-knowledge-navigator",
     icon: Network,
-    label: "Knowledge Graph",
-    description: "Visualize connections",
+    label: "AI Knowledge Navigator",
+    description: "Your AI-powered knowledge graph",
     color: "teal",
   },
   {

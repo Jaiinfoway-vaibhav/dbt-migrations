@@ -42,6 +42,7 @@ from .models.db import SessionLocal
 from .models.messages import ChatResponse, SystemMessage, ErrorMessage
 from .models.routes import transcription, meetings, conversations, notifications, users, sessions_sharing
 
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -143,8 +144,10 @@ async def lifespan(app: FastAPI):
 
     # Initialize Phoenix tracing
     try:
-        from shared.tracing.phoenix_tracer import init_phoenix_tracing, shutdown_tracing
-        init_phoenix_tracing()
+        from services.shared.tracing.phoenix_tracer import init_phoenix_tracing, init_phoenix_logging
+        if init_phoenix_tracing():
+            # Initialize logging after tracing (logging requires tracing to be initialized)
+            init_phoenix_logging()
     except ImportError:
         logger.info("Phoenix tracing not available (packages not installed)")
     except Exception as e:
@@ -153,7 +156,7 @@ async def lifespan(app: FastAPI):
     # Initialize MLflow tracking
     logger.info("📊 [MLflow] Starting MLflow initialization...")
     try:
-        from shared.mlflow_config import init_mlflow, is_mlflow_enabled
+        from services.shared.mlflow_config import init_mlflow, is_mlflow_enabled
         import os
         
         # Log environment variables before initialization
@@ -174,6 +177,7 @@ async def lifespan(app: FastAPI):
             logger.info("📊 ✅ MLflow is enabled and ready for tracking")
         else:
             logger.warning(f"📊 ⚠️ MLflow is NOT enabled. Check MLFLOW_ENABLED environment variable (current: {mlflow_enabled_env})")
+
     except ImportError as e:
         logger.warning(f"📊 ⚠️ MLflow not available (packages not installed): {e}")
         logger.warning(f"📊 ⚠️ Install MLflow with: pip install mlflow>=2.10.0")
@@ -203,9 +207,10 @@ async def lifespan(app: FastAPI):
     if settings.redis_enabled:
         await close_redis_client()
 
-    # Shutdown Phoenix tracing
+    # Shutdown Phoenix logging and tracing
     try:
-        from shared.tracing.phoenix_tracer import shutdown_tracing
+        from services.shared.tracing.phoenix_tracer import shutdown_logging, shutdown_tracing
+        shutdown_logging()
         shutdown_tracing()
     except Exception:
         pass
@@ -446,7 +451,7 @@ async def approve_action(
         raise HTTPException(status_code=401, detail="User ID required")
     
     from .handlers.approval_handler import handle_approval_response
-    from agent_factory.src.hil_store import get_approval
+    from services.agent_factory.src.hil_store import get_approval
     
     # Get approval to check session_id
     approval = await get_approval(approval_id)
@@ -480,7 +485,7 @@ async def reject_action(
         raise HTTPException(status_code=401, detail="User ID required")
     
     from .handlers.approval_handler import handle_approval_response
-    from agent_factory.src.hil_store import get_approval
+    from services.agent_factory.src.hil_store import get_approval
     
     approval = await get_approval(approval_id)
     if not approval:
@@ -512,7 +517,7 @@ async def list_pending_approvals(
     if not user_id:
         raise HTTPException(status_code=401, detail="User ID required")
     
-    from agent_factory.src.hil_store import get_pending_approvals
+    from services.agent_factory.src.hil_store import get_pending_approvals
     
     approvals = await get_pending_approvals(
         agent_id=agent_id,
@@ -559,12 +564,25 @@ async def delete_session(session_id: str):
 
 
 @app.get("/api/sessions/{session_id}/messages")
-async def get_session_messages(session_id: str, limit: int = 100, offset: int = 0):
-    """Get messages for a session."""
+async def get_session_messages(
+    session_id: str, 
+    limit: int = 100, 
+    offset: int = 0,
+    agent_id: Optional[str] = None
+):
+    """Get messages for a session, optionally filtered by agent_id."""
     if not message_repo:
         raise HTTPException(status_code=503, detail="Message persistence not enabled")
 
-    messages = await message_repo.get_by_session(session_id, limit=limit, offset=offset)
+    # Pass agent_id to repository for filtering
+    # If agent_id is None, repository will return all messages (no agent filter)
+    # If agent_id is provided, repository will filter by that specific agent
+    messages = await message_repo.get_by_session(
+        session_id, 
+        limit=limit, 
+        offset=offset,
+        agent_id=agent_id
+    )
     return {
         "session_id": session_id,
         "messages": [
@@ -607,7 +625,7 @@ async def update_message_feedback(
         raise HTTPException(status_code=400, detail="Invalid feedback_type. Must be 'like', 'dislike', or 'none'")
     
     try:
-        from intellibooks_db.database import get_db_pool
+        from services.intellibooks_db.database import get_db_pool
         pool = await get_db_pool()
         if not pool:
             raise HTTPException(status_code=503, detail="Database connection not available")
@@ -693,9 +711,6 @@ async def configure_database(session_id: str, request: DatabaseConfigRequest):
         # Test connection by creating a temporary agent instance
         try:
             from services.agents.src.agents.analytics_agent import AnalyticsAgent
-            test_agent = AnalyticsAgent(db_config=config_dict, session_id=session_id)
-            # Connection is tested during agent initialization
-            
             # Store configuration in Redis
             try:
                 from .utils.redis_client import save_db_config

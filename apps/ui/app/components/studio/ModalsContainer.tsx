@@ -22,11 +22,13 @@ import {
   selectPendingGeneration,
   selectSelectedAgentId,
   selectSidebarMode,
+  selectArchitectureGraphData,
 } from '@/lib/store/selectors/studioSelectors';
 import {
   closeModal,
   setAudioConfig,
   setVideoConfig,
+  setArchitectureGraphData,
 } from '@/lib/store/slices/studioModalsSlice';
 import ArchitectureView from "@/components/studio/ArchitectureView";
 import UploadModal from "@/components/studio/UploadModal";
@@ -94,6 +96,7 @@ const ModalsContainer: FC<ModalsContainerProps> = ({
   // const pendingGeneration = useAppSelector(selectPendingGeneration);
   const selectedAgentId = useAppSelector(selectSelectedAgentId);
   const sidebarMode = useAppSelector(selectSidebarMode);
+  const architectureGraphData = useAppSelector(selectArchitectureGraphData);
   const {documents, handleFileUpload, handleTextUpload} = useStudioDocuments(user?.id || "")
   console.log("uploaded documents:", documents);
   const { handleGenerateContent } = createContentHandlers(dispatch);
@@ -104,9 +107,13 @@ const ModalsContainer: FC<ModalsContainerProps> = ({
     <>
       {showArchitecture && (
         <ArchitectureView
-          onClose={() => dispatch(closeModal('showArchitecture'))}
+          onClose={() => {
+            dispatch(closeModal('showArchitecture'));
+            dispatch(setArchitectureGraphData(null));
+          }}
           agentId={agentId}
           sessionId={currentSessionId}
+          graphData={architectureGraphData}
           onNodeClick={(nodeId: string, nodeData: any) => {
             if (onQuery) {
               const nodeLabel = nodeData?.label || nodeId;

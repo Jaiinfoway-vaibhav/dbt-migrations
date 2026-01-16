@@ -29,6 +29,14 @@ export const useStudioAgents = (userId: string) => {
   const { data: nangoConnections = [] } = useNangoConnections();
 
   const handleAgentSelect = useCallback(async (agentId: string) => {
+    // If clicking on the already selected agent, deselect it (return to normal chat mode)
+    if (selectedAgentId === agentId && agentId) {
+      console.log("Agent deselected (clicked on already selected agent):", agentId);
+      dispatch(setSelectedAgentId(null));
+      dispatch(setSelectedAgentMetadata(null));
+      return;
+    }
+
     console.log("Agent selected:", agentId);
     dispatch(setSelectedAgentId(agentId || null));
 
@@ -57,7 +65,7 @@ export const useStudioAgents = (userId: string) => {
       console.error("Failed to fetch agent metadata:", error);
       dispatch(setSelectedAgentMetadata(null));
     }
-  }, [dispatch, userId]);
+  }, [dispatch, userId, selectedAgentId]);
 
   const handleAgentEdit = useCallback((agentId: string) => {
     // This will be handled by the component that calls it

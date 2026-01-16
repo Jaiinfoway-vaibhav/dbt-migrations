@@ -52,20 +52,28 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     message_id VARCHAR(255) UNIQUE NOT NULL,
     session_id UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    agent_id VARCHAR(255), -- Agent identifier for message isolation
     user_id VARCHAR(255) NOT NULL,
     role VARCHAR(50) NOT NULL, -- 'user', 'assistant', 'system', 'tool'
     content TEXT NOT NULL,
     tool_calls JSONB DEFAULT '[]',
     tool_results JSONB DEFAULT '[]',
     metadata JSONB DEFAULT '{}',
+    intent_confidence FLOAT DEFAULT NULL,
+    rag_used BOOLEAN DEFAULT FALSE,
+    processing_time_ms INTEGER DEFAULT NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_message_id ON chat_messages(message_id);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session_id ON chat_messages(session_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_agent_id ON chat_messages(agent_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_session_agent ON chat_messages(session_id, agent_id);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_agent_created ON chat_messages(agent_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id ON chat_messages(user_id);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_created_at ON chat_messages(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_role ON chat_messages(role);
+CREATE INDEX IF NOT EXISTS idx_chat_messages_intent_confidence ON chat_messages(intent_confidence) WHERE intent_confidence IS NOT NULL;
 
 -- ============================================
 -- Documents Table
