@@ -18,6 +18,9 @@ interface UnifiedSidebarProps {
   onClearAll: () => void;
   onClearKnowledgeBase: () => void;
   stats?: any;
+  // Mode props
+  mode?: "sources" | "create-agent" | "agents" | "conversations";
+  onModeChange?: (mode: "sources" | "create-agent" | "agents" | "conversations") => void;
   // Agent props
   selectedTools?: any[];
   onToolsChange?: (tools: any[]) => void;
@@ -51,6 +54,8 @@ export function UnifiedSidebar({
   onClearAll,
   onClearKnowledgeBase,
   stats,
+  mode,
+  onModeChange,
   selectedTools,
   onToolsChange,
   selectedTool,

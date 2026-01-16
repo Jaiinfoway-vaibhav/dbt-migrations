@@ -1043,15 +1043,8 @@ function KnowledgePageContent({
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
-                    chunkCount: meetingRecordingHook.chunkCount,
-                    chunksProcessed: meetingRecordingHook.chunksProcessed,
-                    chunksPending: meetingRecordingHook.chunksPending,
-                    liveTranscript: meetingRecordingHook.liveTranscript,
-                    error: meetingRecordingHook.error,
                     sessionId: meetingRecordingHook.sessionId,
-                    startRecording: meetingRecordingHook.startRecording,
                     stopRecording: meetingRecordingHook.stopRecording,
-                    cancelRecording: meetingRecordingHook.cancelRecording,
                     formatDuration: meetingRecordingHook.formatDuration,
                 }}
                 onMobileSidebarToggle={() => dispatch(setMobileSidebar(!showMobileSidebar))}
@@ -1641,6 +1634,8 @@ function KnowledgePageContent({
                                 // Send a contextual query to chat about the clicked node
                                 const rootContext = nodeData?.rootLabel || 'the knowledge base';
                                 const query = `Discuss what these sources say about ${nodeLabel}, in the larger context of ${rootContext}.`;
+                                console.log('[Studio] Mind map node clicked:', nodeLabel, 'Query:', query);
+                                console.log('[Studio] WebSocket connected:', wsContext?.isConnected, 'Session ID:', currentSessionId);
                                 handleQuery(query);
                             }}
                             sidebarMode={sidebarMode}
@@ -1680,7 +1675,7 @@ function KnowledgePageContent({
             </main>
 
             {/* Modals */}
-            <ModalsContainer 
+            <ModalsContainer
                 onQuery={handleQuery}
                 currentSessionId={currentSessionId}
                 currentUserId={userId || undefined}
