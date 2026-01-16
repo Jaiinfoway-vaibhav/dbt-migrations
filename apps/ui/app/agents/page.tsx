@@ -8,148 +8,74 @@ import {
   Activity,
   Clock,
   CheckCircle2,
-  Play,
-  Pause,
+  Plus,
   Settings,
   MoreVertical,
+  Sparkles,
+  Play,
 } from "lucide-react";
-import { AGENT_SERVICE_URL } from "@/lib/config/api-urls";
+import { AGENT_FACTORY_URL } from "@/lib/config/api-urls";
+import { useRouter } from "next/navigation";
 
-interface Agent {
-  id: string;
-  name: string;
+interface CustomAgent {
+  agent_id: string;
+  agent_name: string;
   description: string;
-  status: "active" | "idle" | "error";
-  tasks: number;
-  avgTime: string;
-  accuracy: number;
-  icon: string;
+  system_prompt: string;
+  tools: string[];
+  created_at: string;
+  updated_at: string;
 }
 
-// Default agent definitions - status will be updated from API
-const DEFAULT_AGENTS: Agent[] = [
-  {
-    id: "transcription",
-    name: "Transcription Agent",
-    description: "Converts audio to text using Whisper",
-    status: "idle",
-    tasks: 0,
-    avgTime: "N/A",
-    accuracy: 0,
-    icon: "bg-green-500",
-  },
-  {
-    id: "translation",
-    name: "Translation Agent",
-    description: "Multi-language translation with context preservation",
-    status: "idle",
-    tasks: 0,
-    avgTime: "N/A",
-    accuracy: 0,
-    icon: "bg-amber-500",
-  },
-  {
-    id: "summarization",
-    name: "Summarization Agent",
-    description: "Generates summaries with key points extraction",
-    status: "idle",
-    tasks: 0,
-    avgTime: "N/A",
-    accuracy: 0,
-    icon: "bg-blue-500",
-  },
-  {
-    id: "intent",
-    name: "Intent Detection Agent",
-    description: "Classifies content intent and sentiment",
-    status: "idle",
-    tasks: 0,
-    avgTime: "N/A",
-    accuracy: 0,
-    icon: "bg-purple-500",
-  },
-  {
-    id: "keyword",
-    name: "Keyword Extraction Agent",
-    description: "Extracts keywords, keyphrases, and entities",
-    status: "idle",
-    tasks: 0,
-    avgTime: "N/A",
-    accuracy: 0,
-    icon: "bg-pink-500",
-  },
-  {
-    id: "research",
-    name: "Research Agent",
-    description: "Performs web research and knowledge retrieval",
-    status: "idle",
-    tasks: 0,
-    avgTime: "N/A",
-    accuracy: 0,
-    icon: "bg-indigo-500",
-  },
-];
-
 export default function AgentsPage() {
-  const { isSignedIn, isLoaded } = useUser();
-  const [filter, setFilter] = useState<"all" | "active" | "idle">("all");
-  const [agents, setAgents] = useState<Agent[]>(DEFAULT_AGENTS);
-  const [_isLoading, setIsLoading] = useState(true);
+  const { user, isSignedIn, isLoaded } = useUser();
+  const router = useRouter();
+  const [agents, setAgents] = useState<CustomAgent[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  // Fetch agent status from backend
+  // Fetch custom agents from Agent Factory
   useEffect(() => {
-    const fetchAgentStatus = async () => {
-      const AGENT_API_URL = AGENT_SERVICE_URL;
+    const fetchAgents = async () => {
+      if (!user?.id) return;
 
       try {
-        const response = await fetch(`${AGENT_API_URL}/health`);
+        const response = await fetch(`${AGENT_FACTORY_URL}/api/agents?user_id=${user.id}`);
         if (response.ok) {
           const data = await response.json();
-          // Update agents based on service health
-          setAgents(prev => prev.map(agent => ({
-            ...agent,
-            status: data.status === "healthy" ? "active" : "idle",
-          })));
+          setAgents(data.agents || []);
         }
       } catch (error) {
-        console.error("Failed to fetch agent status:", error);
-        // All agents idle if service unreachable
-        setAgents(prev => prev.map(agent => ({
-          ...agent,
-          status: "idle",
-        })));
+        console.error("Failed to fetch agents:", error);
       } finally {
         setIsLoading(false);
       }
     };
 
-    if (isSignedIn) {
-      fetchAgentStatus();
+    if (isSignedIn && user?.id) {
+      fetchAgents();
       // Refresh every 30 seconds
-      const interval = setInterval(fetchAgentStatus, 30000);
+      const interval = setInterval(fetchAgents, 30000);
       return () => clearInterval(interval);
     }
-  }, [isSignedIn]);
+  }, [isSignedIn, user?.id]);
 
   if (!isLoaded || !isSignedIn) {
     return null;
   }
 
-  const filteredAgents = agents.filter((agent) => {
-    if (filter === "all") return true;
-    return agent.status === filter;
-  });
-
-  const activeCount = agents.filter((a) => a.status === "active").length;
-  const totalTasks = agents.reduce((sum, a) => sum + a.tasks, 0);
-  const avgAccuracy = agents.length > 0
-    ? (agents.reduce((sum, a) => sum + a.accuracy, 0) / agents.length).toFixed(1)
-    : "0";
-
   return (
     <PageLayout
-      title="Agents"
-      description="Manage and monitor your AI agents"
+      title="Custom Agents"
+      description="Your AI agents built in Studio"
+      actions={
+        <button
+          onClick={() => router.push("/studio")}
+          className="px-4 py-2 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-medium flex items-center gap-2 hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20"
+        >
+          <Plus className="w-4 h-4" />
+          Create Agent in Studio
+        </button>
+      }
     >
       {/* Stats */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
@@ -160,45 +86,60 @@ export default function AgentsPage() {
         />
         <StatCard
           label="Active"
-          value={activeCount.toString()}
+          value={agents.length.toString()}
           icon={<Activity className="w-5 h-5" />}
           color="text-green-600"
         />
         <StatCard
-          label="Total Tasks"
-          value={totalTasks.toLocaleString()}
-          icon={<CheckCircle2 className="w-5 h-5" />}
+          label="Avg Tools"
+          value={agents.length > 0 ? Math.round(agents.reduce((sum, a) => sum + a.tools.length, 0) / agents.length).toString() : "0"}
+          icon={<Sparkles className="w-5 h-5" />}
         />
         <StatCard
-          label="Avg Accuracy"
-          value={`${avgAccuracy}%`}
+          label="Created Today"
+          value={agents.filter(a => {
+            const today = new Date().toDateString();
+            const agentDate = new Date(a.created_at).toDateString();
+            return today === agentDate;
+          }).length.toString()}
           icon={<Clock className="w-5 h-5" />}
         />
       </div>
 
-      {/* Filter */}
-      <div className="flex gap-2 mb-6">
-        {(["all", "active", "idle"] as const).map((f) => (
+      {/* Empty State */}
+      {!isLoading && agents.length === 0 && (
+        <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-12 text-center">
+          <div className="w-16 h-16 bg-indigo-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            <Bot className="w-8 h-8 text-indigo-600" />
+          </div>
+          <h3 className="text-xl font-semibold text-gray-900 mb-2">No agents yet</h3>
+          <p className="text-gray-500 mb-6 max-w-md mx-auto">
+            Create custom AI agents in Studio with specific tools and capabilities tailored to your needs.
+          </p>
           <button
-            key={f}
-            onClick={() => setFilter(f)}
-            className={`px-4 py-2 rounded-xl text-sm font-medium transition-all ${
-              filter === f
-                ? "bg-indigo-500 text-white"
-                : "bg-white/60 text-gray-600 hover:bg-white/80"
-            }`}
+            onClick={() => router.push("/studio")}
+            className="px-6 py-3 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-600 text-white font-medium hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20"
           >
-            {f.charAt(0).toUpperCase() + f.slice(1)}
+            Go to Studio
           </button>
-        ))}
-      </div>
+        </div>
+      )}
 
       {/* Agent Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filteredAgents.map((agent) => (
-          <AgentCard key={agent.id} agent={agent} />
-        ))}
-      </div>
+      {agents.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {agents.map((agent) => (
+            <AgentCard key={agent.agent_id} agent={agent} />
+          ))}
+        </div>
+      )}
+
+      {/* Loading State */}
+      {isLoading && (
+        <div className="flex items-center justify-center py-12">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+        </div>
+      )}
     </PageLayout>
   );
 }
@@ -229,24 +170,18 @@ function StatCard({
   );
 }
 
-function AgentCard({ agent }: { agent: Agent }) {
-  const isActive = agent.status === "active";
+function AgentCard({ agent }: { agent: CustomAgent }) {
+  const router = useRouter();
 
   return (
     <div className="bg-white/60 backdrop-blur-xl rounded-2xl border border-gray-200/50 p-5 hover:shadow-lg transition-all">
       <div className="flex items-start justify-between mb-4">
-        <div className={`w-12 h-12 ${agent.icon} rounded-xl flex items-center justify-center text-white shadow-lg`}>
+        <div className="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl flex items-center justify-center text-white shadow-lg">
           <Bot className="w-6 h-6" />
         </div>
         <div className="flex items-center gap-2">
-          <span
-            className={`px-2 py-1 rounded-lg text-xs font-medium ${
-              isActive
-                ? "bg-green-100 text-green-700"
-                : "bg-gray-100 text-gray-600"
-            }`}
-          >
-            {agent.status}
+          <span className="px-2 py-1 rounded-lg text-xs font-medium bg-green-100 text-green-700">
+            Active
           </span>
           <button className="p-1 hover:bg-gray-100 rounded-lg transition-colors">
             <MoreVertical className="w-4 h-4 text-gray-400" />
@@ -254,38 +189,40 @@ function AgentCard({ agent }: { agent: Agent }) {
         </div>
       </div>
 
-      <h3 className="font-semibold text-gray-900 mb-1">{agent.name}</h3>
-      <p className="text-sm text-gray-500 mb-4">{agent.description}</p>
+      <h3 className="font-semibold text-gray-900 mb-1">{agent.agent_name}</h3>
+      <p className="text-sm text-gray-500 mb-4 line-clamp-2">{agent.description || "No description"}</p>
 
-      <div className="grid grid-cols-3 gap-2 mb-4">
-        <div className="text-center p-2 bg-gray-50 rounded-lg">
-          <div className="text-sm font-semibold text-gray-900">{agent.tasks}</div>
-          <div className="text-xs text-gray-500">Tasks</div>
-        </div>
-        <div className="text-center p-2 bg-gray-50 rounded-lg">
-          <div className="text-sm font-semibold text-gray-900">{agent.avgTime}</div>
-          <div className="text-xs text-gray-500">Avg Time</div>
-        </div>
-        <div className="text-center p-2 bg-gray-50 rounded-lg">
-          <div className="text-sm font-semibold text-gray-900">{agent.accuracy}%</div>
-          <div className="text-xs text-gray-500">Accuracy</div>
+      <div className="mb-4">
+        <div className="text-xs text-gray-500 mb-2">Tools ({agent.tools.length})</div>
+        <div className="flex flex-wrap gap-1">
+          {agent.tools.slice(0, 3).map((tool, idx) => (
+            <span key={idx} className="px-2 py-1 bg-indigo-50 text-indigo-700 rounded-lg text-xs">
+              {tool}
+            </span>
+          ))}
+          {agent.tools.length > 3 && (
+            <span className="px-2 py-1 bg-gray-100 text-gray-600 rounded-lg text-xs">
+              +{agent.tools.length - 3}
+            </span>
+          )}
         </div>
       </div>
 
       <div className="flex gap-2">
         <button
-          className={`flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium transition-all ${
-            isActive
-              ? "bg-orange-100 text-orange-700 hover:bg-orange-200"
-              : "bg-green-100 text-green-700 hover:bg-green-200"
-          }`}
+          onClick={() => router.push("/studio")}
+          className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-sm font-medium bg-indigo-100 text-indigo-700 hover:bg-indigo-200 transition-all"
         >
-          {isActive ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-          {isActive ? "Pause" : "Start"}
+          <Play className="w-4 h-4" />
+          Use in Studio
         </button>
         <button className="p-2 bg-gray-100 text-gray-600 rounded-xl hover:bg-gray-200 transition-colors">
           <Settings className="w-4 h-4" />
         </button>
+      </div>
+
+      <div className="mt-3 pt-3 border-t border-gray-200 text-xs text-gray-500">
+        Created {new Date(agent.created_at).toLocaleDateString()}
       </div>
     </div>
   );
