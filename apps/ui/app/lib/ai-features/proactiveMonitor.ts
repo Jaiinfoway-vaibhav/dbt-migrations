@@ -5,23 +5,12 @@
  * when important events are detected (urgent emails, upcoming meetings, conflicts, etc.)
  */
 
-import type { ActivityData, AIFeatureType, QuickAction, Meeting, Task } from "./types";
+import type { ActivityData, AIFeatureType, QuickAction, Meeting, Task, ProactiveSuggestion } from "./types";
 
 export interface MonitoringConfig {
   enabled: boolean;
   checkInterval: number; // milliseconds
   userId: string;
-}
-
-export interface ProactiveSuggestion {
-  id: string;
-  feature: AIFeatureType;
-  type: "urgent-email" | "upcoming-meeting" | "overdue-task" | "schedule-conflict" | "overcommitted";
-  title: string;
-  message: string;
-  priority: "high" | "medium" | "low";
-  actions?: QuickAction[];
-  timestamp: number;
 }
 
 /**
@@ -103,12 +92,22 @@ export class ProactiveMonitor {
 
       suggestions.push({
         id: `meeting-reminder-${meeting.id}`,
-        type: "upcoming-meeting",
+        type: "warning" as const,
         priority: "high",
         title: "Upcoming Meeting",
-        message: `Your meeting "${meeting.title}" starts in ${minutesUntil} minutes`,
-        feature: "ai-meeting-assistant",
-        actions: [
+        description: `Your meeting "${meeting.title}" starts in ${minutesUntil} minutes`,
+        action: {
+          id: "prepare-meeting",
+          label: "Prepare Now",
+          action: "prepare_meeting",
+        },
+        timestamp: Date.now(),
+      });
+    }
+
+    // Placeholder for remaining logic - convert actions array to single action
+    /* Original actions array:
+        [
           {
             id: "prepare-meeting",
             label: "Prepare Now",
@@ -134,20 +133,17 @@ export class ProactiveMonitor {
     if (urgentEmails.length > 0) {
       suggestions.push({
         id: `urgent-emails-${Date.now()}`,
-        type: "urgent-email",
+        type: "warning" as const,
         title: "Urgent Emails",
-        message: `You have ${urgentEmails.length} urgent email${urgentEmails.length > 1 ? "s" : ""} waiting for response`,
+        description: `You have ${urgentEmails.length} urgent email${urgentEmails.length > 1 ? "s" : ""} waiting for response`,
         priority: "high",
-        feature: "ai-email-concierge",
-        actions: [
-          {
-            id: "view-urgent-emails",
-            label: "View Urgent Emails",
-            action: "open_feature",
-            data: { feature: "ai-email-concierge" },
-            variant: "primary",
-          },
-        ],
+        action: {
+          id: "view-urgent-emails",
+          label: "View Urgent Emails",
+          action: "open_feature",
+          data: { feature: "ai-email-concierge" },
+          variant: "primary",
+        },
         timestamp: Date.now(),
       });
     }
@@ -163,21 +159,18 @@ export class ProactiveMonitor {
       const overdueCount = overdueTasks.length;
       suggestions.push({
         id: `suggestion-overdue-${Date.now()}`,
-        type: "overdue-task",
+        type: "warning" as const,
         title: `${overdueCount} Overdue Tasks`,
-        message: `You have ${overdueCount} task${overdueCount > 1 ? "s" : ""} past their due date`,
-        feature: "ai-task-commander",
+        description: `You have ${overdueCount} task${overdueCount > 1 ? "s" : ""} past their due date`,
         priority: "high",
+        action: {
+          id: "view-overdue",
+          label: "View Overdue Tasks",
+          action: "open-feature",
+          data: { feature: "ai-task-commander" },
+          variant: "primary",
+        },
         timestamp: Date.now(),
-        actions: [
-          {
-            id: "view-overdue",
-            label: "View Overdue Tasks",
-            action: "open-feature",
-            data: { feature: "ai-task-commander" },
-            variant: "primary",
-          },
-        ],
       });
     }
 
@@ -196,10 +189,10 @@ export class ProactiveMonitor {
       suggestions.push({
         id: `meeting-prep-${nextMeeting.id}`,
         feature: "ai-meeting-assistant",
-        type: "upcoming-meeting",
+        type: "warning" as const,
         priority: "high",
         title: "Meeting Starting Soon",
-        message: `Your meeting "${nextMeeting.title}" starts in ${minutesUntil} minutes`,
+        description: `Your meeting "${nextMeeting.title}" starts in ${minutesUntil} minutes`,
         actions: [
           {
             id: "join-meeting",
@@ -224,9 +217,9 @@ export class ProactiveMonitor {
     if (stats.urgentEmails > 0) {
       suggestions.push({
         id: `urgent-emails-stats-${Date.now()}`,
-        type: "urgent-email",
+        type: "warning" as const,
         title: "Urgent Emails Detected",
-        message: `${stats.urgentEmails} email${stats.urgentEmails > 1 ? "s" : ""} marked as urgent require your attention`,
+        description: `${stats.urgentEmails} email${stats.urgentEmails > 1 ? "s" : ""} marked as urgent require your attention`,
         priority: "high",
         feature: "ai-email-concierge",
         actions: [
@@ -255,9 +248,9 @@ export class ProactiveMonitor {
       // Only add if not already added above
       suggestions.push({
         id: `overdue-tasks-${Date.now()}`,
-        type: "overdue-task",
+        type: "warning" as const,
         title: "Overdue Tasks",
-        message: `${criticalOverdueTasks.length} task${criticalOverdueTasks.length > 1 ? "s are" : " is"} overdue and need${criticalOverdueTasks.length === 1 ? "s" : ""} attention`,
+        description: `${criticalOverdueTasks.length} task${criticalOverdueTasks.length > 1 ? "s are" : " is"} overdue and need${criticalOverdueTasks.length === 1 ? "s" : ""} attention`,
         priority: "high",
         feature: "ai-task-commander",
         actions: [
@@ -283,9 +276,9 @@ export class ProactiveMonitor {
     if (conflicts.length > 0) {
       suggestions.push({
         id: `schedule-conflict-${Date.now()}`,
-        type: "schedule-conflict",
+        type: "warning" as const,
         title: "Schedule Conflict Detected",
-        message: `${conflicts.length} meeting${conflicts.length > 1 ? "s have" : " has"} overlapping time slots`,
+        description: `${conflicts.length} meeting${conflicts.length > 1 ? "s have" : " has"} overlapping time slots`,
         priority: "high",
         feature: "ai-calendar-brain",
         actions: [
@@ -324,9 +317,9 @@ export class ProactiveMonitor {
     if (totalWorkload > 8) {
       suggestions.push({
         id: `workload-alert-${Date.now()}`,
-        type: "overcommitted",
+        type: "warning" as const,
         title: "Heavy Workload Detected",
-        message: `You're overcommitted by ${(totalWorkload - 8).toFixed(1)} hours today. Consider optimizing your schedule.`,
+        description: `You're overcommitted by ${(totalWorkload - 8).toFixed(1)} hours today. Consider optimizing your schedule.`,
         priority: "medium",
         feature: "ai-day-planner",
         actions: [

@@ -559,7 +559,7 @@ function KnowledgePageContent({
 
             // 🔒 CRITICAL FIX: Validate message belongs to current session
             // Prevent messages from other sessions appearing in current session
-            const msgSessionId = wsMsg.session_id || wsMsg.metadata?.session_id;
+            const msgSessionId = (wsMsg as any).session_id || wsMsg.metadata?.session_id;
             if (msgSessionId && currentSessionId && msgSessionId !== currentSessionId) {
                 console.warn(`[Studio] ⚠️ Skipping message from different session: ${msgSessionId} (current: ${currentSessionId})`);
                 processedSet.add(wsMsg.id); // Mark as processed to avoid reprocessing
