@@ -1675,6 +1675,7 @@ function KnowledgePageContent({
                                 if (viewName === 'Slide Deck') dispatch(openModal('showSlideDeck'));
                             }}
                             agentFeaturesPendingGeneration={pendingGeneration}
+                            sessionId={currentSessionId}
                         />
                     </div>
                 </div>

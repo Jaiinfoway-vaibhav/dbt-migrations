@@ -694,6 +694,37 @@ class Neo4jStore:
             logger.error(f"Failed to clear Neo4j: {e}")
             return False
 
+    async def clear_session(self, session_id: str, source: str = "rag") -> bool:
+        """Clear all nodes and relationships for a specific session.
+
+        Args:
+            session_id: The session ID to clear data for
+            source: Data source to clear (default: 'rag')
+
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self._available:
+            logger.warning("Neo4j not available, cannot clear session")
+            return False
+
+        try:
+            async with self.session() as session:
+                # Delete all nodes that are connected to documents from this session
+                # This includes: Document, Chunk, and Entity nodes
+                query = """
+                MATCH (d:Document {session_id: $session_id, source: $source})
+                OPTIONAL MATCH (d)<-[:PART_OF]-(c:Chunk)
+                OPTIONAL MATCH (c)<-[:EXTRACTED_FROM]-(e:Entity)
+                DETACH DELETE d, c, e
+                """
+                await session.run(query, session_id=session_id, source=source)
+                logger.info(f"Cleared Neo4j data for session {session_id}")
+                return True
+        except Exception as e:
+            logger.error(f"Failed to clear session {session_id} from Neo4j: {e}")
+            return False
+
 
 # Singleton instance
 _neo4j_store: Optional[Neo4jStore] = None
