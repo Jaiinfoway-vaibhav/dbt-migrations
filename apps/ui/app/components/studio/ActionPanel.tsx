@@ -32,6 +32,8 @@ import {
 } from "lucide-react";
 import { useAIOrchestrator } from "@/lib/ai-features/useAIOrchestrator";
 import type { AIFeatureType } from "@/lib/ai-features/types";
+import { useUser } from '@clerk/nextjs';
+import { RAG_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface ActionPanelProps {
   action: StudioAction;
@@ -60,6 +62,165 @@ interface ActionPanelProps {
   // AI context integration
   onOpenInChat?: (feature: AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
   className?: string;
+}
+
+/**
+ * Inline Document History Component
+ * Shows user's documents directly in the left panel without a separate modal
+ */
+function InlineDocumentHistory({ userId }: { userId: string }) {
+  const { user } = useUser();
+  const [documents, setDocuments] = React.useState<any[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [deletingIds, setDeletingIds] = React.useState<Set<string>>(new Set());
+
+  const fetchDocuments = React.useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+
+      const params = new URLSearchParams();
+      if (user?.id) {
+        params.append('user_id', user.id);
+      }
+
+      const url = `${RAG_SERVICE_URL}/api/rag/documents?${params.toString()}`;
+      const response = await fetch(url);
+
+      if (!response.ok) {
+        throw new Error('Failed to fetch documents');
+      }
+
+      const data = await response.json();
+      setDocuments(data.documents || []);
+    } catch (err) {
+      console.error('Error fetching documents:', err);
+      setError('Failed to load documents');
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.id]);
+
+  React.useEffect(() => {
+    fetchDocuments();
+  }, [fetchDocuments]);
+
+  const handleDelete = async (documentId: string) => {
+    if (!confirm('Delete this document from knowledge base?')) return;
+
+    setDeletingIds(prev => new Set(prev).add(documentId));
+    try {
+      const response = await fetch(`${RAG_SERVICE_URL}/api/rag/documents/${documentId}`, {
+        method: 'DELETE',
+      });
+      if (!response.ok) throw new Error('Failed to delete');
+      await fetchDocuments();
+    } catch (err) {
+      console.error('Error deleting document:', err);
+      alert('Failed to delete document');
+    } finally {
+      setDeletingIds(prev => {
+        const next = new Set(prev);
+        next.delete(documentId);
+        return next;
+      });
+    }
+  };
+
+  const formatDate = (dateString: string) => {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(new Date(dateString));
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="p-4 text-center text-red-600">
+        <AlertCircle className="w-8 h-8 mx-auto mb-2" />
+        <p>{error}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 h-full flex flex-col p-4">
+      {/* Header */}
+      <div>
+        <h3 className="text-lg font-bold text-gray-900">Document History</h3>
+        <p className="text-xs text-gray-500 mt-0.5">
+          {documents.length} {documents.length === 1 ? 'document' : 'documents'} across all sessions
+        </p>
+      </div>
+
+      {/* Documents List */}
+      <div className="flex-1 overflow-y-auto min-h-0">
+        {documents.length === 0 ? (
+          <div className="text-center py-12 text-gray-500">
+            <FolderOpen className="w-16 h-16 mx-auto mb-4 text-gray-300" />
+            <p className="text-sm font-medium mb-2">No documents yet</p>
+            <p className="text-xs">Upload documents to build your knowledge base</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {documents.map((doc) => (
+              <div
+                key={doc.document_id}
+                className="p-3 bg-white border border-gray-200 rounded-lg hover:border-blue-400 hover:shadow-sm transition-all group"
+              >
+                <div className="flex items-start gap-2">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-gray-900 truncate">
+                      {doc.filename}
+                    </p>
+                    <div className="flex items-center gap-2 mt-1 flex-wrap">
+                      <span className="text-xs text-gray-500">{doc.chunks_count || 0} chunks</span>
+                      <span className="text-xs text-gray-400">•</span>
+                      <span className={`text-xs font-medium ${
+                        doc.status === 'ready' ? 'text-green-600' :
+                        doc.status === 'processing' ? 'text-yellow-600' : 'text-red-600'
+                      }`}>
+                        {doc.status}
+                      </span>
+                      {doc.created_at && (
+                        <>
+                          <span className="text-xs text-gray-400">•</span>
+                          <span className="text-xs text-gray-500">{formatDate(doc.created_at)}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleDelete(doc.document_id)}
+                    disabled={deletingIds.has(doc.document_id)}
+                    className="p-1.5 text-red-600 hover:bg-red-50 rounded opacity-0 group-hover:opacity-100 transition-all disabled:opacity-50"
+                    title="Delete"
+                  >
+                    {deletingIds.has(doc.document_id) ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Trash2 size={14} />
+                    )}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 /**
@@ -284,13 +445,7 @@ export function ActionPanel({
   const renderActionContent = () => {
     switch (action) {
       case "document-history":
-        return (
-          <DocumentHistoryPanel
-            sessionId={undefined}
-            onClose={() => {}}
-            onRefresh={() => {}}
-          />
-        );
+        return <InlineDocumentHistory userId={userId} />;
 
       case "upload-source":
         return (
