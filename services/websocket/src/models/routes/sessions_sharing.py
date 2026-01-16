@@ -2,6 +2,9 @@
 
 import secrets
 import logging
+import time
+import random
+import string
 from typing import List, Optional
 from datetime import datetime
 from uuid import UUID
@@ -123,7 +126,7 @@ async def publish_session(
             
             return PublishResponse(
                 share_token=share_token,
-                share_url=f"/share/{share_token}"
+                share_url=f"/studio?shareToken={share_token}"
             )
     except HTTPException:
         raise
@@ -137,14 +140,14 @@ async def get_public_session(
     share_token: str,
     x_user_id: Optional[str] = Header(None, alias="X-User-Id")
 ):
-    """Get a public session by share token."""
+    """Get a public session by share token or session_id (fallback)."""
     pool = await get_db_pool_safe()
     if not pool:
         raise HTTPException(status_code=503, detail="Database not available")
     
     try:
         async with pool.acquire() as conn:
-            # Get session by share_token
+            # First try to get session by share_token
             session_row = await conn.fetchrow(
                 """
                 SELECT id, session_id, user_id, title, is_public, share_token, created_at, updated_at
@@ -154,8 +157,46 @@ async def get_public_session(
                 share_token
             )
             
+            # If not found by share_token, try by session_id (for backward compatibility)
             if not session_row:
-                raise HTTPException(status_code=404, detail="Session not found or not public")
+                session_row = await conn.fetchrow(
+                    """
+                    SELECT id, session_id, user_id, title, is_public, share_token, created_at, updated_at
+                    FROM chat_sessions
+                    WHERE session_id = $1 AND is_public = true
+                    """,
+                    share_token
+                )
+            
+            # If still not found, check if session exists but isn't public
+            if not session_row:
+                # Check if session exists but isn't public
+                exists_row = await conn.fetchrow(
+                    """
+                    SELECT id, session_id, is_public, share_token
+                    FROM chat_sessions
+                    WHERE session_id = $1 OR share_token = $1
+                    """,
+                    share_token
+                )
+                
+                if exists_row:
+                    exists_data = dict(exists_row)
+                    if not exists_data.get("is_public"):
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Session exists but is not public. Please publish the session first to generate a share link."
+                        )
+                    if not exists_data.get("share_token"):
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Session exists but has no share token. Please publish the session first to generate a share link."
+                        )
+                
+                raise HTTPException(
+                    status_code=404, 
+                    detail="Session not found. Please ensure the session exists and has been published with a share token."
+                )
             
             session_data = dict(session_row)
             session_uuid_id = session_data["id"]
@@ -344,12 +385,28 @@ async def add_collaborator(
         raise HTTPException(status_code=503, detail="Database not available")
     
     # Resolve email to user_id if needed
+    # Allow anonymous user_ids (for public link access) - skip email resolution
     target_user_id = collaborator.user_id
+    
+    # Check if this is an anonymous user_id (for public link access)
+    # Anonymous users have IDs starting with "anonymous_" or are explicitly "anonymous"
+    is_anonymous = target_user_id and (
+        target_user_id.startswith("anonymous_") or 
+        target_user_id == "anonymous"
+    )
+    
     if not target_user_id and collaborator.email:
+        # Only try to resolve email if it's not an anonymous user
         resolved_id = await get_user_id_by_email(collaborator.email)
         if not resolved_id:
-            raise HTTPException(status_code=404, detail=f"User not found with email: {collaborator.email}")
-        target_user_id = resolved_id
+            # For public link access, allow creating anonymous user if email resolution fails
+            # Generate anonymous user_id for public link access
+            random_suffix = ''.join(random.choices(string.ascii_lowercase + string.digits, k=6))
+            target_user_id = f"anonymous_{int(time.time())}_{random_suffix}"
+            is_anonymous = True
+            logger.info(f"Email resolution failed for {collaborator.email}, creating anonymous user: {target_user_id}")
+        else:
+            target_user_id = resolved_id
     
     if not target_user_id:
         raise HTTPException(status_code=400, detail="Either user_id or email must be provided")
@@ -423,8 +480,9 @@ async def add_collaborator(
                     existing_row["id"]
                 )
                 
-                # Create notification
-                await create_invite_notification(pool, target_user_id, session_id, collaborator.role)
+                # Create notification (skip for anonymous users)
+                if not is_anonymous:
+                    await create_invite_notification(pool, target_user_id, session_id, collaborator.role)
                 
                 return CollaboratorResponse(
                     id=str(existing_row["id"]),
@@ -445,8 +503,9 @@ async def add_collaborator(
                     normalized_role
                 )
                 
-                # Create notification
-                await create_invite_notification(pool, target_user_id, session_id, collaborator.role)
+                # Create notification (skip for anonymous users)
+                if not is_anonymous:
+                    await create_invite_notification(pool, target_user_id, session_id, collaborator.role)
                 
                 return CollaboratorResponse(
                     id=str(perm_row["id"]),

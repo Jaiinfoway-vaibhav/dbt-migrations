@@ -392,13 +392,12 @@ const ShareModal: FC<ShareModalProps> = ({
                         </div>
                     )}
 
-                    <div className="border-t border-gray-100 pt-6 space-y-4">
+                    {/* <div className="border-t border-gray-100 pt-6 space-y-4">
                         <div className="flex items-center gap-2 text-gray-900 font-medium">
                             <Users size={18} />
                             <h3>Collaborators</h3>
                         </div>
 
-                        {/* Add Collaborator */}
                         {!canManageCollaborators && (
                             <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-xs text-yellow-700">
                                 Only owners can manage collaborators
@@ -431,7 +430,6 @@ const ShareModal: FC<ShareModalProps> = ({
                                         />
                                     </div>
                                     
-                                    {/* Search Results Dropdown */}
                                     {showSearchResults && searchResults.length > 0 && (
                                         <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg md:rounded-xl shadow-lg max-h-48 md:max-h-60 overflow-y-auto">
                                             {searchResults.map((user) => (
@@ -483,7 +481,6 @@ const ShareModal: FC<ShareModalProps> = ({
                             </p>
                         </div>
 
-                        {/* Collaborator List */}
                         <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
                             {collaborators.length === 0 ? (
                                 <p className="text-xs text-gray-400 text-center py-2 italic">No collaborators yet.</p>
@@ -519,7 +516,7 @@ const ShareModal: FC<ShareModalProps> = ({
                                 ))
                             )}
                         </div>
-                    </div>
+                    </div> */}
                 </div>
             </div>
         </div>

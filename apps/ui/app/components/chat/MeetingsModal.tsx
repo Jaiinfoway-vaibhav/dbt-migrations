@@ -377,15 +377,15 @@ export function MeetingsModal({ isOpen, onClose, currentUserId, currentSessionId
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-[375px]:gap-3 pt-2">
                   <button
                     onClick={handleStopRecording}
-                    disabled={chunksPending > 0}
+                    disabled={false}
                     className="flex items-center justify-center gap-2 px-4 min-[375px]:px-5 sm:px-6 py-2.5 min-[375px]:py-3 bg-gradient-to-r from-red-500 to-red-600 hover:from-red-600 hover:to-red-700 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed text-white text-sm min-[375px]:text-base font-semibold rounded-lg min-[375px]:rounded-xl shadow-lg transition-all transform hover:scale-105 active:scale-95 disabled:transform-none"
                   >
                     <Square className="w-4 h-4 min-[375px]:w-5 min-[375px]:h-5 shrink-0" />
-                    <span className="whitespace-nowrap">Stop Recording</span>
+                    <span className="whitespace-nowrap">{chunksPending > 0 ? `Stopping... (${chunksPending} pending)` : 'Stop Recording'}</span>
                   </button>
                   <button
                     onClick={handleCancelRecording}
-                    disabled={chunksPending > 0}
+                    disabled={false}
                     className="flex items-center justify-center gap-2 px-4 min-[375px]:px-5 py-2.5 min-[375px]:py-3 bg-white border-2 border-red-300 hover:border-red-400 hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed text-red-600 text-sm min-[375px]:text-base font-medium rounded-lg min-[375px]:rounded-xl transition-all"
                   >
                     <X className="w-4 h-4 min-[375px]:w-5 min-[375px]:h-5 shrink-0" />

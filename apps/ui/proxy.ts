@@ -21,6 +21,24 @@ const isPublicRoute = createRouteMatcher([
 ]);
 
 export default clerkMiddleware(async (auth, request) => {
+  // Check if this is a studio route with shareToken (allow anonymous access)
+  // Parse URL to check for shareToken query parameter
+  let shareToken: string | null = null;
+  try {
+    const url = new URL(request.url);
+    shareToken = url.searchParams.get('shareToken');
+  } catch (e) {
+    // If URL parsing fails, continue with normal auth check
+    console.warn('Failed to parse URL in middleware:', e);
+  }
+  
+  // Allow /studio route if shareToken is present (for anonymous public access)
+  if (request.nextUrl.pathname === '/studio' && shareToken) {
+    // Public route - allow through without authentication
+    console.log(`[Middleware] Allowing anonymous access to /studio with shareToken: ${shareToken}`);
+    return;
+  }
+  
   // Only protect routes that are not public
   // auth.protect() automatically handles redirects to sign-in for unauthenticated users
   if (!isPublicRoute(request)) {

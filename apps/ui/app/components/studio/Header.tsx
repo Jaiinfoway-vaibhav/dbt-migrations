@@ -74,7 +74,7 @@ const Header = ({
                     <div className="w-7 h-7 min-[375px]:w-8 min-[375px]:h-8 sm:w-9 sm:h-9 md:w-10 md:h-10 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-xl sm:rounded-2xl flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
                         <span className="text-white font-bold text-xs min-[375px]:text-sm sm:text-base md:text-lg leading-none">IB</span>
                     </div>
-                    <h1 className="text-sm min-[375px]:text-base sm:text-lg md:text-xl font-semibold text-gray-900 truncate max-w-[90px] min-[375px]:max-w-[120px] sm:max-w-[150px] md:max-w-[200px] lg:max-w-[500px]">{title}</h1>
+                    <h1 className="text-sm min-[375px]:text-base sm:text-lg md:text-xl font-semibold text-gray-900 truncate max-w-[90px] min-[375px]:max-w-[120px] sm:max-w-[150px] md:max-w-[200px] lg:max-w-[500px]">Intellibooks Studio</h1>
                 </div>
 
                 <div className="flex items-center gap-1 min-[375px]:gap-1.5 sm:gap-2 md:gap-2.5 lg:gap-3 shrink-0 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">

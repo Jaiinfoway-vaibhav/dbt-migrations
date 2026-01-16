@@ -133,6 +133,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     shareToken,
     userRole,
     currentUserId,
+    messages: externalMessages, // Messages prop from parent (e.g., share page)
 }) => {
     const [input, setInput] = useState("");
     const [isTranscribing, setIsTranscribing] = useState(false);
@@ -178,11 +179,17 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
 
     // Select base messages: Redux for studio mode, external for shared conversations
     const baseMessages = useMemo(() => {
+        // If external messages prop is provided (e.g., from share page), use those
+        if (externalMessages && externalMessages.length > 0) {
+            console.log(`[ChatPanel] Using ${externalMessages.length} external messages from prop`);
+            return externalMessages;
+        }
+        // Otherwise, use Redux messages for studio sessions
         if (isStudio && !isUUIDConversation) {
             return reduxMessages;
         }
         return [];
-    }, [isStudio, isUUIDConversation, reduxMessages]);
+    }, [externalMessages, isStudio, isUUIDConversation, reduxMessages]);
 
     // Merge base messages with WebSocket messages for real-time updates
     const messages = useMemo(() => {
