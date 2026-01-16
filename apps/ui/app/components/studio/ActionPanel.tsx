@@ -8,6 +8,7 @@ import { KnowledgeGraph } from "../intelligence/KnowledgeGraph";
 import { ActionableMyDay } from "../intelligence/ActionableMyDay";
 import AgentBuilderExplorer from "./AgentBuilderExplorer";
 import AgentListPanel from "./AgentListPanel";
+import DocumentHistoryPanel from "./DocumentHistoryPanel";
 import { motion } from "framer-motion";
 import {
   Calendar,
@@ -284,77 +285,11 @@ export function ActionPanel({
     switch (action) {
       case "document-history":
         return (
-          <div className="space-y-4 h-full flex flex-col bg-gradient-to-b from-amber-50/50 to-white p-4 rounded-lg">
-            {/* Header */}
-            <div className="shrink-0">
-              <h3 className="text-lg font-bold text-gray-900">Document History</h3>
-              <p className="text-xs text-gray-500 mt-0.5">{sources.length} documents processed</p>
-            </div>
-
-            {/* Documents List */}
-            <div className="flex-1 overflow-y-auto min-h-0">
-              {sources.length === 0 ? (
-                <div className="text-center py-12 text-gray-500">
-                  <FolderOpen className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                  <p className="text-sm font-medium mb-2">No documents yet</p>
-                  <p className="text-xs mb-4">Upload documents to see them here</p>
-                  <button
-                    onClick={onUploadClick}
-                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
-                  >
-                    Upload Document
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {sources.map((source) => (
-                    <div
-                      key={source.id}
-                      className="p-3.5 bg-gradient-to-r from-white to-gray-50 border border-gray-200 rounded-lg hover:border-amber-300 hover:shadow-md transition-all group"
-                    >
-                      <div className="flex items-start gap-2 mb-3">
-                        <FolderOpen className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-gray-900 truncate">
-                            {source.title}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="text-xs text-gray-500">{source.chunks} chunks</span>
-                            <span className="text-xs text-gray-400">•</span>
-                            <span className={`text-xs font-medium ${
-                              source.status === 'ready' ? 'text-green-600' :
-                              source.status === 'processing' ? 'text-yellow-600' : 'text-red-600'
-                            }`}>
-                              {source.status}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => {
-                            alert(`To view the mind map for "${source.title}":\n\n1. Open the Studio Panel (right side)\n2. Click "Mind Map" button\n3. Explore entities and relationships`);
-                          }}
-                          className="flex-1 px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors flex items-center justify-center gap-1.5 font-medium"
-                        >
-                          <Network size={14} />
-                          Mind Map
-                        </button>
-                        <button
-                          onClick={() => onDeleteSource?.(source.id)}
-                          className="px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-md transition-colors flex items-center gap-1"
-                          title="Delete"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <DocumentHistoryPanel
+            sessionId={sessionId}
+            onClose={onClose}
+            onRefresh={onRefresh}
+          />
         );
 
       case "upload-source":
