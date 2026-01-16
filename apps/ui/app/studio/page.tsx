@@ -53,6 +53,7 @@ import {
 import {
   setDocuments,
   setNotebookTitle as setNotebookTitleDoc,
+  clearDocuments,
 } from "@/lib/store/slices/studioDocumentsSlice";
 import {
   setPersistenceEnabled,
@@ -406,10 +407,11 @@ function KnowledgePageContent({
             dispatch(setCurrentSessionId(newSessionId));
             dispatch(setSelectedAgentId(null)); // Reset to global chat
             dispatch(setGlobalChatMessages({ sessionId: newSessionId, messages: [] })); // Empty array for new session
-            
+            dispatch(clearDocuments()); // Clear documents from UI for new session
+
             console.log(`[Studio] ✅ Redux actions dispatched`);
             console.log(`[Studio] 📡 Calling onSessionChange with: ${newSessionId}`);
-            
+
             // Reconnect WebSocket and update URL
             onSessionChange(newSessionId);
             router.push(`/studio?sessionId=${newSessionId}`, { scroll: false });
