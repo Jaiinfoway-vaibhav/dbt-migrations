@@ -798,8 +798,9 @@ async def clear_knowledge_base(
 async def list_documents(
     session_id: Optional[str] = None,
     agent_id: Optional[str] = None,
+    user_id: Optional[str] = None,
 ):
-    """List all documents, optionally filtered by session or agent_id."""
+    """List all documents, optionally filtered by session, agent_id, or user_id."""
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
@@ -808,7 +809,11 @@ async def list_documents(
 
         # If we have database persistence, return actual documents
         if document_repo:
-            if session_id:
+            if user_id:
+                # Get all documents for this user across all sessions
+                documents = await document_repo.get_by_user(user_id)
+                logger.info(f"📄 Fetching documents for user: {user_id} (found {len(documents)})")
+            elif session_id:
                 documents = await document_repo.get_by_session(session_id)
             else:
                 documents = await document_repo.list_all()

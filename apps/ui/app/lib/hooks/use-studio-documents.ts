@@ -285,14 +285,14 @@ export const useStudioDocuments = (userId: string) => {
   }, [dispatch, queryClient, currentSessionId]);
 
   const handleClearKnowledgeBase = useCallback(async () => {
-    if (!confirm("⚠️ WARNING: This will delete ALL documents from ALL sessions. This cannot be undone. Are you sure?")) {
+    if (!confirm("⚠️ WARNING: This will delete ALL your documents from ALL sessions. This cannot be undone. Are you sure?")) {
       return;
     }
 
     try {
       const { clearKnowledgeBase } = await import('@/lib/api/rag');
-      // No session_id = clear everything
-      await clearKnowledgeBase();
+      // Clear all documents for current user (not global)
+      await clearKnowledgeBase(userId);
       dispatch(clearDocuments());
       dispatch(setNotebookTitle("Knowledge Base"));
       queryClient.invalidateQueries({ queryKey: ["ragStats"] });
@@ -303,7 +303,7 @@ export const useStudioDocuments = (userId: string) => {
       alert("Failed to clear knowledge base. Please try again.");
       throw error;
     }
-  }, [dispatch, queryClient]);
+  }, [dispatch, queryClient, userId]);
 
   return {
     documents,
