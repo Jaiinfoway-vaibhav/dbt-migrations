@@ -265,6 +265,7 @@ async def upload_document(
 
         logger.info(f"Processing document: {filename} ({len(content)} bytes) for session: {session_id}")
         logger.info(f"Persistence check - document_repo: {document_repo is not None}, session_repo: {session_repo is not None}")
+        logger.info(f"Session ID value: '{session_id}' (type: {type(session_id).__name__})")
 
         # Ensure session exists if session_id provided
         if session_id and session_repo:
@@ -277,8 +278,14 @@ async def upload_document(
 
         # Create document record before processing (status: processing)
         doc_persisted = False
+        logger.info(f"🔍 Checking persistence conditions:")
+        logger.info(f"  - document_repo exists: {document_repo is not None}")
+        logger.info(f"  - session_id provided: {session_id is not None}")
+        logger.info(f"  - session_id value: '{session_id}'")
+        logger.info(f"  - Condition result: {document_repo and session_id}")
+
         if document_repo and session_id:
-            logger.info("Persisting document to database...")
+            logger.info("✅ Persisting document to database...")
             doc_persisted = True
             await document_repo.create(
                 document_id=final_document_id,
@@ -288,6 +295,12 @@ async def upload_document(
                 file_extension=file_extension,
                 file_size_bytes=len(content),
             )
+        else:
+            logger.warning(f"❌ Document NOT persisted to database! Reason:")
+            if not document_repo:
+                logger.warning(f"  - document_repo is None")
+            if not session_id:
+                logger.warning(f"  - session_id is None or empty")
 
         # Build metadata with session_id and agent_id
         metadata = {}
