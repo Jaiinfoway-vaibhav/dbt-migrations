@@ -119,7 +119,7 @@ export const useStudioDocuments = (userId: string) => {
           updates: { progress: 50, status: "processing" },
         }));
 
-        const result = await uploadDocument(file, sessionId!);
+        const result = await uploadDocument(file, sessionId!, undefined, userId);
 
         if (result.success) {
           dispatch(updateUploadProgress({
@@ -204,7 +204,7 @@ export const useStudioDocuments = (userId: string) => {
       const blob = new Blob([content], { type: 'text/plain' });
       const file = new File([blob], `${type}_content_${Date.now()}.txt`, { type: 'text/plain' });
 
-      const result = await uploadDocument(file, sessionId!);
+      const result = await uploadDocument(file, sessionId!, undefined, userId);
 
       if (result.success) {
         dispatch(updateUploadProgress({

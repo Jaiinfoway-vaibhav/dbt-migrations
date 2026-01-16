@@ -246,6 +246,7 @@ async def upload_document(
     document_id: Optional[str] = Form(None),
     session_id: Optional[str] = Form(None),
     agent_id: Optional[str] = Form(None),
+    user_id: Optional[str] = Form(None),
 ):
     """Upload and process a document into the knowledge base.
 
@@ -254,6 +255,7 @@ async def upload_document(
         document_id: Optional custom document ID
         session_id: Session/notebook to associate this document with
         agent_id: Optional agent ID for agent-specific knowledge base isolation
+        user_id: User ID for session creation (required for persistence)
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
@@ -269,8 +271,20 @@ async def upload_document(
 
         # Ensure session exists if session_id provided
         if session_id and session_repo:
-            logger.info(f"Creating/getting session: {session_id}")
-            await session_repo.get_or_create(session_id, title="New Notebook")
+            logger.info(f"📝 Creating/getting session: {session_id} for user: {user_id}")
+            try:
+                # Use provided user_id or default to "anonymous" if not provided
+                session_user_id = user_id if user_id else "anonymous"
+                session_result = await session_repo.get_or_create(
+                    session_id,
+                    title="New Notebook",
+                    user_id=session_user_id
+                )
+                logger.info(f"✅ Session created/retrieved: {session_result}")
+            except Exception as session_error:
+                logger.exception(f"❌ Failed to create/get session: {session_error}")
+        elif session_id and not session_repo:
+            logger.warning(f"⚠️ session_id provided but session_repo is None!")
 
         # Generate document_id if not provided - use same ID for both DB and pipeline
         final_document_id = document_id or f"doc-{int(time.time() * 1000)}"
@@ -286,15 +300,22 @@ async def upload_document(
 
         if document_repo and session_id:
             logger.info("✅ Persisting document to database...")
-            doc_persisted = True
-            await document_repo.create(
-                document_id=final_document_id,
-                session_id=session_id,
-                filename=filename,
-                file_type=file_extension or "unknown",
-                file_extension=file_extension,
-                file_size_bytes=len(content),
-            )
+            try:
+                result = await document_repo.create(
+                    document_id=final_document_id,
+                    session_id=session_id,
+                    filename=filename,
+                    file_type=file_extension or "unknown",
+                    file_extension=file_extension,
+                    file_size_bytes=len(content),
+                )
+                if result:
+                    doc_persisted = True
+                    logger.info(f"✅ Document persisted successfully: {final_document_id}")
+                else:
+                    logger.error(f"❌ document_repo.create() returned None/False for {final_document_id}")
+            except Exception as persist_error:
+                logger.exception(f"❌ Exception during document persistence: {persist_error}")
         else:
             logger.warning(f"❌ Document NOT persisted to database! Reason:")
             if not document_repo:
