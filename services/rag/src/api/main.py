@@ -778,10 +778,65 @@ async def clear_knowledge_base(
             raise HTTPException(status_code=501, detail="Agent-specific clear not yet implemented")
 
         elif user_id:
-            # User-specific clear
+            # User-specific clear - clears ALL user's documents across all sessions
             logger.info(f"🗑️ Clearing all documents for user: {user_id}")
-            # TODO: Implement user-specific clear across all sessions
-            raise HTTPException(status_code=501, detail="User-specific clear not yet implemented")
+
+            # Get all user's sessions to clear from vector store
+            user_sessions = []
+            if document_repo:
+                try:
+                    # Get all documents for this user to find their sessions
+                    user_docs = await document_repo.get_by_user(user_id)
+                    user_sessions = list(set(doc.get("session_string_id") for doc in user_docs if doc.get("session_string_id")))
+                    logger.info(f"Found {len(user_sessions)} sessions for user {user_id}")
+                except Exception as e:
+                    logger.warning(f"Failed to get user sessions: {e}")
+
+            # Clear vector store for all user's sessions
+            vector_cleared_count = 0
+            for session_id in user_sessions:
+                try:
+                    if await pipeline.clear_session(session_id):
+                        vector_cleared_count += 1
+                except Exception as e:
+                    logger.warning(f"Failed to clear vector store for session {session_id}: {e}")
+
+            logger.info(f"Vector store cleared for {vector_cleared_count}/{len(user_sessions)} sessions")
+
+            # Clear PostgreSQL documents for this user
+            db_cleared = False
+            deleted_count = 0
+            if document_repo:
+                try:
+                    deleted_count = await document_repo.delete_by_user(user_id)
+                    db_cleared = deleted_count > 0
+                    logger.info(f"PostgreSQL documents cleared for user {user_id}: {deleted_count} documents")
+                except Exception as db_e:
+                    logger.error(f"Failed to clear PostgreSQL documents for user: {db_e}")
+
+            # Clear Neo4j for all user's sessions
+            neo4j_cleared_count = 0
+            if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
+                for session_id in user_sessions:
+                    try:
+                        if await pipeline._neo4j_store.clear_session(session_id):
+                            neo4j_cleared_count += 1
+                    except Exception as neo4j_e:
+                        logger.warning(f"Failed to clear Neo4j for session {session_id}: {neo4j_e}")
+
+                logger.info(f"Neo4j cleared for {neo4j_cleared_count}/{len(user_sessions)} sessions")
+
+            return {
+                "success": db_cleared,
+                "vector_store_cleared": vector_cleared_count > 0,
+                "vector_sessions_cleared": vector_cleared_count,
+                "db_cleared": db_cleared,
+                "documents_deleted": deleted_count,
+                "neo4j_cleared": neo4j_cleared_count > 0,
+                "neo4j_sessions_cleared": neo4j_cleared_count,
+                "message": f"Cleared {deleted_count} documents across {len(user_sessions)} sessions for user {user_id}",
+                "user_id": user_id,
+            }
 
         else:
             # This should never be reached due to validation above

@@ -341,3 +341,30 @@ class DocumentRepository:
         except Exception as e:
             logger.error(f"Failed to delete documents for session {session_id}: {e}")
             return 0
+
+    async def delete_by_user(self, user_id: str) -> int:
+        """Delete all documents for a specific user across all sessions.
+
+        Args:
+            user_id: The user_id to delete documents for
+
+        Returns:
+            Number of documents deleted
+        """
+        try:
+            async with self.pool.acquire() as conn:
+                result = await conn.execute(
+                    """
+                    DELETE FROM documents
+                    WHERE session_id IN (
+                        SELECT id FROM chat_sessions WHERE user_id = $1
+                    )
+                    """,
+                    user_id,
+                )
+                deleted_count = int(result.split()[-1]) if result else 0
+                logger.info(f"Deleted {deleted_count} documents for user {user_id}")
+                return deleted_count
+        except Exception as e:
+            logger.error(f"Failed to delete documents for user {user_id}: {e}")
+            return 0
