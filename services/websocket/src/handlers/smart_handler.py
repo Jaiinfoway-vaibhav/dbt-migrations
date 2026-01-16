@@ -234,7 +234,7 @@ RESPONSE FORMAT (JSON only, no markdown):
   "intent": "general_chat|mcp_integration|intelligence_query|knowledge_query|analytics_query|hybrid",
   "confidence": 0.0-1.0,
   "reasoning": "brief explanation"
-}}""")
+}}"""),
             ("human", "Classify this message: {message}"),
         ])
         

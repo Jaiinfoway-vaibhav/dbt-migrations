@@ -110,12 +110,25 @@ def knowledge_search(
     if any(keyword in query_lower for keyword in integration_keywords):
         logger.warning(f"⚠️ knowledge_search called with integration-related query: '{query}'")
         logger.warning(f"⚠️ This tool should NOT be used for live integration data!")
-        return {
-            "answer": "⚠️ This query appears to be asking for live integration data (emails, repos, etc.). Please use the specific integration tool instead of knowledge_search. For example: list_zoho_messages() for Zoho emails, list_github_repos() for GitHub repositories.",
-            "sources": [],
-            "error": "Wrong tool selected - use integration tool instead",
-            "confidence": 0.0,
-        }
+
+        # Raise an exception so the agent knows this is an ERROR and should try a different tool
+        error_msg = f"""ERROR: Wrong tool selected!
+
+This query is asking for LIVE integration data (emails, repos, messages, etc.),
+but knowledge_search only searches UPLOADED documents.
+
+Please use the correct integration tool:
+- For emails: list_gmail_messages() or list_zoho_messages()
+- For GitHub: list_github_repos()
+- For Slack: list_slack_messages()
+- For Drive: list_drive_files()
+
+Query: "{query}"
+
+DO NOT use knowledge_search for live data. Try again with the correct tool."""
+
+        # Return error as the answer so agent sees it clearly
+        raise ValueError(error_msg)
 
     if not HTTPX_AVAILABLE:
         logger.error("❌ httpx not available - cannot call RAG service")
