@@ -746,6 +746,29 @@ class Neo4jStore:
             logger.error(f"Failed to clear session {session_id} from Neo4j: {e}")
             return False
 
+    async def clear_all(self) -> bool:
+        """Clear ALL nodes and relationships from Neo4j (FORCE MODE).
+
+        WARNING: This deletes everything in the database!
+        Use only for complete database reset.
+
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self._available:
+            logger.warning("Neo4j not available, cannot clear")
+            return False
+
+        try:
+            async with self.session() as session:
+                query = "MATCH (n) DETACH DELETE n"
+                await session.run(query)
+                logger.warning("⚠️ CLEARED ALL Neo4j data (FORCE MODE)")
+                return True
+        except Exception as e:
+            logger.error(f"Failed to clear all Neo4j data: {e}")
+            return False
+
 
 # Singleton instance
 _neo4j_store: Optional[Neo4jStore] = None

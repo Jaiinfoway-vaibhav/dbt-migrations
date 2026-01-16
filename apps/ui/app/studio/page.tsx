@@ -203,6 +203,9 @@ function KnowledgePageContent({
     // Proactive suggestions state - for background AI monitoring
     const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveSuggestion[]>([]);
 
+    // Selected document ID for mind map generation (from document history)
+    const [selectedDocumentForMindMap, setSelectedDocumentForMindMap] = useState<string | null>(null);
+
     console.log("[Studio Page] Current selectedStudioAction:", selectedStudioAction);
 
     // Use custom hooks for layout management
@@ -1710,7 +1713,11 @@ function KnowledgePageContent({
                             }}
                             agentFeaturesPendingGeneration={pendingGeneration}
                             sessionId={currentSessionId}
-                            latestDocumentId={documents.length > 0 ? documents[documents.length - 1].id : null}
+                            latestDocumentId={
+                                // Priority: Selected document from history > Latest uploaded document
+                                selectedDocumentForMindMap ||
+                                (documents.length > 0 ? documents[documents.length - 1].id : null)
+                            }
                         />
                     </div>
                 </div>
@@ -1813,6 +1820,15 @@ function KnowledgePageContent({
                     onRefresh={async () => {
                         // Optionally refresh documents list or mind map
                         console.log("[Studio] Document history refreshed");
+                    }}
+                    onDocumentSelect={(documentId) => {
+                        console.log("[Studio] Document selected for mind map:", documentId);
+                        // Set the selected document ID for mind map generation
+                        setSelectedDocumentForMindMap(documentId);
+                        // Switch to architecture view to show the mind map
+                        setSelectedStudioAction("mindmap");
+                        // Close the document history panel
+                        closeDocumentHistory();
                     }}
                 />
             )}

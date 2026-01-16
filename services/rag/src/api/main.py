@@ -763,7 +763,8 @@ async def delete_document(document_id: str):
 async def clear_knowledge_base(
     user_id: Optional[str] = None,
     session_id: Optional[str] = None,
-    agent_id: Optional[str] = None
+    agent_id: Optional[str] = None,
+    force: Optional[str] = None
 ):
     """Clear documents from the knowledge base (Vector Store + PostgreSQL + Neo4j).
 
@@ -829,8 +830,48 @@ async def clear_knowledge_base(
 
         elif user_id:
             # User-specific clear - clears ALL user's documents across all sessions
-            logger.info(f"🗑️ Clearing all documents for user: {user_id}")
+            logger.info(f"🗑️ Clearing all documents for user: {user_id} (force={force})")
 
+            # FORCE MODE: Direct DB truncate (quick fix for stubborn chunks)
+            if force == "true":
+                logger.warning(f"⚠️ FORCE MODE: Direct database truncate for user {user_id}")
+                vector_deleted_count = 0
+                db_cleared = False
+                neo4j_cleared = False
+
+                try:
+                    # Direct truncate on vector store
+                    pool = await pipeline._vector_store._get_pool()
+                    async with pool.acquire() as conn:
+                        # Truncate tables
+                        await conn.execute("TRUNCATE TABLE document_embeddings CASCADE;")
+                        await conn.execute("TRUNCATE TABLE documents CASCADE;")
+                        logger.info("✅ FORCE MODE: PostgreSQL tables truncated")
+                        vector_deleted_count = -1  # Indicate force mode
+                        db_cleared = True
+                except Exception as e:
+                    logger.error(f"❌ FORCE MODE failed: {e}")
+
+                # Clear Neo4j completely
+                if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
+                    try:
+                        await pipeline._neo4j_store.clear_all()
+                        neo4j_cleared = True
+                        logger.info("✅ FORCE MODE: Neo4j cleared")
+                    except Exception as neo4j_e:
+                        logger.error(f"❌ FORCE MODE Neo4j failed: {neo4j_e}")
+
+                return {
+                    "success": db_cleared,
+                    "force_mode": True,
+                    "vector_store_cleared": db_cleared,
+                    "db_cleared": db_cleared,
+                    "neo4j_cleared": neo4j_cleared,
+                    "message": "FORCE MODE: All tables truncated" if db_cleared else "FORCE MODE failed",
+                    "user_id": user_id,
+                }
+
+            # NORMAL MODE: Selective deletion by user_id
             # Get all user's document IDs and sessions from documents table
             document_ids = []
             user_sessions = []
