@@ -345,16 +345,49 @@ RESPONSE FORMAT (JSON only, no markdown):
 def detect_intent_fallback(message: str) -> Tuple[MessageIntent, float]:
     """
     Fallback regex-based intent detection (used when LLM is unavailable).
-    
+
     Simple pattern matching for basic cases.
     """
     message_lower = message.lower().strip()
-    
+
     # Check for simple general chat patterns
     for pattern in SIMPLE_GENERAL_CHAT_PATTERNS:
         if re.search(pattern, message_lower, re.IGNORECASE):
             return MessageIntent.GENERAL_CHAT, 0.85
-    
+
+    # 🔴 CRITICAL: Check for MCP integration keywords (emails, github, slack, etc.)
+    mcp_keywords = [
+        # Email keywords
+        r'\b(email|mail|inbox|gmail|zoho|outlook)\b',
+        r'\b(last|recent|unread|new)\s+(email|mail|message)',
+        # Code keywords
+        r'\b(github|gitlab|repo|repository|repositories|pull request|pr|commit|branch)\b',
+        # Chat keywords
+        r'\b(slack|teams|discord|message|chat|channel)\b',
+        # Files keywords
+        r'\b(drive|dropbox|file|folder)\b',
+        # Meeting keywords
+        r'\b(zoom|meet|meeting|calendar)\b',
+        # Project keywords
+        r'\b(clickup|jira|task|ticket|issue)\b',
+    ]
+
+    for pattern in mcp_keywords:
+        if re.search(pattern, message_lower, re.IGNORECASE):
+            logger.info(f"🔌 Fallback detected MCP integration keyword: '{pattern}' in query")
+            return MessageIntent.MCP_INTEGRATION, 0.90
+
+    # Check for document/upload keywords (knowledge base)
+    knowledge_keywords = [
+        r'\b(document|pdf|report|transcript|uploaded|upload)\b',
+        r'\b(what.s in|summarize|search).*(document|pdf|report|file)\b',
+    ]
+
+    for pattern in knowledge_keywords:
+        if re.search(pattern, message_lower, re.IGNORECASE):
+            logger.info(f"📚 Fallback detected knowledge query keyword: '{pattern}' in query")
+            return MessageIntent.KNOWLEDGE_QUERY, 0.85
+
     # Default: Try Intelligence Agent first if available (fast path), otherwise Knowledge Query
     if INTELLIGENCE_AGENT_AVAILABLE:
         return MessageIntent.INTELLIGENCE_QUERY, 0.75
