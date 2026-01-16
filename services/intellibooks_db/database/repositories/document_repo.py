@@ -36,16 +36,19 @@ class DocumentRepository:
         logger.info(f"📝 [DocumentRepo.create] Called for document: {filename} (doc_id: {document_id}, session: {session_id})")
         try:
             async with self.pool.acquire() as conn:
-                # First get the session's UUID
-                session_uuid = await conn.fetchval(
-                    "SELECT id FROM chat_sessions WHERE session_id = $1",
+                # First get the session's UUID and user_id
+                session_row = await conn.fetchrow(
+                    "SELECT id, user_id FROM chat_sessions WHERE session_id = $1",
                     session_id,
                 )
-                logger.info(f"📝 [DocumentRepo.create] Session UUID lookup result: {session_uuid}")
-                if not session_uuid:
+                logger.info(f"📝 [DocumentRepo.create] Session lookup result: {session_row}")
+                if not session_row:
                     logger.error(f"❌ [DocumentRepo.create] Session NOT FOUND: {session_id}")
                     return None
-                logger.info(f"✅ [DocumentRepo.create] Session found, proceeding with INSERT")
+
+                session_uuid = session_row['id']
+                user_id = session_row['user_id']
+                logger.info(f"✅ [DocumentRepo.create] Session found (UUID: {session_uuid}, user: {user_id}), proceeding with INSERT")
 
                 import json
                 import asyncio
@@ -57,11 +60,11 @@ class DocumentRepository:
                         conn.fetchrow(
                             """
                             INSERT INTO documents (
-                                document_id, session_id, filename, file_type,
+                                document_id, session_id, user_id, filename, file_type,
                                 file_extension, file_size_bytes, chunks_count,
                                 total_chars, content_hash, extra_metadata, status
                             )
-                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'processing')
+                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'processing')
                             ON CONFLICT (document_id) DO UPDATE SET
                                 filename = EXCLUDED.filename,
                                 file_type = EXCLUDED.file_type,
@@ -70,6 +73,7 @@ class DocumentRepository:
                             """,
                             document_id,
                             session_uuid,
+                            user_id,
                             filename,
                             file_type,
                             file_extension,
