@@ -105,27 +105,6 @@ export class ProactiveMonitor {
       });
     }
 
-    // Placeholder for remaining logic - convert actions array to single action
-    /* Original actions array:
-        [
-          {
-            id: "prepare-meeting",
-            label: "Prepare Now",
-            action: "prepare_meeting",
-            data: { meetingId: meeting.id },
-            variant: "primary",
-          },
-          {
-            id: "join-meeting",
-            label: "Join Meeting",
-            action: "open_meeting_link",
-            variant: "secondary",
-          },
-        ],
-        timestamp: Date.now(),
-      });
-    }
-
     // Check for urgent emails
     const urgentEmails = activityData?.emails?.filter(
       (email) => email.priority === "urgent" && !email.isRead
@@ -185,30 +164,20 @@ export class ProactiveMonitor {
       const nextMeeting = soonMeetings[0];
       const meetingTime = new Date(nextMeeting.start).getTime();
       const minutesUntil = Math.floor((meetingTime - now) / (1000 * 60));
-      
+
       suggestions.push({
         id: `meeting-prep-${nextMeeting.id}`,
-        feature: "ai-meeting-assistant",
         type: "warning" as const,
         priority: "high",
         title: "Meeting Starting Soon",
         description: `Your meeting "${nextMeeting.title}" starts in ${minutesUntil} minutes`,
-        actions: [
-          {
-            id: "join-meeting",
-            label: "Join Meeting",
-            action: "open-meeting",
-            variant: "primary",
-            data: { meetingId: nextMeeting.id },
-          },
-          {
-            id: "prepare",
-            label: "Show Brief",
-            action: "show-meeting-brief",
-            variant: "secondary",
-            data: { meetingId: nextMeeting.id },
-          },
-        ],
+        action: {
+          id: "join-meeting",
+          label: "Join Meeting",
+          action: "open-meeting",
+          variant: "primary",
+          data: { meetingId: nextMeeting.id },
+        },
         timestamp: Date.now(),
       });
     }
@@ -221,21 +190,12 @@ export class ProactiveMonitor {
         title: "Urgent Emails Detected",
         description: `${stats.urgentEmails} email${stats.urgentEmails > 1 ? "s" : ""} marked as urgent require your attention`,
         priority: "high",
-        feature: "ai-email-concierge",
-        actions: [
-          {
-            id: "view-urgent-emails",
-            label: "View Urgent Emails",
-            action: "open-emails",
-            variant: "primary",
-          },
-          {
-            id: "prioritize-inbox",
-            label: "AI Prioritize",
-            action: "ai-prioritize-emails",
-            variant: "secondary",
-          },
-        ],
+        action: {
+          id: "view-urgent-emails",
+          label: "View Urgent Emails",
+          action: "open-emails",
+          variant: "primary",
+        },
         timestamp: Date.now(),
       });
     }
@@ -252,21 +212,12 @@ export class ProactiveMonitor {
         title: "Overdue Tasks",
         description: `${criticalOverdueTasks.length} task${criticalOverdueTasks.length > 1 ? "s are" : " is"} overdue and need${criticalOverdueTasks.length === 1 ? "s" : ""} attention`,
         priority: "high",
-        feature: "ai-task-commander",
-        actions: [
-          {
-            id: "view-overdue",
-            label: "View Overdue",
-            action: "open-tasks",
-            variant: "primary",
-          },
-          {
-            id: "reschedule-tasks",
-            label: "Reschedule",
-            action: "reschedule-overdue-tasks",
-            variant: "secondary",
-          },
-        ],
+        action: {
+          id: "view-overdue",
+          label: "View Overdue",
+          action: "open-tasks",
+          variant: "primary",
+        },
         timestamp: Date.now(),
       });
     }
@@ -280,21 +231,12 @@ export class ProactiveMonitor {
         title: "Schedule Conflict Detected",
         description: `${conflicts.length} meeting${conflicts.length > 1 ? "s have" : " has"} overlapping time slots`,
         priority: "high",
-        feature: "ai-calendar-brain",
-        actions: [
-          {
-            id: "view-conflicts",
-            label: "View Conflicts",
-            action: "open-calendar",
-            variant: "primary",
-          },
-          {
-            id: "resolve-conflicts",
-            label: "AI Resolve",
-            action: "ai-resolve-conflicts",
-            variant: "secondary",
-          },
-        ],
+        action: {
+          id: "view-conflicts",
+          label: "View Conflicts",
+          action: "open-calendar",
+          variant: "primary",
+        },
         timestamp: Date.now(),
       });
     }
@@ -321,21 +263,12 @@ export class ProactiveMonitor {
         title: "Heavy Workload Detected",
         description: `You're overcommitted by ${(totalWorkload - 8).toFixed(1)} hours today. Consider optimizing your schedule.`,
         priority: "medium",
-        feature: "ai-day-planner",
-        actions: [
-          {
-            id: "optimize-schedule",
-            label: "Optimize Schedule",
-            action: "ai-optimize-schedule",
-            variant: "primary",
-          },
-          {
-            id: "view-day-plan",
-            label: "View Day Plan",
-            action: "open-day-planner",
-            variant: "secondary",
-          },
-        ],
+        action: {
+          id: "optimize-schedule",
+          label: "Optimize Schedule",
+          action: "ai-optimize-schedule",
+          variant: "primary",
+        },
         timestamp: Date.now(),
       });
     }
