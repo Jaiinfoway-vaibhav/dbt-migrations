@@ -145,7 +145,8 @@ def _init_intent_llm():
 class MessageIntent(Enum):
     """Detected intent for a message."""
     GENERAL_CHAT = "general_chat"
-    KNOWLEDGE_QUERY = "knowledge_query"
+    MCP_INTEGRATION = "mcp_integration"  # Live MCP integrations (emails, GitHub, Slack, etc.)
+    KNOWLEDGE_QUERY = "knowledge_query"  # Uploaded documents/transcripts only
     ANALYTICS_QUERY = "analytics_query"
     INTELLIGENCE_QUERY = "intelligence_query"  # Queries stored briefing data (fast)
     HYBRID = "hybrid"
@@ -153,7 +154,7 @@ class MessageIntent(Enum):
 
 class RoutingIntentOutput(BaseModel):
     """Structured routing intent detection output."""
-    intent: str = Field(description="The detected routing intent: general_chat, intelligence_query, knowledge_query, analytics_query, or hybrid")
+    intent: str = Field(description="The detected routing intent: general_chat, mcp_integration, intelligence_query, knowledge_query, analytics_query, or hybrid")
     confidence: float = Field(ge=0.0, le=1.0, description="Confidence score (0.0-1.0)")
     reasoning: str = Field(description="Brief explanation for the classification")
 
@@ -187,57 +188,53 @@ async def detect_intent_llm(message: str) -> Optional[Tuple[MessageIntent, float
 
 Analyze the user's message and classify it into ONE of these routing intents:
 
-1. **general_chat**: 
+1. **general_chat**:
    - Simple greetings, acknowledgments, questions about the assistant itself
-   - Questions about what was ALREADY DISCUSSED in the current conversation (these can be answered from chat history)
+   - Questions about what was ALREADY DISCUSSED in the current conversation
    - Follow-up questions about previous messages in this session
    - General conversation that doesn't need external data lookup
-   Examples: 
-   - "Hi", "Thanks", "Who are you?", "How do you work?"
-   - "Was that completed?" (referring to something discussed earlier)
-   - "Did we finish that task?" (asking about previous conversation)
-   - "What did we decide about X?" (referring to earlier discussion)
-   - "Can you remind me what we talked about?"
-   - "Is that done yet?" (follow-up on something mentioned before)
-   - Simple math like "5+3"
+   Examples: "Hi", "Thanks", "Who are you?", "Was that completed?", "What did we decide about X?"
 
-2. **intelligence_query**: Questions about the user's recent activities, tasks, emails, meetings, or stored briefing data that can be answered from the Daily Briefing database (FAST path - uses stored data).
-   Examples: "What did I do today?", "Show me my recent emails", "What are my priorities?", "Summarize my week", "Who did I work with?"
+2. **mcp_integration**: 🔴 CRITICAL - Questions asking for LIVE data from connected integrations
+   - ✅ USE THIS FOR: Gmail, Zoho emails, GitHub repos, Slack messages, Google Drive files, Zoom meetings, ClickUp tasks
+   - ❌ NOT FOR: Uploaded documents, transcripts, PDFs (use knowledge_query)
+   Examples:
+   - "Show my emails" → mcp_integration
+   - "Bring my last 2 zoho emails" → mcp_integration
+   - "List my GitHub repos" → mcp_integration
+   - "Show Slack messages" → mcp_integration
+   - "Get Drive files" → mcp_integration
+   🔴 IF USER MENTIONS: email, mail, gmail, zoho, github, repo, slack, drive, zoom, clickup → USE mcp_integration
 
-3. **knowledge_query**: Questions that require searching documents, transcripts, or making live API calls to integrations (Gmail, GitHub, Slack, etc.). This includes research questions or queries about specific content that is NOT in the current conversation.
-   Examples: 
-   - "Search for X in documents" (searching external documents)
-   - "What's in the Q4 report?" (asking about a document not yet discussed)
-   - "Show me unread emails" (live API call needed)
-   - "List my GitHub repos" (live API call needed)
-   - "What was discussed in the meeting about project X?" (if project X wasn't just discussed)
-   NOTE: If the question is about something ALREADY mentioned in this conversation, use general_chat instead!
+3. **knowledge_query**: Questions about UPLOADED documents/transcripts in the knowledge base
+   - ✅ USE THIS FOR: PDFs, Word docs, meeting transcripts that were UPLOADED
+   - ❌ NOT FOR: Live emails, repos, messages (use mcp_integration)
+   Examples:
+   - "What's in the Q4 report?" → knowledge_query (if Q4 report was uploaded)
+   - "Search uploaded documents" → knowledge_query
+   - "Summarize the meeting transcript" → knowledge_query (if transcript was uploaded)
 
-4. **analytics_query**: Questions that require database queries, SQL, data analysis, or aggregations.
-   Examples: "Show me all orders", "Count users by country", "What's the revenue this month?", "Query the database for..."
+4. **intelligence_query**: Questions about user's recent activities from Daily Briefing database
+   Examples: "What did I do today?", "Summarize my week", "What are my priorities?"
 
-5. **hybrid**: Complex queries that might benefit from multiple approaches. Use sparingly.
+5. **analytics_query**: Database queries, SQL, data analysis
+   Examples: "Show me all orders", "Query users table", "Count by country"
 
-IMPORTANT GUIDELINES:
-- **Conversation Context**: If the user asks about something already discussed in this chat session, classify as **general_chat** (the chat agent can use conversation history)
-- **External Data Needed**: If the question requires searching external documents/databases or making API calls, use **knowledge_query** or **intelligence_query**
-- **Intelligence queries** use stored/fast data (Daily Briefing) - prefer this for recent activity questions
-- **Knowledge queries** use live API calls or document search - prefer this for specific content lookups
-- **Analytics queries** require database/SQL operations
-- **General chat** for interactions that can be answered from conversation history or don't need external data
+6. **hybrid**: Complex queries needing multiple approaches (use sparingly)
 
-When in doubt between general_chat and knowledge_query:
-- If it's about current conversation → general_chat
-- If it requires external search/API → knowledge_query
+🔴 CRITICAL RULES:
+- Email/mail keywords → ALWAYS mcp_integration
+- GitHub/repo keywords → ALWAYS mcp_integration
+- Slack/Teams keywords → ALWAYS mcp_integration
+- Drive/Zoom keywords → ALWAYS mcp_integration
+- Document/PDF/uploaded keywords → knowledge_query
 
-CRITICAL: You MUST respond with valid JSON only in this exact format:
+RESPONSE FORMAT (JSON only, no markdown):
 {{
-  "intent": "general_chat|intelligence_query|knowledge_query|analytics_query|hybrid",
+  "intent": "general_chat|mcp_integration|intelligence_query|knowledge_query|analytics_query|hybrid",
   "confidence": 0.0-1.0,
   "reasoning": "brief explanation"
-}}
-
-Do NOT use markdown formatting. Return ONLY valid JSON."""),
+}}""")
             ("human", "Classify this message: {message}"),
         ])
         
@@ -247,6 +244,7 @@ Do NOT use markdown formatting. Return ONLY valid JSON."""),
         # Map string intent to MessageIntent enum
         intent_map = {
             "general_chat": MessageIntent.GENERAL_CHAT,
+            "mcp_integration": MessageIntent.MCP_INTEGRATION,
             "intelligence_query": MessageIntent.INTELLIGENCE_QUERY,
             "knowledge_query": MessageIntent.KNOWLEDGE_QUERY,
             "analytics_query": MessageIntent.ANALYTICS_QUERY,
@@ -646,8 +644,88 @@ async def process_with_intelligence_agent(message: ChatMessage) -> ChatResponse:
         return await process_with_research_agent(message)
 
 
+async def process_with_mcp_agent(message: ChatMessage) -> ChatResponse:
+    """Process message with MCP integration agent (ONLY live MCP calls, NO document search)."""
+
+    if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
+        return ChatResponse(
+            type="message",
+            content="I'd like to fetch that data for you, but the integration service is currently initializing. Please try again in a moment.",
+            role="assistant",
+            session_id=message.session_id,
+            message_id=str(uuid4()),
+            timestamp=datetime.utcnow(),
+            metadata={"intent": "mcp_integration", "error": "service_unavailable"},
+        )
+
+    # Create ResearchAgent with user_id for MCP integrations
+    # Note: ResearchAgent will automatically restrict to MCP tools via mcp_only flag
+    logger.info(f"🔌 Using MCP Agent (ONLY integration tools, NO document search)")
+    research_agent = ResearchAgent(
+        session_id=message.session_id,
+        user_id=message.user_id if hasattr(message, 'user_id') else None,
+        enable_memory=True
+    )
+
+    # Add timeout to prevent hanging
+    try:
+        logger.info(f"🔌 Starting MCP agent execution for user {message.user_id}, session {message.session_id}")
+        agent_result = await asyncio.wait_for(
+            research_agent.safe_execute({
+                "query": message.content,
+                "question": message.content,
+                "message": message.content,
+                "text": message.content,
+                "mcp_only": True,  # Flag to indicate ONLY use MCP tools
+            }),
+            timeout=90.0  # 90 second timeout
+        )
+        logger.info(f"✅ MCP agent completed successfully")
+
+        # Extract response content
+        response_content = agent_result.result if hasattr(agent_result, 'result') else str(agent_result)
+
+        # Get metadata
+        metadata = agent_result.metadata if hasattr(agent_result, 'metadata') else {}
+        metadata["intent"] = "mcp_integration"
+        metadata["agent_type"] = "mcp_agent"
+
+        return ChatResponse(
+            type="message",
+            content=response_content,
+            role="assistant",
+            session_id=message.session_id,
+            message_id=str(uuid4()),
+            timestamp=datetime.utcnow(),
+            metadata=metadata,
+        )
+
+    except asyncio.TimeoutError:
+        logger.error(f"⏱️ MCP agent timed out after 90 seconds")
+        return ChatResponse(
+            type="message",
+            content="⏱️ **Request Timeout**\n\nThe integration request took too long. This might happen if:\n- The service is slow to respond\n- You're not connected to the integration\n\nPlease try again or check your integration connections.",
+            role="assistant",
+            session_id=message.session_id,
+            message_id=str(uuid4()),
+            timestamp=datetime.utcnow(),
+            metadata={"intent": "mcp_integration", "error": "timeout"},
+        )
+    except Exception as e:
+        logger.exception(f"Error in MCP agent: {e}")
+        return ChatResponse(
+            type="message",
+            content=f"I encountered an error while trying to fetch that data: {str(e)}",
+            role="assistant",
+            session_id=message.session_id,
+            message_id=str(uuid4()),
+            timestamp=datetime.utcnow(),
+            metadata={"intent": "mcp_integration", "error": str(e)},
+        )
+
+
 async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
-    """Process message with research agent (RAG + live MCP calls)."""
+    """Process message with research agent (document search ONLY, NO MCP)."""
 
     if not RESEARCH_AGENT_AVAILABLE or ResearchAgent is None:
         return ChatResponse(
@@ -780,6 +858,10 @@ async def process_smart_message(
     try:
         if intent == MessageIntent.GENERAL_CHAT:
             response = await process_with_chat_agent(message)
+        elif intent == MessageIntent.MCP_INTEGRATION:
+            # Use MCP Agent (ONLY live integrations - emails, repos, slack, etc.)
+            logger.info("🔌 Routing to MCP Agent for live integration data")
+            response = await process_with_mcp_agent(message)
         elif intent == MessageIntent.INTELLIGENCE_QUERY:
             # Use Intelligence Query Agent (fast path - stored data)
             response = await process_with_intelligence_agent(message)
@@ -796,7 +878,8 @@ async def process_smart_message(
 
             response = await process_with_analytics_agent(message, db_config)
         elif intent == MessageIntent.KNOWLEDGE_QUERY:
-            # Use Research Agent (live MCP calls)
+            # Use Research Agent (document search ONLY, NO MCP)
+            logger.info("📚 Routing to Document Agent for uploaded documents")
             response = await process_with_research_agent(message)
         else:  # HYBRID
             # Try intelligence agent first (fast), if no good results try research agent
