@@ -74,12 +74,22 @@ def knowledge_search(
     """
     Search UPLOADED DOCUMENTS in the knowledge base (NOT for live emails/integrations).
 
-    IMPORTANT: This tool searches documents that were manually uploaded to the knowledge base.
-    - Use this ONLY for questions about uploaded PDFs, documents, or transcripts
-    - DO NOT use for live data like emails, GitHub repos, Slack messages, etc.
-    - For emails: Use list_gmail_messages() or list_zoho_messages()
-    - For GitHub: Use list_github_repos()
-    - For Slack: Use list_slack_messages()
+    ⚠️ CRITICAL: This tool is ONLY for documents uploaded to the knowledge base.
+
+    DO NOT USE THIS TOOL FOR:
+    - ❌ Emails (Gmail, Zoho) - Use list_gmail_messages() or list_zoho_messages() instead
+    - ❌ GitHub repositories - Use list_github_repos() instead
+    - ❌ Slack messages - Use list_slack_messages() instead
+    - ❌ Google Drive files - Use list_drive_files() instead
+    - ❌ Any live integration data - Use the specific MCP integration tool
+
+    USE THIS TOOL FOR:
+    - ✅ PDFs, Word docs, text files uploaded to knowledge base
+    - ✅ Meeting transcripts stored in knowledge base
+    - ✅ Research papers, reports, notes in knowledge base
+
+    If user asks about "emails", "messages", "repos", "meetings", or any live data,
+    DO NOT call this tool - it will return empty results!
 
     Args:
         query: The search query
@@ -90,6 +100,22 @@ def knowledge_search(
         Dictionary with answer, sources, and metadata from UPLOADED documents only
     """
     logger.info(f"🔍 Knowledge search called with query: '{query}', top_k: {top_k}, filters: {filters}")
+
+    # Check if query is asking for live integration data
+    integration_keywords = ['email', 'mail', 'gmail', 'zoho', 'github', 'repo', 'repository',
+                           'slack', 'message', 'chat', 'teams', 'drive', 'zoom', 'meeting',
+                           'clickup', 'task', 'jira', 'confluence']
+    query_lower = query.lower()
+
+    if any(keyword in query_lower for keyword in integration_keywords):
+        logger.warning(f"⚠️ knowledge_search called with integration-related query: '{query}'")
+        logger.warning(f"⚠️ This tool should NOT be used for live integration data!")
+        return {
+            "answer": "⚠️ This query appears to be asking for live integration data (emails, repos, etc.). Please use the specific integration tool instead of knowledge_search. For example: list_zoho_messages() for Zoho emails, list_github_repos() for GitHub repositories.",
+            "sources": [],
+            "error": "Wrong tool selected - use integration tool instead",
+            "confidence": 0.0,
+        }
 
     if not HTTPX_AVAILABLE:
         logger.error("❌ httpx not available - cannot call RAG service")
