@@ -48,6 +48,8 @@ class DocumentRepository:
                 logger.info(f"✅ [DocumentRepo.create] Session found, proceeding with INSERT")
 
                 import json
+                logger.info(f"📝 [DocumentRepo.create] INSERT params: doc_id={document_id}, session_uuid={session_uuid}, filename={filename}")
+
                 row = await conn.fetchrow(
                     """
                     INSERT INTO documents (
@@ -73,6 +75,13 @@ class DocumentRepository:
                     content_hash,
                     json.dumps(extra_metadata or {}),
                 )
+
+                logger.info(f"📝 [DocumentRepo.create] INSERT completed, row={'EXISTS' if row else 'NULL'}")
+                if row:
+                    logger.info(f"✅ [DocumentRepo.create] Document inserted successfully: {document_id}")
+                else:
+                    logger.error(f"❌ [DocumentRepo.create] INSERT returned NULL for document: {document_id}")
+
                 return dict(row) if row else None
         except Exception as e:
             logger.error(f"Failed to create document: {e}")
