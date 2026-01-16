@@ -253,14 +253,23 @@ const colorMap: Record<string, {
     shadow: "shadow-teal-100",
     iconBg: "bg-teal-500",
   },
-  cyan: { 
-    bg: "bg-cyan-50", 
+  cyan: {
+    bg: "bg-cyan-50",
     bgGradient: "from-cyan-50 to-cyan-100/50",
-    text: "text-cyan-600", 
-    hover: "hover:bg-cyan-100", 
+    text: "text-cyan-600",
+    hover: "hover:bg-cyan-100",
     border: "border-cyan-200",
     shadow: "shadow-cyan-100",
     iconBg: "bg-cyan-500",
+  },
+  red: {
+    bg: "bg-red-50",
+    bgGradient: "from-red-50 to-red-100/50",
+    text: "text-red-600",
+    hover: "hover:bg-red-100",
+    border: "border-red-200",
+    shadow: "shadow-red-100",
+    iconBg: "bg-red-500",
   },
 };
 
