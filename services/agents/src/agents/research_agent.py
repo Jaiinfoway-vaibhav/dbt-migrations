@@ -2070,6 +2070,20 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                     response_content = last_message.get("content", "")
                 else:
                     response_content = getattr(last_message, "content", "")
+
+                # CRITICAL FIX: If last message is empty, extract tool results
+                # This happens when agent calls MCP tools but doesn't synthesize a final response
+                if not response_content or not response_content.strip():
+                    self.logger.warning("⚠️ Last message has empty content, extracting from tool results")
+                    # Look for ToolMessage (message with tool results)
+                    for msg in reversed(messages):
+                        msg_type = type(msg).__name__ if hasattr(msg, '__class__') else 'unknown'
+                        if 'ToolMessage' in msg_type or (isinstance(msg, dict) and msg.get('type') == 'tool'):
+                            tool_content = msg.get('content', '') if isinstance(msg, dict) else getattr(msg, 'content', '')
+                            if tool_content and tool_content.strip():
+                                self.logger.info(f"✅ Extracted tool result as response ({len(tool_content)} chars)")
+                                response_content = f"Here are the results:\n\n{tool_content}"
+                                break
             else:
                 response_content = "No response generated"
 
@@ -2213,6 +2227,7 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 self.logger.info(f"🔌 MCP tools used: {mcp_tools_used}")
 
             self.logger.info(f"📤 Final response data: {len(sources)} sources, confidence: {confidence:.4f}, mcp_used: {mcp_used}")
+            self.logger.info(f"📝 Response content length: {len(response_content)}, preview: {response_content[:200]}...")
 
             # Note: Memory is now saved automatically when agent uses filesystem tools
             # The agent can use write_file("/memories/...") to save data

@@ -272,6 +272,12 @@ export const SessionManagementPanel: FC<SessionManagementPanelProps> = ({
                                                                             <span>{session.message_count} messages</span>
                                                                         </>
                                                                     )}
+                                                                    {session.document_count > 0 && (
+                                                                        <>
+                                                                            <span>•</span>
+                                                                            <span>{session.document_count} docs</span>
+                                                                        </>
+                                                                    )}
                                                                 </div>
                                                             </div>
                                                         </button>

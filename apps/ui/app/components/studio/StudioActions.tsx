@@ -18,6 +18,7 @@ import {
   FolderOpen,
   Search,
   X,
+  Trash2,
 } from "lucide-react";
 import { setSidebarMode } from "@/lib/store/slices/studioLayoutSlice";
 import { useAppDispatch } from "@/lib/store/hooks";
@@ -25,6 +26,8 @@ import { useAppDispatch } from "@/lib/store/hooks";
 export type StudioAction =
   | "upload-source"
   | "document-history"
+  | "clear-session"
+  | "clear-knowledge-base"
   | "create-agent"
   | "my-agents"
   | "ai-day-planner"
@@ -59,6 +62,22 @@ const actions: ActionItem[] = [
     label: "Document History",
     description: "View all processed documents",
     color: "amber",
+    category: "sources",
+  },
+  {
+    id: "clear-session",
+    icon: Trash2,
+    label: "Clear Session",
+    description: "Clear documents from current session only",
+    color: "orange",
+    category: "sources",
+  },
+  {
+    id: "clear-knowledge-base",
+    icon: Trash2,
+    label: "Clear Knowledge Base",
+    description: "Clear ALL documents from all sessions (⚠️ Use with caution)",
+    color: "red",
     category: "sources",
   },
   {

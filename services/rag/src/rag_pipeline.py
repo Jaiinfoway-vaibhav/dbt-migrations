@@ -1478,6 +1478,7 @@ class IntelliBooksPipeline:
     async def query(
         self,
         query: str,
+        session_id: Optional[str] = None,
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
         skip_llm: bool = False,
@@ -1487,6 +1488,7 @@ class IntelliBooksPipeline:
 
         Args:
             query: The search query
+            session_id: Session ID for filtering results (REQUIRED for main chat to ensure session isolation)
             top_k: Number of results to return
             filters: Optional metadata filters
             skip_llm: If True, skip LLM answer generation and return raw sources only.
@@ -1498,12 +1500,21 @@ class IntelliBooksPipeline:
 
         # Use agent-specific vector store if agent_id is provided
         vector_store = self._get_vector_store_for_agent(agent_id)
-        
-        # Search for relevant documents
+
+        # CRITICAL: Enforce session filtering for main smart chat
+        # This ensures documents uploaded in one session don't appear in another session
+        if agent_id is None and session_id:
+            # Main smart chat: filter by session_id
+            if not filters:
+                filters = {}
+            filters["session_id"] = session_id
+            logger.info(f"Enforcing session filter: session_id={session_id}")
+
+        # Search for relevant documents with session filter applied
         # Note: When agent_id is provided, we use agent-specific collection (already isolated)
-        # When agent_id is None, we use default collection and filter results after retrieval
+        # When agent_id is None, we use default collection with session_id filter
         search_results = await vector_store.search(query, top_k, filters)
-        
+
         # When no agent_id is provided (main smart chat), filter out agent-specific documents
         # This ensures main smart chat only sees session-based documents, not agent-specific ones
         if agent_id is None:
@@ -1659,6 +1670,31 @@ Answer:"""),
     async def clear(self) -> bool:
         """Clear the entire knowledge base."""
         return await self.vector_store.clear()
+
+    async def clear_session(self, session_id: str) -> bool:
+        """Clear all documents for a specific session from vector store.
+
+        Args:
+            session_id: The session ID to clear documents for
+
+        Returns:
+            True if successful, False otherwise
+        """
+        try:
+            # Delete all embeddings with this session_id from pgvector
+            from .vector_store import PgVectorStore
+
+            if isinstance(self.vector_store, PgVectorStore):
+                # Call pgvector-specific clear by session
+                success = await self.vector_store.delete_by_session(session_id)
+                logger.info(f"Cleared session {session_id} from vector store: {success}")
+                return success
+            else:
+                logger.warning(f"clear_session not implemented for {type(self.vector_store)}")
+                return False
+        except Exception as e:
+            logger.error(f"Failed to clear session {session_id}: {e}")
+            return False
 
     async def get_stats(self) -> Dict[str, Any]:
         """Get pipeline statistics."""

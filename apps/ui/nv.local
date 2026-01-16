@@ -1,0 +1,12 @@
+# Clerk Authentication Keys
+# Get your keys from https://dashboard.clerk.com/last-active?path=api-keys
+NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_bGl0ZXJhdGUtZ2xvd3dvcm0tNDkuY2xlcmsuYWNjb3VudHMuZGV2JA
+CLERK_SECRET_KEY=sk_test_nMybrsu4U0RIko2Zskxlrz2CKKS9f7rK4NKTzMDyfR
+
+
+# Nango OAuth Integration
+NANGO_SECRET_KEY=51a1dd9a-396e-4d9a-b84c-cf4146771014
+
+# Sentry Error Monitoring
+NEXT_PUBLIC_SENTRY_DSN=https://b5808c9ee011c706c85b86aa0f33bf0f@o4510622596988928.ingest.us.sentry.io/4510622598299648
+NEXT_PUBLIC_SENTRY_ENABLED=true

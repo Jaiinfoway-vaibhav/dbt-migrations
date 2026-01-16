@@ -26,11 +26,6 @@ class Settings(BaseSettings):
     # Redis
     redis_url: str = "redis://localhost:6379"
 
-    # Chroma
-    chroma_host: str = "localhost"
-    chroma_port: int = 8000
-    chroma_collection: str = "intellibooks_knowledge"
-
     # Embeddings
     embedding_model: str = "all-MiniLM-L6-v2"
     embedding_dimension: int = 384

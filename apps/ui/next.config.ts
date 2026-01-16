@@ -14,6 +14,69 @@ const nextConfig: NextConfig = {
   // Skip static page generation for pages using Clerk auth
   // All auth-dependent pages will be rendered at request time
   staticPageGenerationTimeout: 1,
+
+  // Rewrites for local development to match production Nginx patterns
+  // In production: Nginx strips the service prefix before proxying
+  // Example: /daily/api/stats → http://localhost:8008/api/stats (not /daily/api/stats)
+  async rewrites() {
+    return [
+      // Daily Briefing API: /daily/api/* → localhost:8008/api/* (strip /daily prefix)
+      {
+        source: '/daily/api/:path*',
+        destination: 'http://localhost:8008/api/:path*',
+      },
+      // Intelligence Engine API: /intelligence/api/* → localhost:8016/api/* (strip /intelligence prefix)
+      {
+        source: '/intelligence/api/:path*',
+        destination: 'http://localhost:8016/api/:path*',
+      },
+      // RAG Service API: /rag/api/* → localhost:8002/api/* (strip /rag prefix)
+      {
+        source: '/rag/api/:path*',
+        destination: 'http://localhost:8002/api/:path*',
+      },
+      // Agents Service API: /agents/api/* → localhost:8001/api/* (strip /agents prefix)
+      {
+        source: '/agents/api/:path*',
+        destination: 'http://localhost:8001/api/:path*',
+      },
+      // Knowledge Graph API: /kg/api/* → localhost:8020/api/* (strip /kg prefix)
+      {
+        source: '/kg/api/:path*',
+        destination: 'http://localhost:8020/api/:path*',
+      },
+      // Knowledge Graph API (alternative): /graph/api/* → localhost:8020/api/* (strip /graph prefix)
+      {
+        source: '/graph/api/:path*',
+        destination: 'http://localhost:8020/api/:path*',
+      },
+      // Agent Factory API: /factory/api/* → localhost:8007/api/* (strip /factory prefix)
+      {
+        source: '/factory/api/:path*',
+        destination: 'http://localhost:8007/api/:path*',
+      },
+      // MCP Gateway API: /mcp/api/* → localhost:8005/api/* (strip /mcp prefix)
+      {
+        source: '/mcp/api/:path*',
+        destination: 'http://localhost:8005/api/:path*',
+      },
+      // RAG Service API (direct): /api/rag/* → localhost:8002/api/rag/*
+      {
+        source: '/api/rag/:path*',
+        destination: 'http://localhost:8002/api/rag/:path*',
+      },
+      // WebSocket Service - Sessions API: /api/sessions/* → localhost:8004/api/sessions/*
+      {
+        source: '/api/sessions/:path*',
+        destination: 'http://localhost:8004/api/sessions/:path*',
+      },
+      // WebSocket Service - Notifications API: /api/notifications/* → localhost:8004/api/notifications/*
+      {
+        source: '/api/notifications/:path*',
+        destination: 'http://localhost:8004/api/notifications/:path*',
+      },
+    ];
+  },
 };
 
 export default withSentryConfig(nextConfig, {

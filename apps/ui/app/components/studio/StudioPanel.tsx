@@ -44,6 +44,7 @@ interface StudioPanelProps {
     agentFeaturesOnItemClick?: (label: string) => void;
     agentFeaturesOnNoteClick?: (viewName: string) => void;
     agentFeaturesPendingGeneration?: string;
+    sessionId?: string | null;
 }
 
 // Static configuration for studio items
@@ -80,13 +81,13 @@ const IconMapper = ({ name, size = 18, className = "" }: { name: string; size?: 
     return <IconComponent size={size} className={className} />;
 };
 
-const StudioPanel: FC<StudioPanelProps> = ({ 
-    isCollapsed, 
-    onToggle, 
-    onNoteClick, 
-    onItemClick, 
-    pendingGenerationLabel, 
-    hasSources, 
+const StudioPanel: FC<StudioPanelProps> = ({
+    isCollapsed,
+    onToggle,
+    onNoteClick,
+    onItemClick,
+    pendingGenerationLabel,
+    hasSources,
     onMindMapNodeClick,
     sidebarMode = "sources",
     selectedTool,
@@ -104,6 +105,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
     agentFeaturesOnItemClick,
     agentFeaturesOnNoteClick,
     agentFeaturesPendingGeneration,
+    sessionId,
 }) => {
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
@@ -268,6 +270,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
                                     onMindMapNodeClick(nodeData.label, nodeData);
                                 }
                             }}
+                            sessionId={sessionId}
                         />
                     )}
                     {currentView === 'report' && <ReportView isModal={false} onExpand={() => onNoteClick?.('Report')} />}

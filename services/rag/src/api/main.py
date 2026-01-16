@@ -167,6 +167,7 @@ app.add_middleware(
 
 class QueryRequest(BaseModel):
     query: str
+    session_id: Optional[str] = None  # Session ID for session-scoped filtering (CRITICAL for isolation)
     top_k: Optional[int] = 5
     filters: Optional[Dict[str, Any]] = None
     skip_llm: Optional[bool] = False  # Skip LLM synthesis, return raw sources only
@@ -545,6 +546,7 @@ async def query_knowledge_base(request: QueryRequest):
     try:
         response = await pipeline.query(
             query=request.query,
+            session_id=request.session_id,  # CRITICAL: Pass session_id for isolation
             top_k=request.top_k,
             filters=request.filters,
             skip_llm=request.skip_llm or False,
@@ -708,53 +710,106 @@ async def delete_document(document_id: str):
 
 
 @app.delete("/api/rag/clear")
-async def clear_knowledge_base(user_id: Optional[str] = None):
-    """Clear all documents from the knowledge base (Vector Store + PostgreSQL + Neo4j).
+async def clear_knowledge_base(
+    user_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    agent_id: Optional[str] = None
+):
+    """Clear documents from the knowledge base (Vector Store + PostgreSQL + Neo4j).
 
     Args:
         user_id: Optional user_id to clear only specific user's data.
-                If None, clears everything.
+        session_id: Optional session_id to clear only specific session's documents.
+        agent_id: Optional agent_id to clear only specific agent's knowledge base.
+
+    If session_id is provided, only clears documents from that session.
+    If agent_id is provided, only clears documents from that agent's knowledge base.
+    If user_id is provided, clears all documents for that user.
+    If none provided, clears everything (use with caution).
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
     try:
-        # Clear vector store (pgvector or ChromaDB)
-        vector_success = await pipeline.clear()
-        logger.info(f"Vector store clear result: {vector_success}")
+        # Determine scope of clear operation
+        if session_id:
+            logger.info(f"🗑️ Clearing session: {session_id}")
 
-        # Clear PostgreSQL documents table
-        db_cleared = False
-        if document_repo:
-            try:
-                if user_id:
-                    # Clear only specific user's documents
-                    # Note: document_repo.delete_all() doesn't support user_id filtering yet
-                    # For now, we'll clear everything
-                    logger.warning(f"User-specific document deletion not implemented, clearing all documents")
-                    db_cleared = await document_repo.delete_all()
-                else:
-                    db_cleared = await document_repo.delete_all()
-                logger.info(f"PostgreSQL documents cleared: {db_cleared}")
-            except Exception as db_e:
-                logger.error(f"Failed to clear PostgreSQL documents: {db_e}")
+            # Clear vector store for this session
+            vector_success = await pipeline.clear_session(session_id)
+            logger.info(f"Vector store clear (session {session_id}): {vector_success}")
 
-        # Clear Neo4j knowledge graph
-        neo4j_cleared = False
-        if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
-            try:
-                neo4j_cleared = await pipeline._neo4j_store.clear(user_id=user_id)
-                logger.info(f"Neo4j cleared: {neo4j_cleared}")
-            except Exception as neo4j_e:
-                logger.error(f"Failed to clear Neo4j: {neo4j_e}")
+            # Clear PostgreSQL documents for this session
+            db_cleared = False
+            if document_repo:
+                try:
+                    deleted_count = await document_repo.delete_by_session(session_id)
+                    db_cleared = deleted_count > 0
+                    logger.info(f"PostgreSQL documents cleared for session {session_id}: {deleted_count} documents")
+                except Exception as db_e:
+                    logger.error(f"Failed to clear PostgreSQL documents for session: {db_e}")
 
-        return {
-            "success": vector_success and db_cleared and (neo4j_cleared or not pipeline._neo4j_store),
-            "vector_store_cleared": vector_success,
-            "db_cleared": db_cleared,
-            "neo4j_cleared": neo4j_cleared,
-            "message": "Knowledge base cleared successfully" if (vector_success and db_cleared) else "Partial clear completed",
-        }
+            # Clear Neo4j for this session
+            neo4j_cleared = False
+            if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
+                try:
+                    neo4j_cleared = await pipeline._neo4j_store.clear_session(session_id)
+                    logger.info(f"Neo4j cleared for session {session_id}: {neo4j_cleared}")
+                except Exception as neo4j_e:
+                    logger.error(f"Failed to clear Neo4j for session: {neo4j_e}")
+
+            return {
+                "success": vector_success and db_cleared,
+                "vector_store_cleared": vector_success,
+                "db_cleared": db_cleared,
+                "neo4j_cleared": neo4j_cleared,
+                "message": f"Session {session_id} cleared successfully" if (vector_success and db_cleared) else "Partial clear completed",
+                "session_id": session_id,
+            }
+
+        elif agent_id:
+            logger.info(f"🗑️ Clearing agent knowledge base: {agent_id}")
+            # TODO: Implement agent-specific clear
+            raise HTTPException(status_code=501, detail="Agent-specific clear not yet implemented")
+
+        else:
+            # Global clear (original behavior)
+            logger.warning(f"🗑️ Clearing ALL documents (global clear)")
+
+            # Clear vector store (pgvector)
+            vector_success = await pipeline.clear()
+            logger.info(f"Vector store clear result: {vector_success}")
+
+            # Clear PostgreSQL documents table
+            db_cleared = False
+            if document_repo:
+                try:
+                    if user_id:
+                        # Clear only specific user's documents
+                        logger.warning(f"User-specific document deletion not fully implemented, clearing all documents")
+                        db_cleared = await document_repo.delete_all()
+                    else:
+                        db_cleared = await document_repo.delete_all()
+                    logger.info(f"PostgreSQL documents cleared: {db_cleared}")
+                except Exception as db_e:
+                    logger.error(f"Failed to clear PostgreSQL documents: {db_e}")
+
+            # Clear Neo4j knowledge graph
+            neo4j_cleared = False
+            if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
+                try:
+                    neo4j_cleared = await pipeline._neo4j_store.clear(user_id=user_id)
+                    logger.info(f"Neo4j cleared: {neo4j_cleared}")
+                except Exception as neo4j_e:
+                    logger.error(f"Failed to clear Neo4j: {neo4j_e}")
+
+            return {
+                "success": vector_success and db_cleared and (neo4j_cleared or not pipeline._neo4j_store),
+                "vector_store_cleared": vector_success,
+                "db_cleared": db_cleared,
+                "neo4j_cleared": neo4j_cleared,
+                "message": "Knowledge base cleared successfully" if (vector_success and db_cleared) else "Partial clear completed",
+            }
     except Exception as e:
         logger.exception(f"Error clearing knowledge base: {e}")
         raise HTTPException(status_code=500, detail=str(e))
