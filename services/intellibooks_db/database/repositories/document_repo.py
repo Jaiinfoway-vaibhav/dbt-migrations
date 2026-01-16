@@ -33,6 +33,7 @@ class DocumentRepository:
         extra_metadata: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Create a new document record."""
+        logger.info(f"📝 [DocumentRepo.create] Called for document: {filename} (doc_id: {document_id}, session: {session_id})")
         try:
             async with self.pool.acquire() as conn:
                 # First get the session's UUID
@@ -40,9 +41,11 @@ class DocumentRepository:
                     "SELECT id FROM chat_sessions WHERE session_id = $1",
                     session_id,
                 )
+                logger.info(f"📝 [DocumentRepo.create] Session UUID lookup result: {session_uuid}")
                 if not session_uuid:
-                    logger.error(f"Session not found: {session_id}")
+                    logger.error(f"❌ [DocumentRepo.create] Session NOT FOUND: {session_id}")
                     return None
+                logger.info(f"✅ [DocumentRepo.create] Session found, proceeding with INSERT")
 
                 import json
                 row = await conn.fetchrow(
