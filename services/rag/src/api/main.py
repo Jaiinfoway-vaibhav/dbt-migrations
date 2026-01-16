@@ -1183,6 +1183,7 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
                     }
 
                     # Create the snapshot
+                    # Note: nodes_count and edges_count are calculated automatically by the repository from graph_data
                     snapshot = await kg_repo.create_snapshot(
                         session_id=request.session_id,
                         user_id=None,  # Will be set by the repository if needed
@@ -1190,10 +1191,6 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
                         title=f"Mind Map - {len(nodes)} entities",
                         description=f"Generated from {len(source_documents)} document(s) with {len(edges)} relationships",
                         snapshot_type="auto",
-                        nodes_count=len(nodes),
-                        edges_count=len(edges),
-                        entities_count=graph_stats.get("entities", len(nodes)),
-                        relationships_count=graph_stats.get("relationships", len(edges)),
                         source_documents=source_documents,
                         triggered_by="query",
                     )
