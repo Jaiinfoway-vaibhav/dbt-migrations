@@ -87,6 +87,15 @@ async def finalizer_stage(state: PlanState) -> PlanState:
             "tools": sa.tools,
         })
     
+        # Configure HIL
+    critical_tools = []
+    if needs_hil:
+        # Mark communication and write tools as critical
+        for tool in tools:
+            tool_name_lower = tool.name.lower()
+            if any(word in tool_name_lower for word in ["send", "email", "delete", "update", "execute", "process"]):
+                critical_tools.append(tool.name)
+    
     # Generate comprehensive system prompt
     system_prompt = generate_system_prompt(
         agent_name=agent_name,
@@ -120,14 +129,7 @@ async def finalizer_stage(state: PlanState) -> PlanState:
     else:
         trust_level = TrustLevel.BASIC
 
-    # Configure HIL
-    critical_tools = []
-    if needs_hil:
-        # Mark communication and write tools as critical
-        for tool in tools:
-            tool_name_lower = tool.name.lower()
-            if any(word in tool_name_lower for word in ["send", "email", "delete", "update", "execute", "process"]):
-                critical_tools.append(tool.name)
+
 
     logger.info(f"[FinalizerStage] Capabilities: {[c.value for c in capabilities]}")
     logger.info(f"[FinalizerStage] Trust level: {trust_level.value}")
