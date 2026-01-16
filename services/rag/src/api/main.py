@@ -323,12 +323,14 @@ async def upload_document(
             if not session_id:
                 logger.warning(f"  - session_id is None or empty")
 
-        # Build metadata with session_id and agent_id
+        # Build metadata with session_id, agent_id, and user_id
         metadata = {}
         if session_id:
             metadata["session_id"] = session_id
         if agent_id:
             metadata["agent_id"] = agent_id
+        if user_id:
+            metadata["user_id"] = user_id
         
         # Use agent-specific collection if agent_id is provided
         result = await pipeline.ingest_document(
@@ -815,24 +817,26 @@ async def clear_knowledge_base(
             # User-specific clear - clears ALL user's documents across all sessions
             logger.info(f"🗑️ Clearing all documents for user: {user_id}")
 
-            # Clear vector store directly by user_id (doesn't rely on documents table)
-            vector_deleted_count = 0
-            try:
-                vector_deleted_count = await pipeline._vector_store.delete_by_user_id(user_id)
-                logger.info(f"Vector store cleared for user {user_id}: {vector_deleted_count} chunks deleted")
-            except Exception as e:
-                logger.error(f"Failed to clear vector store for user {user_id}: {e}")
-
-            # Get all user's sessions from documents table (if available) to clear Neo4j
+            # Get all user's document IDs and sessions from documents table
+            document_ids = []
             user_sessions = []
             if document_repo:
                 try:
-                    # Get all documents for this user to find their sessions
+                    # Get all documents for this user
                     user_docs = await document_repo.get_by_user(user_id)
+                    document_ids = [doc.get("document_id") for doc in user_docs if doc.get("document_id")]
                     user_sessions = list(set(doc.get("session_string_id") for doc in user_docs if doc.get("session_string_id")))
-                    logger.info(f"Found {len(user_sessions)} sessions for user {user_id} in documents table")
+                    logger.info(f"Found {len(document_ids)} documents and {len(user_sessions)} sessions for user {user_id}")
                 except Exception as e:
-                    logger.warning(f"Failed to get user sessions: {e}")
+                    logger.warning(f"Failed to get user documents: {e}")
+
+            # Clear vector store with document_ids (prioritizes document_id deletion, falls back to metadata)
+            vector_deleted_count = 0
+            try:
+                vector_deleted_count = await pipeline._vector_store.delete_by_user_id(user_id, document_ids=document_ids)
+                logger.info(f"Vector store cleared for user {user_id}: {vector_deleted_count} chunks deleted")
+            except Exception as e:
+                logger.error(f"Failed to clear vector store for user {user_id}: {e}")
 
             # Clear PostgreSQL documents for this user
             db_cleared = False
@@ -997,6 +1001,7 @@ class DocumentSummaryRequest(BaseModel):
 class KnowledgeGraphRequest(BaseModel):
     """Request for generating knowledge graph."""
     session_id: Optional[str] = None
+    document_id: Optional[str] = None  # NEW: Filter by specific document (recommended)
     agent_id: Optional[str] = None
     max_nodes: int = 50  # Increased for more detailed graph
     include_relationships: bool = True
@@ -1106,8 +1111,10 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
             }
 
         # Try Neo4j-based graph first - this will initialize Neo4j if needed
+        # Priority: document_id (shows specific document) > session_id (shows all session documents)
         neo4j_graph = await pipeline.get_knowledge_graph(
             session_id=request.session_id,
+            document_id=request.document_id,
             agent_id=request.agent_id,
             limit=request.max_nodes,
         )
@@ -1346,11 +1353,15 @@ async def _generate_basic_knowledge_graph(request: KnowledgeGraphRequest):
     """
     try:
         # Search for representative content with broad query
-        # Use agent_id filter if provided to ensure agent-specific isolation
+        # Priority filters: document_id > agent_id
         filters = {}
-        if request.agent_id:
+        if request.document_id:
+            # Filter by specific document (recommended for accurate mind map)
+            filters["document_id"] = request.document_id
+        elif request.agent_id:
+            # Fallback: filter by agent
             filters["agent_id"] = request.agent_id
-        
+
         search_results = await pipeline.search(
             query="main topics concepts themes summary key points sections",
             top_k=100,  # Get more chunks for better coverage

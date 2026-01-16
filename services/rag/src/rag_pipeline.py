@@ -1720,17 +1720,25 @@ Answer:"""),
         return stats
 
     async def get_knowledge_graph(
-        self, session_id: Optional[str] = None, agent_id: Optional[str] = None, limit: int = 100
+        self, session_id: Optional[str] = None, document_id: Optional[str] = None,
+        agent_id: Optional[str] = None, limit: int = 100
     ) -> Dict[str, Any]:
-        """Get knowledge graph data for visualization."""
+        """Get knowledge graph data for visualization.
+
+        Args:
+            session_id: Filter by session (shows all documents in session)
+            document_id: Filter by specific document (recommended - shows only this document's entities)
+            agent_id: Optional agent filter (for future use)
+            limit: Maximum nodes to return
+        """
         await self._init_knowledge_graph()
 
         if not self._neo4j_store or not self._neo4j_store.is_available:
             return {"nodes": [], "edges": [], "error": "Neo4j not available"}
 
-        # For now, pass session_id to Neo4j. In the future, we may need to filter by agent_id
-        # The agent_id filtering will be handled at the document level via vector store isolation
-        return await self._neo4j_store.get_knowledge_graph(session_id, limit)
+        # Priority: document_id > session_id
+        # Using document_id ensures mind map shows ONLY entities from that specific document
+        return await self._neo4j_store.get_knowledge_graph(session_id=session_id, document_id=document_id, limit=limit)
 
     async def search_entities(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
         """Search entities in knowledge graph."""

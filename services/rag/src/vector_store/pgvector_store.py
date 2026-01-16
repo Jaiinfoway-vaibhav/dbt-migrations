@@ -450,11 +450,12 @@ class PgVectorStore:
             logger.error(f"Failed to delete session documents: {e}")
             return False
 
-    async def delete_by_user_id(self, user_id: str) -> int:
+    async def delete_by_user_id(self, user_id: str, document_ids: list = None) -> int:
         """Delete all documents for a user across all sessions.
 
         Args:
             user_id: The user_id to delete documents for
+            document_ids: Optional list of document_ids to delete (from documents table)
 
         Returns:
             Number of chunks deleted
@@ -464,14 +465,35 @@ class PgVectorStore:
         try:
             pool = await self._get_pool()
             async with pool.acquire() as conn:
-                # Delete where metadata contains user_id
-                result = await conn.execute(
-                    "DELETE FROM document_embeddings WHERE metadata->>'user_id' = $1",
-                    user_id
-                )
-                # Extract count from result string like "DELETE 62"
-                deleted_count = int(result.split()[-1]) if result and result.split() else 0
-                logger.info(f"Deleted {deleted_count} chunks for user {user_id} from vector store")
+                deleted_count = 0
+
+                # If we have document_ids from the database, use those
+                if document_ids:
+                    logger.info(f"Deleting chunks for {len(document_ids)} documents")
+                    result = await conn.execute(
+                        "DELETE FROM document_embeddings WHERE document_id = ANY($1)",
+                        document_ids
+                    )
+                    deleted_count = int(result.split()[-1]) if result and result.split() else 0
+                    logger.info(f"Deleted {deleted_count} chunks by document_ids for user {user_id}")
+                else:
+                    # Fallback: try metadata user_id (for newer chunks)
+                    result = await conn.execute(
+                        "DELETE FROM document_embeddings WHERE metadata->>'user_id' = $1",
+                        user_id
+                    )
+                    deleted_count = int(result.split()[-1]) if result and result.split() else 0
+                    logger.info(f"Deleted {deleted_count} chunks by metadata user_id for user {user_id}")
+
+                    # If nothing deleted by metadata, warn that old chunks exist
+                    if deleted_count == 0:
+                        total_chunks = await conn.fetchval("SELECT COUNT(*) FROM document_embeddings")
+                        if total_chunks > 0:
+                            logger.warning(
+                                f"⚠️ No chunks deleted by user_id, but {total_chunks} total chunks exist. "
+                                "These may be orphaned chunks from before user tracking was implemented."
+                            )
+
                 return deleted_count
         except Exception as e:
             logger.error(f"Failed to delete user documents from vector store: {e}")

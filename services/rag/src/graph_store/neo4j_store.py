@@ -453,16 +453,36 @@ class Neo4jStore:
         return {"entity": None, "relationships": []}
 
     async def get_knowledge_graph(self, session_id: Optional[str] = None,
+                                   document_id: Optional[str] = None,
                                    limit: int = 100) -> Dict[str, Any]:
         """
         Get the full knowledge graph for visualization.
         Returns nodes and edges in a format compatible with React Flow.
+
+        Args:
+            session_id: Filter by session (shows all documents in session)
+            document_id: Filter by specific document (recommended - shows only this document's entities)
+            limit: Maximum number of nodes to return
         """
         if not self._available:
             return {"nodes": [], "edges": []}
 
         # Query all entities and their relationships
-        if session_id:
+        # Priority: document_id > session_id > global
+        if document_id:
+            # RECOMMENDED: Filter by specific document for accurate mind map
+            query = """
+            MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {document_id: $document_id, source: 'rag'})
+            WITH collect(DISTINCT e) as entities
+            UNWIND entities as e
+            OPTIONAL MATCH (e)-[r:RELATED_TO]-(other:Entity)
+            WHERE other IN entities
+            RETURN DISTINCT e, r, other
+            LIMIT $limit
+            """
+            params = {"document_id": document_id, "limit": limit}
+        elif session_id:
+            # Fallback: Filter by session (may include multiple documents)
             query = """
             MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {session_id: $session_id, source: 'rag'})
             WITH collect(DISTINCT e) as entities
@@ -474,7 +494,7 @@ class Neo4jStore:
             """
             params = {"session_id": session_id, "limit": limit}
         else:
-            # Global knowledge graph
+            # Global knowledge graph (all documents)
             query = """
             MATCH (e:Entity)
             OPTIONAL MATCH (e)-[r:RELATED_TO]->(other:Entity)
