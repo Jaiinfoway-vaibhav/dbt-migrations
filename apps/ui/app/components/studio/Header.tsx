@@ -78,25 +78,6 @@ const Header = ({
                 </div>
 
                 <div className="flex items-center gap-1 min-[375px]:gap-1.5 sm:gap-2 md:gap-2.5 lg:gap-3 shrink-0 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-                    <button
-                        onClick={onCreateNotebook}
-                        className="hidden md:flex items-center gap-2 bg-gradient-to-r from-indigo-500 to-purple-600 text-white px-3 md:px-4 py-2 rounded-xl font-medium hover:from-indigo-600 hover:to-purple-700 transition-all shadow-lg shadow-indigo-500/20 shrink-0"
-                        aria-label="Create notebook"
-                    >
-                        <Plus size={18} />
-                        <span className="hidden lg:inline">Create notebook</span>
-                    </button>
-
-                    {/* My Day button - COMMENTED OUT - Now available in main dashboard */}
-                    {/* <button
-                        onClick={onOpenBriefing}
-                        className="flex items-center gap-1 min-[375px]:gap-1.5 px-2 min-[375px]:px-2.5 sm:px-3 md:px-3.5 py-1.5 min-[375px]:py-2 sm:py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-lg sm:rounded-xl font-medium hover:from-amber-600 hover:to-orange-600 transition-all shadow-lg shadow-amber-500/20 shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto"
-                        title="Daily Briefing - See your updates from all connected services"
-                        aria-label="My Day"
-                    >
-                        <Sparkles size={18} />
-                        <span className="text-sm">My Day</span>
-                    </button> */}
 
                     <button
                         onClick={() => setShowIntegrations(true)}
@@ -108,29 +89,8 @@ const Header = ({
                         <span className="hidden lg:inline text-sm font-medium">Integrations</span>
                     </button>
 
-                    <button
-                        onClick={onShare}
-                        className="flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto w-[32px] min-[375px]:w-[36px] sm:w-auto"
-                        title="Share"
-                        aria-label="Share"
-                    >
-                        <Share2 size={16} className="min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5 shrink-0" />
-                        <span className="hidden lg:inline text-sm font-medium ml-1.5">Share</span>
-                    </button>
-
-                    {/* Document History Button */}
-                    <button
-                        onClick={onDocumentHistory}
-                        className="flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto w-[32px] min-[375px]:w-[36px] sm:w-auto"
-                        title="Document History"
-                        aria-label="Document History"
-                    >
-                        <FileText size={16} className="min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5 shrink-0" />
-                        <span className="hidden lg:inline text-sm font-medium ml-1.5">Documents</span>
-                    </button>
-
                     {/* Mind Map History Button */}
-                    <button
+                    {/* <button
                         onClick={onMindMapHistory}
                         className="flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto w-[32px] min-[375px]:w-[36px] sm:w-auto"
                         title="Mind Map History"
@@ -138,7 +98,7 @@ const Header = ({
                     >
                         <Network size={16} className="min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5 shrink-0" />
                         <span className="hidden lg:inline text-sm font-medium ml-1.5">Mind Maps</span>
-                    </button>
+                    </button> */}
 
                     <button
                         onClick={onMeetings}
@@ -195,25 +155,6 @@ const Header = ({
                             onConversationSelect={onConversationSelect}
                         />
                     </div>
-
-                    <button
-                        onClick={() => router.push("/settings")}
-                        className="hidden md:flex p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors items-center gap-1 shrink-0"
-                        title="Settings"
-                        aria-label="Settings"
-                    >
-                        <Settings size={18} />
-                        <span className="hidden lg:inline text-sm font-medium">Settings</span>
-                    </button>
-
-                    <button
-                        onClick={() => router.push("/dashboard")}
-                        className="hidden md:flex p-2 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
-                        title="Dashboard"
-                        aria-label="Dashboard"
-                    >
-                        <Grid3X3 size={18} />
-                    </button>
 
                     <div className="shrink-0">
                         <UserButton afterSignOutUrl="/sign-in" />

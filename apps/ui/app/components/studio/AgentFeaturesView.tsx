@@ -14,11 +14,11 @@ const STUDIO_ITEMS = [
     { id: "audio", label: "Audio Overview", icon: "Volume2", color: "text-blue-500", bgColor: "bg-[#eff6ff]" },
     { id: "video", label: "Video Overview", icon: "Video", color: "text-green-600", bgColor: "bg-[#f0fdf4]" },
     { id: "mindmap", label: "Mind Map", icon: "Map", color: "text-rose-500", bgColor: "bg-[#fff1f2]" },
-    { id: "reports", label: "Reports", icon: "FileText", color: "text-amber-600", bgColor: "bg-[#fffbeb]" },
-    { id: "flashcards", label: "Flashcards", icon: "Layout", color: "text-orange-600", bgColor: "bg-[#fff7ed]" },
-    { id: "quiz", label: "Quiz", icon: "HelpCircle", color: "text-blue-400", bgColor: "bg-[#f0f9ff]" },
-    { id: "infographic", label: "Infographic", icon: "FileBarChart", color: "text-indigo-600", bgColor: "bg-[#f5f3ff]", isBeta: true },
-    { id: "slidedeck", label: "Slide Deck", icon: "Presentation", color: "text-yellow-600", bgColor: "bg-[#fefce8]", isBeta: true },
+    // { id: "reports", label: "Reports", icon: "FileText", color: "text-amber-600", bgColor: "bg-[#fffbeb]" },
+    // { id: "flashcards", label: "Flashcards", icon: "Layout", color: "text-orange-600", bgColor: "bg-[#fff7ed]" },
+    // { id: "quiz", label: "Quiz", icon: "HelpCircle", color: "text-blue-400", bgColor: "bg-[#f0f9ff]" },
+    // { id: "infographic", label: "Infographic", icon: "FileBarChart", color: "text-indigo-600", bgColor: "bg-[#f5f3ff]", isBeta: true },
+    // { id: "slidedeck", label: "Slide Deck", icon: "Presentation", color: "text-yellow-600", bgColor: "bg-[#fefce8]", isBeta: true },
 ];
 
 // Supported languages for audio overview
@@ -140,7 +140,7 @@ const AgentFeaturesView: FC<AgentFeaturesViewProps> = ({
         <div className={`flex-1 overflow-y-auto p-3 space-y-3 min-h-0 overflow-x-hidden transition-all duration-500 ${!hasSources ? 'opacity-60 grayscale scale-[0.98]' : 'opacity-100 grayscale-0 scale-100'}`}>
             {/* Language Overview Banner */}
             <div className="bg-[#f0fdf4] border border-[#dcfce7] p-3 rounded-xl shrink-0">
-                <p className="text-xs text-[#166534] leading-relaxed break-words">
+                <p className="text-xs text-[#166534] leading-relaxed wrap-break-word">
                     Create an <span className="font-semibold whitespace-nowrap">Audio Overview</span> in:
                     <span className="whitespace-normal">
                         {SUPPORTED_LANGUAGES.map((lang, i) => (
@@ -160,7 +160,7 @@ const AgentFeaturesView: FC<AgentFeaturesViewProps> = ({
                         icon={<IconMapper name={item.icon} className={item.color} />}
                         label={item.label}
                         bgColor={item.bgColor}
-                        isBeta={item.isBeta}
+                        isBeta={item?.isBeta || false}
                         onClick={() => handleItemClick(item)}
                     />
                 ))}
@@ -193,7 +193,7 @@ const AgentFeaturesView: FC<AgentFeaturesViewProps> = ({
                                         Select an agent first
                                     </p>
                                     <p className="text-[10px] text-gray-400">
-                                        Go to the "Agents" tab, select an agent, then upload documents to enable features.
+                                        Go to the &quot;Agents&quot; tab, select an agent, then upload documents to enable features.
                                     </p>
                                 </div>
                             ) : (
@@ -207,13 +207,6 @@ const AgentFeaturesView: FC<AgentFeaturesViewProps> = ({
                 )}
             </div>
 
-            {/* Bottom Add Note Button */}
-            <div className="p-4 flex justify-center sticky bottom-0 bg-white border-t border-gray-50 flex-none z-10">
-                <button className="bg-black text-white px-6 py-2 rounded-full font-medium flex items-center gap-2 shadow-lg hover:bg-gray-800 transition-all truncate max-w-full">
-                    <FileText size={18} className="shrink-0" />
-                    <span className="truncate">Add note</span>
-                </button>
-            </div>
         </div>
     );
 };

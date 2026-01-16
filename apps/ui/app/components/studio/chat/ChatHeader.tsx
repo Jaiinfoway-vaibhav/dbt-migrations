@@ -1,5 +1,5 @@
 import { FC } from "react";
-import { SlidersHorizontal, MoreVertical, Sparkles, Share2, Database } from "lucide-react";
+import { Sparkles, Share2 } from "lucide-react";
 
 interface ChatHeaderProps {
     stats?: { total_chunks: number; status: string } | null;
@@ -13,7 +13,6 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
     stats,
     isConnected = false,
     onShareClick,
-    onDatabaseConfigClick,
     readOnly = false,
 }) => {
     return (
@@ -35,16 +34,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
                 />
             </div>
             <div className="flex items-center gap-0.5 min-[375px]:gap-0.5 sm:gap-1 md:gap-2 shrink-0">
-                {!readOnly && onDatabaseConfigClick && (
-                    <button
-                        onClick={onDatabaseConfigClick}
-                        className="p-0.5 min-[375px]:p-1 sm:p-1.5 text-gray-400 hover:bg-gray-100 rounded-md min-[375px]:rounded-lg transition-colors touch-manipulation shrink-0"
-                        title="Configure Database"
-                        aria-label="Configure Database"
-                    >
-                        <Database size={12} className="min-[375px]:w-3.5 min-[375px]:h-3.5 sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />
-                    </button>
-                )}
+           
                 {!readOnly && onShareClick && (
                     <button
                         onClick={onShareClick}
@@ -55,12 +45,6 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
                         <Share2 size={12} className="min-[375px]:w-3.5 min-[375px]:h-3.5 sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />
                     </button>
                 )}
-                <button className="hidden md:flex p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0" aria-label="Settings">
-                    <SlidersHorizontal size={18} />
-                </button>
-                <button className="hidden md:flex p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors touch-manipulation shrink-0" aria-label="More options">
-                    <MoreVertical size={18} />
-                </button>
             </div>
         </div>
     );

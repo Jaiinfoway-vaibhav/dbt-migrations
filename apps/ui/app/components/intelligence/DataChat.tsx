@@ -23,7 +23,7 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  timestamp: Date;
+  timestamp: string; // ISO string format for Redux serialization
   relatedActivities?: any[];
 }
 
@@ -305,7 +305,7 @@ export function DataChat({ userId }: DataChatProps) {
                 )}
 
                 <div className="text-xs opacity-75 mt-2">
-                  {message.timestamp.toLocaleTimeString([], {
+                  {new Date(message.timestamp).toLocaleTimeString([], {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}

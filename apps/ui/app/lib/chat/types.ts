@@ -2,7 +2,7 @@ export interface Message {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
-  timestamp: Date;
+  timestamp: string; // ISO string format for Redux serialization
   metadata?: {
     audioFileId?: string;
     processingResult?: any;

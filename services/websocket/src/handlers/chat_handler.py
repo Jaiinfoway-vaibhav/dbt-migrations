@@ -2266,82 +2266,125 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                     
                                     # Process all messages to extract tool calls, results, and reasoning
                                     for i, msg in enumerate(messages):
+                                        # Handle both dict and LangChain message objects
+                                        msg_role = "unknown"
+                                        msg_content = ""
+                                        tool_calls = []
+                                        tool_name = None
+                                        
                                         if isinstance(msg, dict):
                                             msg_role = msg.get("role", "")
-                                            msg_content = msg.get("content", "")
+                                            msg_content = msg.get("content", "") or ""
+                                            tool_calls = msg.get("tool_calls", [])
+                                            # For tool messages, extract tool name
+                                            if msg_role == "tool":
+                                                tool_name = msg.get("name", None)
                                             
                                             logger.info(f"📋 Citations: Message {i} - role: {msg_role}, has content: {bool(msg_content)}, keys: {list(msg.keys())}")
-                                            
-                                            # Extract tool calls from assistant messages
-                                            if msg_role == "assistant":
-                                                tool_calls = msg.get("tool_calls", [])
-                                                logger.info(f"📋 Citations: Assistant message {i} has {len(tool_calls)} tool_calls")
+                                        else:
+                                            # Handle LangChain message objects
+                                            try:
+                                                msg_type = getattr(msg, "type", None) or (getattr(msg, "__class__", {}).__name__ if hasattr(msg, "__class__") else "unknown")
                                                 
-                                                if tool_calls:
-                                                    for tool_call in tool_calls:
+                                                # Determine role from message type
+                                                if "Human" in str(msg_type) or "human" in str(msg_type).lower():
+                                                    msg_role = "user"
+                                                elif "AI" in str(msg_type) or "ai" in str(msg_type).lower() or "Assistant" in str(msg_type):
+                                                    msg_role = "assistant"
+                                                elif "Tool" in str(msg_type) or "tool" in str(msg_type).lower():
+                                                    msg_role = "tool"
+                                                
+                                                # Get content from LangChain message object
+                                                msg_content = getattr(msg, "content", "") or ""
+                                                
+                                                # Get tool_calls from LangChain message object
+                                                tool_calls = getattr(msg, "tool_calls", []) or []
+                                                
+                                                # Get tool name if this is a tool message
+                                                if msg_role == "tool":
+                                                    tool_name = getattr(msg, "name", None)
+                                                
+                                                logger.info(f"📋 Citations: Message {i} (LangChain) - type: {msg_type}, role: {msg_role}, has content: {bool(msg_content)}, has {len(tool_calls)} tool_calls")
+                                            except Exception as e:
+                                                logger.warning(f"📋 Citations: Error processing LangChain message {i}: {e}")
+                                                continue
+                                        
+                                        # Extract tool calls from assistant messages
+                                        if msg_role == "assistant":
+                                            logger.info(f"📋 Citations: Assistant message {i} has {len(tool_calls)} tool_calls")
+                                            
+                                            if tool_calls:
+                                                for tool_call in tool_calls:
+                                                    # Handle both dict and LangChain tool call objects
+                                                    if isinstance(tool_call, dict):
                                                         tool_name = tool_call.get("name", "unknown")
                                                         tool_args = tool_call.get("args", {})
                                                         tool_id = tool_call.get("id", "")
-                                                        
-                                                        logger.info(f"📋 Citations: Found tool call: {tool_name} (id: {tool_id})")
-                                                        
-                                                        tool_calls_history.append({
-                                                            "tool": tool_name,
-                                                            "arguments": tool_args,
-                                                            "id": tool_id,
-                                                        })
-                                                        
-                                                        # If this is knowledge_search, try to get sources
-                                                        if tool_name == "knowledge_search":
-                                                            # Try to get sources from cache
-                                                            try:
-                                                                # Import factory module
-                                                                from services.agent_factory.src.factory import _knowledge_search_sources_cache
-                                                                cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
-                                                            except (ImportError, Exception):
-                                                                cached_sources = []
-                                                                if cached_sources:
-                                                                    knowledge_sources.extend(cached_sources)
-                                                                    logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache")
-                                                                    # Clear cache after retrieval
-                                                                    _knowledge_search_sources_cache.pop(agent_id, None)
-                                                            except Exception as e:
-                                                                logger.warning(f"Failed to get sources from cache: {e}")
-                                                
-                                                # Extract reasoning from assistant message content
-                                                # Look for patterns that indicate reasoning
-                                                if msg_content and len(msg_content) > 50:
-                                                    # Check if this looks like reasoning/thinking
-                                                    reasoning_indicators = ["because", "since", "based on", "according to", "from", "using", "I found", "I searched", "I used"]
-                                                    if any(indicator in msg_content.lower() for indicator in reasoning_indicators):
-                                                        reasoning_steps.append({
-                                                            "step": msg_content[:500],  # First 500 chars
-                                                            "type": "reasoning"
-                                                        })
-                                                        logger.info(f"📋 Citations: Found reasoning step in message {i}")
+                                                    else:
+                                                        # LangChain tool call object
+                                                        tool_name = getattr(tool_call, "name", "unknown")
+                                                        tool_args = getattr(tool_call, "args", {}) or {}
+                                                        tool_id = getattr(tool_call, "id", "")
+                                                    
+                                                    logger.info(f"📋 Citations: Found tool call: {tool_name} (id: {tool_id})")
+                                                    
+                                                    tool_calls_history.append({
+                                                        "tool": tool_name,
+                                                        "arguments": tool_args,
+                                                        "id": tool_id,
+                                                    })
+                                                    
+                                                    # If this is knowledge_search, try to get sources
+                                                    if tool_name == "knowledge_search":
+                                                        # Try to get sources from cache
+                                                        try:
+                                                            # Import factory module
+                                                            from services.agent_factory.src.factory import _knowledge_search_sources_cache
+                                                            cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                                            if cached_sources:
+                                                                knowledge_sources.extend(cached_sources)
+                                                                logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache")
+                                                                # Clear cache after retrieval
+                                                                _knowledge_search_sources_cache.pop(agent_id, None)
+                                                        except Exception as e:
+                                                            logger.warning(f"Failed to get sources from cache: {e}")
                                             
-                                            # Extract tool results
-                                            elif msg_role == "tool":
-                                                tool_name = msg.get("name", "unknown")
-                                                tool_result = msg_content
-                                                
-                                                logger.info(f"📋 Citations: Found tool result from {tool_name}")
-                                                
-                                                # Try to parse tool result as JSON
-                                                try:
-                                                    import json
-                                                    if isinstance(tool_result, str):
-                                                        tool_result = json.loads(tool_result)
-                                                except:
-                                                    pass
-                                                
-                                                # Store tool result for citation
-                                                if tool_calls_history:
-                                                    # Match this result to the most recent tool call
-                                                    for tc in reversed(tool_calls_history):
-                                                        if tc.get("tool") == tool_name:
-                                                            tc["result"] = tool_result
-                                                            break
+                                            # Extract reasoning from assistant message content
+                                            # Look for patterns that indicate reasoning
+                                            if msg_content and len(msg_content) > 50:
+                                                # Check if this looks like reasoning/thinking
+                                                reasoning_indicators = ["because", "since", "based on", "according to", "from", "using", "I found", "I searched", "I used"]
+                                                if any(indicator in msg_content.lower() for indicator in reasoning_indicators):
+                                                    reasoning_steps.append({
+                                                        "step": msg_content[:500],  # First 500 chars
+                                                        "type": "reasoning"
+                                                    })
+                                                    logger.info(f"📋 Citations: Found reasoning step in message {i}")
+                                        
+                                        # Extract tool results
+                                        elif msg_role == "tool":
+                                            if not tool_name:
+                                                tool_name = "unknown"
+                                            
+                                            tool_result = msg_content
+                                            
+                                            logger.info(f"📋 Citations: Found tool result from {tool_name}")
+                                            
+                                            # Try to parse tool result as JSON
+                                            try:
+                                                import json
+                                                if isinstance(tool_result, str):
+                                                    tool_result = json.loads(tool_result)
+                                            except:
+                                                pass
+                                            
+                                            # Store tool result for citation
+                                            if tool_calls_history:
+                                                # Match this result to the most recent tool call
+                                                for tc in reversed(tool_calls_history):
+                                                    if tc.get("tool") == tool_name:
+                                                        tc["result"] = tool_result
+                                                        break
                                     
                                     logger.info(f"📋 Citations: Extracted {len(tool_calls_history)} tool calls, {len(knowledge_sources)} knowledge sources, {len(reasoning_steps)} reasoning steps")
                                     

@@ -86,7 +86,7 @@ export const useStudioAgents = (userId: string) => {
       id: Date.now().toString(),
       role: "user" as const,
       content: message,
-      timestamp: new Date(),
+      timestamp: new Date().toISOString(),
     };
     dispatch(addChatMessage(userMessage));
     dispatch(setIsProcessingChat(true));
@@ -110,7 +110,7 @@ export const useStudioAgents = (userId: string) => {
           id: (Date.now() + 1).toString(),
           role: "assistant",
           content: response.message || "I need more information to suggest the right tools for your agent.",
-          timestamp: new Date(),
+          timestamp: new Date().toISOString(),
           needsClarification: true,
           clarificationQuestions: response.questions,
         }));
@@ -190,7 +190,7 @@ export const useStudioAgents = (userId: string) => {
         id: (Date.now() + 1).toString(),
         role: "assistant",
         content: response.message || "I've analyzed your requirements and suggest the following tools for your agent:",
-        timestamp: new Date(),
+        timestamp: new Date().toISOString(),
         suggestedTools: suggestedToolsList,
       }));
     } catch (error) {
@@ -199,7 +199,7 @@ export const useStudioAgents = (userId: string) => {
         id: (Date.now() + 1).toString(),
         role: "assistant",
         content: "Sorry, I couldn't suggest tools at this moment.",
-        timestamp: new Date(),
+        timestamp: new Date().toISOString(),
       }));
     } finally {
       dispatch(setIsProcessingChat(false));

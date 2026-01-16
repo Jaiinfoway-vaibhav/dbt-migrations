@@ -14,7 +14,7 @@ interface Message {
     id: string;
     role: "user" | "assistant";
     content: string;
-    timestamp: Date;
+    timestamp: string; // ISO string format for Redux serialization
     sources?: Array<{
         id: string;
         content_preview: string;

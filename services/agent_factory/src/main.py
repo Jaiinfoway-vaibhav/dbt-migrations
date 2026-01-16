@@ -769,6 +769,10 @@ class SuggestToolsRequest(BaseModel):
         default=None,
         description="Session ID to fetch conversation history from database"
     )
+    conversation_history: Optional[List[Dict[str, str]]] = Field(
+        default=None,
+        description="Optional conversation history from frontend (used when session_id not available, e.g., in agent builder mode)"
+    )
 
 
 class SuggestedTool(BaseModel):
@@ -873,14 +877,20 @@ async def suggest_tools(
         plan_generator = AgentPlanGenerator()
         tool_manager = ToolManager()
 
-        # Fetch conversation history from DB if session_id provided
+        # Get conversation history: use provided history, or fetch from DB if session_id provided
         conversation_history = []
-        if hasattr(request, 'session_id') and request.session_id:
+        if request.conversation_history:
+            # Use conversation history provided directly from frontend (e.g., agent builder mode)
+            conversation_history = request.conversation_history
+            logger.info(f"[SuggestTools] Using conversation history from request ({len(conversation_history)} messages)")
+        elif hasattr(request, 'session_id') and request.session_id:
+            # Fetch conversation history from database
             conversation_history = await fetch_conversation_history(
                 session_id=request.session_id,
                 user_id=user_id,
                 limit=10
             )
+            logger.info(f"[SuggestTools] Fetched conversation history from DB ({len(conversation_history)} messages)")
 
         # Generate plan using LLM with conversation context
         try:

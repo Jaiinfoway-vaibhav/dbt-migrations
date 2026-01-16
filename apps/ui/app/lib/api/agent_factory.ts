@@ -285,6 +285,10 @@ export async function listUserAgents(userId?: string): Promise<{ agents: AgentIn
 export interface SuggestToolsRequest {
     description: string;
     session_id?: string;
+    conversation_history?: Array<{
+        role: string;
+        content: string;
+    }>;
 }
 
 export interface SuggestedTool {

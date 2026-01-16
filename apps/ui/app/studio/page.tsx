@@ -243,14 +243,35 @@ function KnowledgePageContent({
                 );
                 
                 // Convert API messages to ChatMessage format
-                const chatMessages = messages.map((msg) => ({
-                    id: msg.message_id,
-                    role: msg.role as "user" | "assistant",
-                    content: msg.content,
-                    timestamp: msg.created_at ? new Date(msg.created_at) : new Date(),
-                    // Include sources if available
-                    ...(msg.sources && { sources: msg.sources }),
-                }));
+                const chatMessages = messages.map((msg) => {
+                    // Safely convert timestamp to ISO string, handling all edge cases
+                    let timestamp: string;
+                    const created_at = msg.created_at as any;
+                    if (created_at && typeof created_at === 'string' && created_at.trim() !== '') {
+                        // Valid string - try to parse and convert to ISO
+                        const date = new Date(created_at);
+                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                    } else if (created_at && typeof created_at === 'number') {
+                        // Number - convert to ISO
+                        const date = new Date(created_at);
+                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                    } else if (created_at && created_at instanceof Date) {
+                        // Date object - convert to ISO
+                        timestamp = isNaN(created_at.getTime()) ? new Date().toISOString() : created_at.toISOString();
+                    } else {
+                        // null, undefined, object, or invalid - use current time
+                        timestamp = new Date().toISOString();
+                    }
+                    
+                    return {
+                        id: msg.message_id,
+                        role: msg.role as "user" | "assistant",
+                        content: msg.content,
+                        timestamp,
+                        // Include sources if available
+                        ...(msg.sources && { sources: msg.sources }),
+                    };
+                });
                 
                 dispatch(loadChatMessagesForAgent({ 
                     agentId: selectedAgentId, 
@@ -337,11 +358,11 @@ function KnowledgePageContent({
                 content: wsMsg.content,
                 timestamp: wsMsg.timestamp 
                     ? (typeof wsMsg.timestamp === 'string' 
-                        ? new Date(wsMsg.timestamp)
-                        : wsMsg.timestamp instanceof Date
                         ? wsMsg.timestamp
-                        : new Date(wsMsg.timestamp))
-                    : new Date(),
+                        : (wsMsg.timestamp as any) instanceof Date
+                        ? (wsMsg.timestamp as Date).toISOString()
+                        : new Date(wsMsg.timestamp as string | number).toISOString())
+                    : new Date().toISOString(),
                 sources: Array.isArray(wsMsg.metadata?.sources)
                     ? (wsMsg.metadata!.sources as Array<{
                         id: string;
@@ -903,7 +924,7 @@ function KnowledgePageContent({
                                             id: Date.now().toString(),
                                             role: "user" as const,
                                             content: message,
-                                            timestamp: new Date(),
+                                            timestamp: new Date().toISOString(),
                                         };
                                         
                                         if (isAgentBuilder) {
@@ -921,12 +942,22 @@ function KnowledgePageContent({
                                         
                                         try {
                                             // Call backend API to get suggestions
-                                            // Don't pass session_id for agent builder (ephemeral chat)
                                             const { suggestTools } = await import('@/lib/api/agent_factory');
+                                            
+                                            // For agent builder mode, send conversation history from local Redux
+                                            // since messages aren't persisted to database
+                                            const conversationHistory = isAgentBuilder 
+                                                ? agentBuilderMessages.map(m => ({
+                                                    role: m.role,
+                                                    content: m.content,
+                                                  }))
+                                                : undefined;
+                                            
                                             const response = await suggestTools(
                                                 {
                                                     description: message,
                                                     session_id: isAgentBuilder ? undefined : (currentSessionId || undefined),
+                                                    conversation_history: conversationHistory,
                                                 },
                                                 userId || "user-123"
                                             );
@@ -961,7 +992,7 @@ function KnowledgePageContent({
                                                     id: (Date.now() + 1).toString(),
                                                     role: "assistant" as const,
                                                     content: response.message || "I need more information to suggest the right tools for your agent.",
-                                                    timestamp: new Date(),
+                                                    timestamp: new Date().toISOString(),
                                                     needsClarification: true,
                                                     clarificationQuestions: questions,
                                                 };
@@ -1093,7 +1124,7 @@ function KnowledgePageContent({
                                                 id: (Date.now() + 1).toString(),
                                                 role: "assistant" as const,
                                                 content: response.message,
-                                                timestamp: new Date(),
+                                                timestamp: new Date().toISOString(),
                                                 suggestedTools: suggestedToolsList,
                                             };
                                             
@@ -1112,7 +1143,7 @@ function KnowledgePageContent({
                                                 id: (Date.now() + 1).toString(),
                                                 role: "assistant" as const,
                                                 content: "Sorry, I couldn't generate suggestions. Please try again.",
-                                                timestamp: new Date(),
+                                                timestamp: new Date().toISOString(),
                                             };
                                             
                                             // Include error message using appropriate action based on mode
@@ -1315,7 +1346,7 @@ function KnowledgePageContent({
                                                     id: string;
                                                     role: "user" | "assistant";
                                                     content: string;
-                                                    timestamp: Date;
+                                                    timestamp: string; // ISO string format for Redux serialization
                                                     sources?: Array<{
                                                         id: string;
                                                         content_preview: string;
@@ -1389,11 +1420,11 @@ function KnowledgePageContent({
                                                             content: wsMsg.content,
                                                             timestamp: wsMsg.timestamp 
                                                                 ? (typeof wsMsg.timestamp === 'string' 
-                                                                    ? new Date(wsMsg.timestamp)
-                                                                    : wsMsg.timestamp instanceof Date
                                                                     ? wsMsg.timestamp
-                                                                    : new Date(wsMsg.timestamp))
-                                                                : new Date(),
+                                                                    : (wsMsg.timestamp as any) instanceof Date
+                                                                    ? (wsMsg.timestamp as Date).toISOString()
+                                                                    : new Date(wsMsg.timestamp as string | number).toISOString())
+                                                                : new Date().toISOString(),
                                                             sources: Array.isArray(wsMsg.metadata?.sources)
                                                                 ? (wsMsg.metadata!.sources as Array<{
                                                                     id: string;
@@ -1589,15 +1620,31 @@ function KnowledgePageContent({
                                 const formattedMessages = (data.messages || []).map((msg: any) => {
                                     const metadata = msg.metadata || {};
                                     const feedback = metadata.feedback || {};
+                                    
+                                    // Safely convert timestamp to ISO string, handling all edge cases
+                                    let timestamp: string;
+                                    const created_at = msg.created_at as any;
+                                    if (created_at && typeof created_at === 'string' && created_at.trim() !== '') {
+                                        // Valid string - try to parse and convert to ISO
+                                        const date = new Date(created_at);
+                                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                                    } else if (created_at && typeof created_at === 'number') {
+                                        // Number - convert to ISO
+                                        const date = new Date(created_at);
+                                        timestamp = isNaN(date.getTime()) ? new Date().toISOString() : date.toISOString();
+                                    } else if (created_at && created_at instanceof Date) {
+                                        // Date object - convert to ISO
+                                        timestamp = isNaN(created_at.getTime()) ? new Date().toISOString() : created_at.toISOString();
+                                    } else {
+                                        // null, undefined, object, or invalid - use current time
+                                        timestamp = new Date().toISOString();
+                                    }
+                                    
                                     return {
                                         id: msg.id || msg.message_id,
                                         role: msg.role,
                                         content: msg.content,
-                                        timestamp: msg.created_at 
-                                            ? (typeof msg.created_at === 'string' 
-                                                ? msg.created_at 
-                                                : new Date(msg.created_at).toISOString())
-                                            : new Date().toISOString(),
+                                        timestamp,
                                         sources: [],
                                         metadata: metadata,
                                         feedback: feedback

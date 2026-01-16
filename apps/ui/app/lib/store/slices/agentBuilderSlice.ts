@@ -5,7 +5,7 @@ export interface AgentBuilderMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  timestamp: Date;
+  timestamp: string; // ISO string format for Redux serialization
   suggestedTools?: SelectedTool[];
   clarificationQuestions?: string[];
   needsClarification?: boolean;

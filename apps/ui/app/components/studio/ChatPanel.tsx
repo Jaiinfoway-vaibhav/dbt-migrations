@@ -12,7 +12,7 @@ interface Message {
     id: string;
     role: "user" | "assistant";
     content: string;
-    timestamp: Date;
+    timestamp: string; // ISO string format for Redux serialization
     sources?: Array<{
         id: string;
         content_preview: string;
@@ -142,7 +142,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             // Use stable multi-key sorting to prevent message jumping when users chat simultaneously
             .sort((a, b) => {
                 // Primary: Timestamp (chronological order)
-                const timeDiff = a.timestamp.getTime() - b.timestamp.getTime();
+                const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
                 
                 // If timestamps differ significantly (>1ms), use timestamp
                 if (Math.abs(timeDiff) > 1) {

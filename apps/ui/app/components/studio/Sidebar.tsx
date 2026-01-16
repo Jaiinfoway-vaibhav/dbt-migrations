@@ -82,7 +82,7 @@ interface SidebarProps {
         id: string;
         role: "user" | "assistant";
         content: string;
-        timestamp: Date;
+        timestamp: string; // ISO string format for Redux serialization
         suggestedTools?: SelectedTool[];
     }>;
     onSendChatMessage?: (message: string) => void;
