@@ -127,7 +127,8 @@ interface ArchitectureViewProps {
     graphData?: KnowledgeGraphData | null;
     agentId?: string;
     sessionId?: string | null;
-    documentId?: string | null; // NEW: Filter by specific document (recommended)
+    documentId?: string | null; // Filter by specific document
+    documentName?: string | null; // Document name to display in header
 }
 
 const ArchitectureView: React.FC<ArchitectureViewProps> = ({
@@ -139,6 +140,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     agentId,
     sessionId,
     documentId,
+    documentName,
 }) => {
     const { user } = useUser();
     const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['root']));
@@ -392,12 +394,22 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
 
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-gray-50 bg-white/50 backdrop-blur-sm z-20">
-                    <div className="space-y-1">
+                    <div className="space-y-1 flex-1 min-w-0">
                         {!isModal && (
                             <div className="flex items-center gap-2 text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-2">
                                 <span className="cursor-pointer hover:text-gray-900 transition-colors">Studio</span>
                                 <span>&gt;</span>
                                 <span className="text-gray-900">Mindmap</span>
+                            </div>
+                        )}
+                        {/* Document name indicator */}
+                        {documentName && (
+                            <div className="flex items-center gap-2 mb-1">
+                                <div className="px-2 py-1 bg-blue-50 rounded-md">
+                                    <p className="text-xs font-medium text-blue-700 truncate max-w-[250px]" title={documentName}>
+                                        📄 {documentName}
+                                    </p>
+                                </div>
                             </div>
                         )}
                         <h2 className={`${isModal ? 'text-xl' : 'text-sm'} font-semibold text-gray-800 tracking-tight truncate max-w-[300px] lg:max-w-none`}>

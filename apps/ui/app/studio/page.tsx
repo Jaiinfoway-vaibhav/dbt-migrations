@@ -100,6 +100,7 @@ import Header from "@/components/studio/Header";
 import ResizeHandle from "@/components/studio/ResizeHandle";
 import ModalsContainer from "@/components/studio/ModalsContainer";
 import DocumentHistoryPanel from "@/components/studio/DocumentHistoryPanel";
+import UnifiedDocumentsPanel from "@/components/studio/UnifiedDocumentsPanel";
 import MindMapHistoryPanel from "@/components/studio/MindMapHistoryPanel";
 import { useLiveRecording } from "@/lib/useLiveRecording";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
@@ -203,10 +204,12 @@ function KnowledgePageContent({
     // Proactive suggestions state - for background AI monitoring
     const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveSuggestion[]>([]);
 
-    // Selected document ID for mind map generation (from document history)
-    const [selectedDocumentForMindMap, setSelectedDocumentForMindMap] = useState<string | null>(null);
+    // Active document tracking (for mind map and queries)
+    const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
+    const [activeDocumentName, setActiveDocumentName] = useState<string | null>(null);
 
     console.log("[Studio Page] Current selectedStudioAction:", selectedStudioAction);
+    console.log("[Studio Page] Active document:", activeDocumentId, activeDocumentName);
 
     // Use custom hooks for layout management
     const {
@@ -1713,11 +1716,8 @@ function KnowledgePageContent({
                             }}
                             agentFeaturesPendingGeneration={pendingGeneration}
                             sessionId={currentSessionId}
-                            latestDocumentId={
-                                // Priority: Selected document from history > Latest uploaded document
-                                selectedDocumentForMindMap ||
-                                (documents.length > 0 ? documents[documents.length - 1].id : null)
-                            }
+                            latestDocumentId={activeDocumentId}
+                            activeDocumentName={activeDocumentName}
                         />
                     </div>
                 </div>
@@ -1812,23 +1812,22 @@ function KnowledgePageContent({
                 }}
             />
 
-            {/* Document History Panel (slides in from left) */}
+            {/* Unified Documents Panel (slides in from left) */}
             {showDocumentHistory && (
-                <DocumentHistoryPanel
-                    sessionId={currentSessionId || undefined}
+                <UnifiedDocumentsPanel
                     onClose={closeDocumentHistory}
-                    onRefresh={async () => {
-                        // Optionally refresh documents list or mind map
-                        console.log("[Studio] Document history refreshed");
-                    }}
-                    onDocumentSelect={(documentId) => {
-                        console.log("[Studio] Document selected for mind map:", documentId);
-                        // Set the selected document ID for mind map generation
-                        setSelectedDocumentForMindMap(documentId);
-                        // Switch to architecture view to show the mind map
+                    activeDocumentId={activeDocumentId}
+                    onDocumentSelect={(documentId, filename) => {
+                        console.log("[Studio] Document selected:", documentId, filename);
+                        // Set as active document
+                        setActiveDocumentId(documentId);
+                        setActiveDocumentName(filename);
+                        // Switch to mind map view
                         setSelectedStudioAction("mindmap");
-                        // Close the document history panel
-                        closeDocumentHistory();
+                    }}
+                    onUploadClick={() => {
+                        // Open upload modal
+                        dispatch(openModal('showUploadModal'));
                     }}
                 />
             )}
