@@ -398,18 +398,19 @@ export function WebSocketProvider({
         return updated;
       });
 
-      // Send via WebSocket with metadata
+      // Send via WebSocket with metadata AND user_id
       const success = wsSendMessage({
         type: WebSocketMessageType.MESSAGE,
         content,
         session_id: targetId,
+        user_id: currentUserId, // ✅ CRITICAL: Include user_id for MCP integrations
         message_id: messageId, // Include message_id so backend can use it
         metadata: metadata || {}, // Include metadata (agent_id) if provided
       });
 
       return success;
     },
-    [sessionId, wsSendMessage]
+    [sessionId, wsSendMessage, currentUserId] // Added currentUserId to dependencies
   );
 
   // sendResearchMessage now just calls sendMessage for backwards compatibility

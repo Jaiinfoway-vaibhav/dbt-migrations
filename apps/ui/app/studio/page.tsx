@@ -558,27 +558,36 @@ function KnowledgePageContent({
     
     useEffect(() => {
         if (!wsContext?.messages) return;
-        
+
         const currentMessagesLength = wsContext.messages.length;
         // Only process if there are new messages
         if (currentMessagesLength <= lastMessagesLengthRef.current) {
             return;
         }
-        
+
         lastMessagesLengthRef.current = currentMessagesLength;
         const agentKey = selectedAgentId || 'none';
-        
+
         // Get or create processed set for this agent
         if (!processedMessageIdsRef.current.has(agentKey)) {
             processedMessageIdsRef.current.set(agentKey, new Set());
         }
         const processedSet = processedMessageIdsRef.current.get(agentKey)!;
-        
+
         // Process new WebSocket messages and add them to Redux
         wsContext.messages.forEach((wsMsg) => {
             // Skip if already processed for this agent
             if (processedSet.has(wsMsg.id)) return;
-            
+
+            // 🔒 CRITICAL FIX: Validate message belongs to current session
+            // Prevent messages from other sessions appearing in current session
+            const msgSessionId = (wsMsg as any).session_id || wsMsg.metadata?.session_id;
+            if (msgSessionId && currentSessionId && msgSessionId !== currentSessionId) {
+                console.warn(`[Studio] ⚠️ Skipping message from different session: ${msgSessionId} (current: ${currentSessionId})`);
+                processedSet.add(wsMsg.id); // Mark as processed to avoid reprocessing
+                return;
+            }
+
             // Extract agent_id from WebSocket message metadata
             const wsAgentId = wsMsg.metadata?.agent_id || null;
             
