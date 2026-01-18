@@ -48,13 +48,6 @@ interface Source {
 
 type SidebarMode = "sources" | "create-agent" | "agents" | "conversations";
 
-interface Conversation {
-    id: string;
-    title: string | null;
-    created_at: string;
-    updated_at: string;
-    messages?: Array<{ id: string; role: string; content: string; created_at: string }>;
-}
 
 interface SidebarProps {
     isCollapsed: boolean;
@@ -107,7 +100,6 @@ const Sidebar: FC<SidebarProps> = ({
     stats,
     mode = "sources",
     onModeChange,
-    userId,
     onAgentSelect,
     selectedTools = [],
     onToolsChange,
@@ -119,15 +111,11 @@ const Sidebar: FC<SidebarProps> = ({
     isProcessingChat = false,
     selectedSubagents = [],
     onSubagentsChange,
-    onConversationSelect,
     onNewChat,
-    refreshTrigger = 0,
 }) => {
     const [showClearKBConfirm, setShowClearKBConfirm] = useState(false);
     const [isClearingKB, setIsClearingKB] = useState(false);
     const [showModeDropdown, setShowModeDropdown] = useState(false);
-    const [isLoadingConversations, setIsLoadingConversations] = useState(false);
-    const [conversations, setConversations] = useState<Conversation[]>([]);
     const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -145,46 +133,6 @@ const Sidebar: FC<SidebarProps> = ({
         }
     }, [showModeDropdown]);
 
-    // Fetch conversations when in conversations mode
-    useEffect(() => {
-        const fetchConversations = async () => {
-            if (mode !== "conversations" || !userId) return;
-
-            setIsLoadingConversations(true);
-            try {
-                const response = await fetch(`${WEBSOCKET_HTTP_URL}/api/sessions/`, {
-                    headers: { "X-User-Id": userId }
-                });
-
-                if (response.ok) {
-                    const data = await response.json();
-                    const sessionList = data.sessions || (Array.isArray(data) ? data : []);
-                    console.log(`[Sidebar] Loaded ${sessionList.length} conversations`);
-
-                    // Sort by updated_at descending (most recent first)
-                    const sorted = sessionList.map((s: any) => ({
-                        ...s,
-                        id: s.session_id || s.id,
-                        // Ensure we have messages array if expected, or handle missing messages
-                        messages: s.messages || [],
-                    })).sort((a: any, b: any) => {
-                        const aTime = new Date(a.updated_at || a.created_at).getTime();
-                        const bTime = new Date(b.updated_at || b.created_at).getTime();
-                        return bTime - aTime;
-                    });
-                    setConversations(sorted);
-                } else {
-                    console.error(`[Sidebar] Failed to load conversations: ${response.status}`);
-                }
-            } catch (error) {
-                console.error("[Sidebar] Error loading conversations:", error);
-            } finally {
-                setIsLoadingConversations(false);
-            }
-        };
-
-        fetchConversations();
-    }, [mode, userId, refreshTrigger]);
 
     const handleClearKnowledgeBase = async () => {
         if (!onClearKnowledgeBase) return;
@@ -245,7 +193,7 @@ const Sidebar: FC<SidebarProps> = ({
                         <X size={18} />
                     </button>
                     {/* Mode Selector Dropdown */}
-                    <div className="relative flex-1" ref={dropdownRef}>
+                    <div className="relative w-fit" ref={dropdownRef}>
                         <button
                             onClick={() => setShowModeDropdown(!showModeDropdown)}
                             className="flex items-center gap-2 px-3 py-1.5 rounded-lg hover:bg-gray-50 transition-colors group w-full"
@@ -387,18 +335,25 @@ const Sidebar: FC<SidebarProps> = ({
                 {/* Render content based on mode */}
                 {mode === "create-agent" ? (
                     <div className="flex-1 flex overflow-hidden">
-                        {/* Explorer - 35% width */}
-                        <div className="w-[35%] border-r border-gray-200 flex flex-col overflow-hidden">
-                            <AgentBuilderExplorer
-                                selectedTools={selectedTools}
-                                onToolsChange={onToolsChange || (() => { })}
-                                selectedTool={selectedTool}
-                                onToolSelect={onToolSelect}
-                                suggestedTools={suggestedTools}
-                                selectedSubagents={selectedSubagents}
-                                onSubagentsChange={onSubagentsChange}
-                            />
-                        </div>
+                        {/* Explorer - 0% width when no tools, 35% when tools are present */}
+                        {(() => {
+                            const hasTools = (selectedTools && selectedTools.length > 0) || (suggestedTools && suggestedTools.length > 0);
+                            return (
+                                <div className={`transition-all duration-300 ease-in-out flex flex-col overflow-hidden ${
+                                    hasTools ? 'w-[35%] border-r border-gray-200' : 'w-3 opacity-0 border-r-0'
+                                }`}>
+                                    <AgentBuilderExplorer
+                                        selectedTools={selectedTools}
+                                        onToolsChange={onToolsChange || (() => { })}
+                                        selectedTool={selectedTool}
+                                        onToolSelect={onToolSelect}
+                                        suggestedTools={suggestedTools}
+                                        selectedSubagents={selectedSubagents}
+                                        onSubagentsChange={onSubagentsChange}
+                                    />
+                                </div>
+                            );
+                        })()}
                         {/* Chat - 65% width */}
                         <div className="flex-1 flex flex-col overflow-hidden">
                             <AgentBuilderChat

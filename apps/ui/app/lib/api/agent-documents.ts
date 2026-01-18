@@ -23,7 +23,9 @@ export interface AgentDocument {
 export async function uploadAgentDocument(
   file: File,
   agentId: string,
-  documentId?: string
+  documentId?: string,
+  sessionId?: string,
+  userId?: string
 ): Promise<{
   success: boolean;
   document_id: string;
@@ -36,6 +38,12 @@ export async function uploadAgentDocument(
   formData.append("agent_id", agentId);
   if (documentId) {
     formData.append("document_id", documentId);
+  }
+  if (sessionId) {
+    formData.append("session_id", sessionId);
+  }
+  if (userId) {
+    formData.append("user_id", userId);
   }
 
   const response = await fetch(`${RAG_API_URL}/api/rag/upload`, {

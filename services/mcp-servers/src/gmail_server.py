@@ -53,84 +53,84 @@ class MCPResponse(BaseModel):
 TOOLS = [
     {
         "name": "list_messages",
-        "description": "List Gmail messages with optional filters",
+        "description": "List Gmail messages with optional filters. All parameters are OPTIONAL except 'user_id' which is auto-provided by the system. Use 'query' for search filters (e.g., 'is:unread from:example@gmail.com'), 'max_results' to limit count (default: 10), 'label_ids' to filter by labels.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                "query": {"type": "string", "description": "Gmail search query (e.g., 'is:unread from:example@gmail.com')"},
-                "max_results": {"type": "integer", "description": "Maximum number of messages to return", "default": 10},
-                "label_ids": {"type": "array", "items": {"type": "string"}, "description": "Filter by label IDs"},
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
+                "query": {"type": "string", "description": "OPTIONAL: Gmail search query (e.g., 'is:unread from:example@gmail.com')"},
+                "max_results": {"type": "integer", "description": "OPTIONAL: Maximum number of messages to return (default: 10)"},
+                "label_ids": {"type": "array", "items": {"type": "string"}, "description": "OPTIONAL: Filter by label IDs"},
             },
-            "required": ["user_id"],
+            "required": [],
         },
     },
     {
         "name": "get_message",
-        "description": "Get a specific Gmail message by ID",
+        "description": "Get a specific Gmail message by ID. REQUIRED: 'message_id' (the Gmail message ID). OPTIONAL: 'format' ('full', 'metadata', or 'minimal', default: 'full'). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                "message_id": {"type": "string", "description": "The Gmail message ID"},
-                "format": {"type": "string", "enum": ["full", "metadata", "minimal"], "default": "full"},
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
+                "message_id": {"type": "string", "description": "REQUIRED: The Gmail message ID"},
+                "format": {"type": "string", "enum": ["full", "metadata", "minimal"], "default": "full", "description": "OPTIONAL: Message format ('full', 'metadata', or 'minimal', default: 'full')"},
             },
-            "required": ["user_id", "message_id"],
+            "required": ["message_id"],
         },
     },
     {
         "name": "search_emails",
-        "description": "Search emails using Gmail query syntax",
+        "description": "Search emails using Gmail query syntax. REQUIRED: 'query' parameter with Gmail search syntax (e.g., 'after:2026/01/09', 'newer_than:15m', 'is:unread from:sender@example.com'). OPTIONAL: 'max_results' (default: 20). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                "query": {"type": "string", "description": "Gmail search query"},
-                "max_results": {"type": "integer", "default": 20},
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
+                "query": {"type": "string", "description": "REQUIRED: Gmail search query. Examples: 'after:2026/01/09', 'newer_than:15m', 'is:unread', 'from:sender@example.com'"},
+                "max_results": {"type": "integer", "default": 20, "description": "OPTIONAL: Maximum results to return (default: 20)"},
             },
-            "required": ["user_id", "query"],
+            "required": ["query"],
         },
     },
     {
         "name": "send_email",
-        "description": "Send an email via Gmail",
+        "description": "Send an email via Gmail. REQUIRED: 'to' (recipient email address), 'subject' (email subject line), 'body' (email body in plain text or HTML). OPTIONAL: 'cc', 'bcc' (comma-separated email addresses). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                "to": {"type": "string", "description": "Recipient email address"},
-                "subject": {"type": "string", "description": "Email subject"},
-                "body": {"type": "string", "description": "Email body (plain text or HTML)"},
-                "cc": {"type": "string", "description": "CC recipients (comma-separated)"},
-                "bcc": {"type": "string", "description": "BCC recipients (comma-separated)"},
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
+                "to": {"type": "string", "description": "REQUIRED: Recipient email address"},
+                "subject": {"type": "string", "description": "REQUIRED: Email subject line"},
+                "body": {"type": "string", "description": "REQUIRED: Email body (plain text or HTML)"},
+                "cc": {"type": "string", "description": "OPTIONAL: CC recipients (comma-separated email addresses)"},
+                "bcc": {"type": "string", "description": "OPTIONAL: BCC recipients (comma-separated email addresses)"},
             },
-            "required": ["user_id", "to", "subject", "body"],
+            "required": ["to", "subject", "body"],
         },
     },
     {
         "name": "get_labels",
-        "description": "Get all Gmail labels",
+        "description": "Get all Gmail labels. No parameters required - all parameters are automatically handled by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "user_id": {"type": "string", "description": "The user ID for Nango connection"},
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
             },
-            "required": ["user_id"],
+            "required": [],
         },
     },
     {
         "name": "reply_to_email",
-        "description": "Reply to a specific Gmail message",
+        "description": "Reply to a specific Gmail message. REQUIRED: 'message_id' (the Gmail message ID to reply to), 'body' (reply body in plain text or HTML). OPTIONAL: 'cc', 'bcc' (comma-separated email addresses). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                "message_id": {"type": "string", "description": "The Gmail message ID to reply to"},
-                "body": {"type": "string", "description": "Reply body (plain text or HTML)"},
-                "cc": {"type": "string", "description": "CC recipients (comma-separated)"},
-                "bcc": {"type": "string", "description": "BCC recipients (comma-separated)"},
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
+                "message_id": {"type": "string", "description": "REQUIRED: The Gmail message ID to reply to"},
+                "body": {"type": "string", "description": "REQUIRED: Reply body (plain text or HTML)"},
+                "cc": {"type": "string", "description": "OPTIONAL: CC recipients (comma-separated email addresses)"},
+                "bcc": {"type": "string", "description": "OPTIONAL: BCC recipients (comma-separated email addresses)"},
             },
-            "required": ["user_id", "message_id", "body"],
+            "required": ["message_id", "body"],
         },
     },
 ]
@@ -560,6 +560,23 @@ async def handle_mcp(request: MCPRequest) -> MCPResponse:
                 arguments["_connection_id"] = connection_id
                 logger.info(f"   🔐 Added connection_id to arguments: {connection_id}")
 
+            # Fallback: Extract user_id from connection_id if missing from arguments
+            if "user_id" not in arguments and connection_id:
+                try:
+                    # Try to get user_id from connection metadata
+                    credentials = await get_connection_credentials("google-mail", user_id="", connection_id=connection_id)
+                    if credentials:
+                        metadata = credentials.get("metadata", {})
+                        if metadata:
+                            end_user = metadata.get("end_user", {})
+                            if end_user:
+                                extracted_user_id = end_user.get("id")
+                                if extracted_user_id:
+                                    arguments["user_id"] = extracted_user_id
+                                    logger.info(f"   ✅ Extracted user_id from connection_id: {extracted_user_id}")
+                except Exception as e:
+                    logger.warning(f"   ⚠️  Could not extract user_id from connection_id: {e}")
+
             # Clean arguments - remove any invalid keys
             # Sometimes 'kwargs' might be passed as a key if there's confusion
             if isinstance(arguments, dict):
@@ -594,16 +611,40 @@ async def handle_mcp(request: MCPRequest) -> MCPResponse:
                     result={"content": [{"type": "text", "text": json.dumps(result, indent=2)}]},
                 )
             except TypeError as e:
+                error_msg = str(e)
                 logger.error(f"   ❌ TypeError calling handler: {e}")
-                logger.error(f"   📋 Handler signature: {handler.__name__}")
+                
+                # Inspect handler signature to identify missing parameters
                 import inspect
                 sig = inspect.signature(handler)
-                logger.error(f"   📋 Handler parameters: {list(sig.parameters.keys())}")
-                logger.error(f"   📋 Arguments passed: {list(arguments.keys())}")
-                logger.error(f"   📋 Arguments values: {arguments}")
+                required_params = [
+                    p.name for p in sig.parameters.values()
+                    if p.default == inspect.Parameter.empty and p.name not in ["_connection_id", "_meta"]
+                ]
+                provided_params = list(arguments.keys())
+                missing_params = [p for p in required_params if p not in provided_params]
+                
+                if missing_params:
+                    error_msg = (
+                        f"Missing required parameter(s): {', '.join(missing_params)}. "
+                        f"Provided parameters: {', '.join(provided_params) if provided_params else 'none'}. "
+                        f"Please check the tool schema for required parameters."
+                    )
+                
+                logger.error(f"   📋 Handler: {handler.__name__}")
+                logger.error(f"   📋 Required parameters: {required_params}")
+                logger.error(f"   📋 Provided parameters: {provided_params}")
+                logger.error(f"   📋 Missing parameters: {missing_params}")
+                
+                # Trim error message to 5000 characters for MLflow compatibility
+                full_error_message = f"Invalid arguments: {error_msg}"
+                max_error_length = 5000
+                if len(full_error_message) > max_error_length:
+                    full_error_message = full_error_message[:max_error_length - 50] + f"\n... [TRUNCATED: original length was {len(f'Invalid arguments: {error_msg}')} chars, trimmed to {max_error_length}]"
+                
                 return MCPResponse(
                     id=request.id,
-                    error={"code": -32602, "message": f"Invalid arguments: {str(e)}"},
+                    error={"code": -32602, "message": full_error_message},
                 )
 
         else:
@@ -614,9 +655,14 @@ async def handle_mcp(request: MCPRequest) -> MCPResponse:
 
     except Exception as e:
         logger.exception("MCP request error")
+        # Trim error message to 5000 characters for MLflow compatibility
+        error_message = str(e)
+        max_error_length = 5000
+        if len(error_message) > max_error_length:
+            error_message = error_message[:max_error_length - 50] + f"\n... [TRUNCATED: original length was {len(str(e))} chars, trimmed to {max_error_length}]"
         return MCPResponse(
             id=request.id,
-            error={"code": -32603, "message": str(e)},
+            error={"code": -32603, "message": error_message},
         )
 
 

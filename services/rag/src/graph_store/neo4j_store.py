@@ -469,18 +469,32 @@ class Neo4jStore:
 
         # Query all entities and their relationships
         # Priority: document_id > session_id > global
+        # CRITICAL: When document_id is provided, also check session_id if available to ensure session isolation
         if document_id:
             # RECOMMENDED: Filter by specific document for accurate mind map
-            query = """
-            MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {document_id: $document_id, source: 'rag'})
-            WITH collect(DISTINCT e) as entities
-            UNWIND entities as e
-            OPTIONAL MATCH (e)-[r:RELATED_TO]-(other:Entity)
-            WHERE other IN entities
-            RETURN DISTINCT e, r, other
-            LIMIT $limit
-            """
-            params = {"document_id": document_id, "limit": limit}
+            # Also filter by session_id if provided to ensure document belongs to the session
+            if session_id:
+                query = """
+                MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {document_id: $document_id, session_id: $session_id, source: 'rag'})
+                WITH collect(DISTINCT e) as entities
+                UNWIND entities as e
+                OPTIONAL MATCH (e)-[r:RELATED_TO]-(other:Entity)
+                WHERE other IN entities
+                RETURN DISTINCT e, r, other
+                LIMIT $limit
+                """
+                params = {"document_id": document_id, "session_id": session_id, "limit": limit}
+            else:
+                query = """
+                MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {document_id: $document_id, source: 'rag'})
+                WITH collect(DISTINCT e) as entities
+                UNWIND entities as e
+                OPTIONAL MATCH (e)-[r:RELATED_TO]-(other:Entity)
+                WHERE other IN entities
+                RETURN DISTINCT e, r, other
+                LIMIT $limit
+                """
+                params = {"document_id": document_id, "limit": limit}
         elif session_id:
             # Fallback: Filter by session (may include multiple documents)
             query = """

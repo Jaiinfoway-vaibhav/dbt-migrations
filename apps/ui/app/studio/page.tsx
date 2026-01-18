@@ -36,6 +36,7 @@ import {
   selectActiveSessionGlobalChat,
   selectShareToken,
   selectIsSharedSession,
+  selectAllAgentMessages,
 } from "@/lib/store/selectors/studioSelectors";
 import {
   setMobileSidebar,
@@ -77,6 +78,7 @@ import {
   addChatMessageForAgent,
   setChatMessagesForAgent,
   loadChatMessagesForAgent,
+  clearChatMessagesForAgent,
   setIsProcessingChat,
   setSuggestedAgentConfig,
   setSuggestedTools,
@@ -241,6 +243,9 @@ function KnowledgePageContent({
     const selectedTool = useAppSelector(selectSelectedTool);
     const selectedSubagents = useAppSelector(selectSelectedSubagents);
     const chatMessages = useAppSelector(selectChatMessages);
+    const gchat = useAppSelector(selectActiveSessionGlobalChat)
+    const AgentMessages = useAppSelector(selectAllAgentMessages);
+    const chatMessagesByAgent = useAppSelector((state) => state.studioAgents.chatMessagesByAgent);
     const isProcessingChat = useAppSelector(selectIsProcessingChat);
     const agentBuilderMessages = useAppSelector(selectAgentBuilderMessages);
     const isProcessingAgentBuilder = useAppSelector(selectAgentBuilderIsProcessing);
@@ -280,7 +285,6 @@ function KnowledgePageContent({
     // Session switching and new chat handlers
     const globalChats = useAppSelector((state) => state.studioSession.globalChats);
     const shareToken = useAppSelector(selectShareToken);
-    const isSharedSession = useAppSelector(selectIsSharedSession);
     
     // Check for shareToken in URL and load public session
     useEffect(() => {
@@ -306,6 +310,8 @@ function KnowledgePageContent({
                     dispatch(setUserConversationRole(session.user_role || "viewer"));
                     
                     // Load all messages for the shared session (from all users)
+                    // Note: getPublicSession returns all messages from /api/sessions/{session_id}?include_messages=true
+                    // which only returns global chat messages (agent_id IS NULL). Agent messages need to be loaded separately.
                     if (session.messages && session.messages.length > 0) {
                         const reduxMessages = session.messages.map(msg => ({
                             id: msg.message_id,
@@ -324,7 +330,7 @@ function KnowledgePageContent({
                             },
                         }));
                         dispatch(setGlobalChatMessages({ sessionId: session.session_id, messages: reduxMessages }));
-                        console.log(`[Studio] ✅ Loaded ${reduxMessages.length} messages for shared session`);
+                        console.log(`[Studio] ✅ Loaded ${reduxMessages.length} global chat messages for shared session`);
                     } else {
                         dispatch(setGlobalChatMessages({ sessionId: session.session_id, messages: [] }));
                     }
@@ -353,8 +359,14 @@ function KnowledgePageContent({
     const handleSessionSwitch = async (sessionId: string) => {
         console.log(`[Studio] Switching to session: ${sessionId}`);
         
+        // Clean up any "none" entries in chatMessagesByAgent (should not exist)
+        dispatch(clearChatMessagesForAgent('none'));
+        
         // Check Redux store first
         const existingMessages = globalChats[sessionId];
+
+        // clear ws messages
+        wsContext?.clearMessages();
         
         if (existingMessages && existingMessages.length > 0) {
             // Load from Redux cache
@@ -373,8 +385,9 @@ function KnowledgePageContent({
             dispatch(setSelectedAgentId(null)); // Reset to global chat
             
             try {
+                // getGlobalChatMessages() only returns global chat messages (agent_id IS NULL)
+                // Agent-specific messages are loaded separately when an agent is selected
                 const messages = await getGlobalChatMessages(sessionId, 100);
-                // Convert API messages to Redux format
                 const reduxMessages = messages.map(msg => ({
                     id: msg.message_id,
                     role: msg.role as "user" | "assistant",
@@ -392,9 +405,9 @@ function KnowledgePageContent({
                     },
                 }));
                 
-                // Store in Redux
+                // Store global chat messages
                 dispatch(setGlobalChatMessages({ sessionId, messages: reduxMessages }));
-                console.log(`[Studio] ✅ Loaded and cached ${reduxMessages.length} messages for session ${sessionId}`);
+                console.log(`[Studio] ✅ Loaded and cached ${reduxMessages.length} global chat messages for session ${sessionId}`);
                 
                 // Reconnect WebSocket and update URL
                 onSessionChange(sessionId);
@@ -407,7 +420,7 @@ function KnowledgePageContent({
             }
         }
     };
-
+    console.log({chatMessages, currentSessionId, activeSessionId, gchat, AgentMessages, wChat: wsContext?.messages})
     // Handle new chat creation
     const handleNewChat = async () => {
         console.log(`[Studio] 🆕 Creating new chat session`);
@@ -436,6 +449,7 @@ function KnowledgePageContent({
             dispatch(setCurrentSessionId(newSessionId));
             dispatch(setSelectedAgentId(null)); // Reset to global chat
             dispatch(setGlobalChatMessages({ sessionId: newSessionId, messages: [] })); // Empty array for new session
+            dispatch(clearChatMessagesForAgent('none')); // Clean up any "none" entries (should not exist)
             dispatch(clearDocuments()); // Clear documents from UI for new session
 
             console.log(`[Studio] ✅ Redux actions dispatched`);
@@ -551,16 +565,10 @@ function KnowledgePageContent({
     }, [selectedAgentId, currentSessionId, dispatch]);
 
     // Sync WebSocket messages to Redux in real-time
-    // Use a ref to track processed message IDs per agent to avoid reprocessing
-    const processedMessageIdsRef = useRef<Map<string, Set<string>>>(new Map()); // Map<agentKey, Set<messageIds>>
+    // Use a ref to track processed message IDs globally to avoid reprocessing
+    // Since we route messages based on their agent_id (not selected agent), we track globally
+    const processedMessageIdsRef = useRef<Set<string>>(new Set());
     const lastMessagesLengthRef = useRef<number>(0);
-    
-    // Reset processed messages when agent changes
-    useEffect(() => {
-        const agentKey = selectedAgentId || 'none';
-        // Clear processed messages for the previous agent (but keep others for when switching back)
-        // Actually, we'll track per agent, so no need to clear
-    }, [selectedAgentId]);
     
     useEffect(() => {
         if (!wsContext?.messages) return;
@@ -572,17 +580,12 @@ function KnowledgePageContent({
         }
 
         lastMessagesLengthRef.current = currentMessagesLength;
-        const agentKey = selectedAgentId || 'none';
-
-        // Get or create processed set for this agent
-        if (!processedMessageIdsRef.current.has(agentKey)) {
-            processedMessageIdsRef.current.set(agentKey, new Set());
-        }
-        const processedSet = processedMessageIdsRef.current.get(agentKey)!;
+        const processedSet = processedMessageIdsRef.current;
 
         // Process new WebSocket messages and add them to Redux
+        // Route messages based on their agent_id, not the currently selected agent
         wsContext.messages.forEach((wsMsg) => {
-            // Skip if already processed for this agent
+            // Skip if already processed (track globally, not per agent)
             if (processedSet.has(wsMsg.id)) return;
 
             // 🔒 CRITICAL FIX: Validate message belongs to current session
@@ -596,30 +599,15 @@ function KnowledgePageContent({
 
             // Extract agent_id from WebSocket message metadata
             const wsAgentId = wsMsg.metadata?.agent_id || null;
-            
-            // Determine if this message should be added to Redux
-            let shouldAdd = false;
-            
-            if (agentKey === 'none') {
-                // No agent selected - add messages from default chat agent or no agent
-                shouldAdd = !wsAgentId || wsAgentId === 'chat-agent' || wsAgentId === 'none';
-            } else {
-                // Agent selected - only add messages for that agent
-                shouldAdd = wsAgentId === agentKey;
-            }
-            
-            if (!shouldAdd) {
-                processedSet.add(wsMsg.id); // Mark as processed even if skipped
-                return;
-            }
-            
-            // Check if message already exists in Redux (use current selector value)
-            const currentReduxMessages = chatMessages;
-            const existingMsgIndex = currentReduxMessages.findIndex(msg => msg.id === wsMsg.id);
+            console.log(`[Studio] 📨 Processing WebSocket message:`, {
+                id: wsMsg.id,
+                role: wsMsg.role,
+                agent_id: wsAgentId,
+                session_id: msgSessionId,
+                content_preview: wsMsg.content?.substring(0, 50)
+            });
             
             // Convert WebSocket message to ChatMessage format
-            // Note: ChatMessage type in Redux doesn't support metadata, but we'll store it anyway
-            // The merged messages in the UI will have the full structure with metadata
             const chatMessage: any = {
                 id: wsMsg.id,
                 role: (wsMsg.role === "system" ? "assistant" : (wsMsg.role === "user" || wsMsg.role === "assistant" ? wsMsg.role : "assistant")) as "user" | "assistant",
@@ -640,12 +628,43 @@ function KnowledgePageContent({
                     }>)
                     : [],
                 // Include metadata (especially suggested_followups) for display
-                // This will be preserved when messages are merged in the UI
                 metadata: wsMsg.metadata || {},
             };
             
-            if (agentKey === 'none' && activeSessionId) {
-                // Global chat: Add to global chat Redux slice for active session
+            // Route message based on agent_id from metadata (agent name, not UUID)
+            // Messages are stored in Redux using agent name as key for now
+            if (wsAgentId && typeof wsAgentId === 'string' && wsAgentId !== 'none' && wsAgentId !== 'chat-agent' && activeSessionId) {
+                // Agent-specific message: Add to agent-specific Redux slice using agent name as key
+                const agentMessages = chatMessagesByAgent[wsAgentId] || [];
+                const existingMsgIndex = agentMessages.findIndex((msg: any) => msg.id === wsMsg.id);
+                
+                if (existingMsgIndex >= 0) {
+                    // Message exists - update it with WebSocket metadata (for real-time updates like followups)
+                    const updatedMessages = [...agentMessages];
+                    updatedMessages[existingMsgIndex] = {
+                        ...updatedMessages[existingMsgIndex],
+                        ...chatMessage,
+                        // Merge metadata, with WebSocket metadata taking precedence
+                        metadata: {
+                            ...(updatedMessages[existingMsgIndex].metadata || {}),
+                            ...(wsMsg.metadata || {}),
+                        },
+                    };
+                    dispatch(setChatMessagesForAgent({ 
+                        agentId: wsAgentId, 
+                        messages: updatedMessages 
+                    }));
+                    console.log(`[Studio] ✅ Updated existing message in Redux for agent ${wsAgentId} (from metadata)`);
+                } else {
+                    // New message - add it
+                    dispatch(addChatMessageForAgent({ 
+                        agentId: wsAgentId, 
+                        message: chatMessage 
+                    }));
+                    console.log(`[Studio] ✅ Added new WebSocket message to Redux for agent ${wsAgentId} (from metadata): ${wsMsg.content.substring(0, 50)}...`);
+                }
+            } else if (activeSessionId) {
+                // Global chat message (no agent_id or default chat agent): Add to global chat Redux slice
                 const currentGlobalMessages = globalChats[activeSessionId] || [];
                 const globalMsgIndex = currentGlobalMessages.findIndex(msg => msg.id === wsMsg.id);
                 
@@ -665,41 +684,14 @@ function KnowledgePageContent({
                 } else {
                     // New message - add to global chat
                     dispatch(addGlobalChatMessage({ sessionId: activeSessionId, message: chatMessage }));
-                    console.log(`[Studio] ✅ Added new WebSocket message to global chat Redux for session ${activeSessionId}`);
-                }
-            } else if (selectedAgentId) {
-                // Agent-specific chat: Add to agent-specific Redux slice
-                if (existingMsgIndex >= 0) {
-                    // Message exists - update it with WebSocket metadata (for real-time updates like followups)
-                    const updatedMessages = [...currentReduxMessages];
-                    updatedMessages[existingMsgIndex] = {
-                        ...updatedMessages[existingMsgIndex],
-                        ...chatMessage,
-                        // Merge metadata, with WebSocket metadata taking precedence
-                        metadata: {
-                            ...(updatedMessages[existingMsgIndex].metadata || {}),
-                            ...(wsMsg.metadata || {}),
-                        },
-                    };
-                    dispatch(setChatMessagesForAgent({ 
-                        agentId: selectedAgentId, 
-                        messages: updatedMessages 
-                    }));
-                    console.log(`[Studio] ✅ Updated existing message in Redux with WebSocket metadata (followups, etc.) for agent ${agentKey}`);
-                } else {
-                    // New message - add it
-                    dispatch(addChatMessageForAgent({ 
-                        agentId: selectedAgentId, 
-                        message: chatMessage 
-                    }));
-                    console.log(`[Studio] ✅ Added new WebSocket message to Redux for agent ${agentKey}: ${wsMsg.content.substring(0, 50)}...`);
+                    console.log(`[Studio] ✅ Added new WebSocket message to global chat Redux for session ${activeSessionId} (role: ${wsMsg.role})`);
                 }
             }
             
-            // Mark as processed for this agent
+            // Mark as processed (globally, not per agent)
             processedSet.add(wsMsg.id);
         });
-    }, [wsContext?.messages?.length, selectedAgentId, chatMessages, dispatch, activeSessionId, globalChats]); // Include activeSessionId and globalChats for global chat updates
+    }, [wsContext?.messages?.length, selectedAgentId, chatMessages, dispatch, activeSessionId, globalChats, chatMessagesByAgent]); // Include activeSessionId, globalChats, and chatMessagesByAgent for routing
     const suggestedTools = useAppSelector(selectSuggestedTools);
     const conversationMessages = useAppSelector(selectConversationMessages);
     const activeSessionGlobalChat = useAppSelector(selectActiveSessionGlobalChat);
@@ -1218,10 +1210,12 @@ function KnowledgePageContent({
                                             dispatch(setAgentBuilderIsProcessing(true));
                                         } else {
                                             // Use global chat slice for other modes (persistent, saved to DB)
-                                            dispatch(addChatMessageForAgent({ 
-                                                agentId: null,
-                                                message: userMessage 
-                                            }));
+                                            if (activeSessionId) {
+                                                dispatch(addGlobalChatMessage({ 
+                                                    sessionId: activeSessionId,
+                                                    message: userMessage 
+                                                }));
+                                            }
                                             dispatch(setIsProcessingChat(true));
                                         }
                                         
@@ -1287,10 +1281,12 @@ function KnowledgePageContent({
                                                     dispatch(addAgentBuilderMessage(clarificationMessage));
                                                     dispatch(setAgentBuilderIsProcessing(false));
                                                 } else {
-                                                    dispatch(addChatMessageForAgent({ 
-                                                        agentId: null, 
-                                                        message: clarificationMessage
-                                                    }));
+                                                    if (activeSessionId) {
+                                                        dispatch(addGlobalChatMessage({ 
+                                                            sessionId: activeSessionId,
+                                                            message: clarificationMessage
+                                                        }));
+                                                    }
                                                     dispatch(setIsProcessingChat(false));
                                                 }
                                                 return; // Exit early, don't process tools
@@ -1417,10 +1413,12 @@ function KnowledgePageContent({
                                             if (isAgentBuilder) {
                                                 dispatch(addAgentBuilderMessage(assistantMessage));
                                             } else {
-                                                dispatch(addChatMessageForAgent({ 
-                                                    agentId: null, 
-                                                    message: assistantMessage
-                                                }));
+                                                if (activeSessionId) {
+                                                    dispatch(addGlobalChatMessage({ 
+                                                        sessionId: activeSessionId,
+                                                        message: assistantMessage
+                                                    }));
+                                                }
                                             }
                                         } catch (error) {
                                             console.error("Failed to get suggestions:", error);
@@ -1435,10 +1433,12 @@ function KnowledgePageContent({
                                             if (isAgentBuilder) {
                                                 dispatch(addAgentBuilderMessage(errorMessage));
                                             } else {
-                                                dispatch(addChatMessageForAgent({ 
-                                                    agentId: null, 
-                                                    message: errorMessage
-                                                }));
+                                                if (activeSessionId) {
+                                                    dispatch(addGlobalChatMessage({ 
+                                                        sessionId: activeSessionId,
+                                                        message: errorMessage
+                                                    }));
+                                                }
                                             }
                                         } finally {
                                             if (isAgentBuilder) {
@@ -1757,6 +1757,8 @@ function KnowledgePageContent({
                             });
                             if (res.ok) {
                                 const data = await res.json();
+                                // /api/sessions/{session_id}?include_messages=true only returns global chat messages
+                                // Agent-specific messages are loaded separately when agents are selected
                                 const formattedMessages = (data.messages || []).map((msg: any) => {
                                     const metadata = msg.metadata || {};
                                     const feedback = metadata.feedback || {};
@@ -1790,7 +1792,10 @@ function KnowledgePageContent({
                                         feedback: feedback
                                     };
                                 });
-                                dispatch(setConversationMessages(formattedMessages));
+                                
+                                // Store global chat messages
+                                dispatch(setGlobalChatMessages({ sessionId: currentSessionId, messages: formattedMessages }));
+                                console.log(`[Studio] ✅ Reloaded ${formattedMessages.length} global chat messages`);
                             }
                         } catch (error) {
                             console.error("[Studio] Failed to reload session:", error);
@@ -1815,6 +1820,7 @@ function KnowledgePageContent({
             {/* Unified Documents Panel (slides in from left) */}
             {showDocumentHistory && (
                 <UnifiedDocumentsPanel
+                    isOpen={showDocumentHistory}
                     onClose={closeDocumentHistory}
                     activeDocumentId={activeDocumentId}
                     onDocumentSelect={(documentId, filename) => {
@@ -1829,6 +1835,8 @@ function KnowledgePageContent({
                         // Open upload modal
                         dispatch(openModal('showUploadModal'));
                     }}
+                    sessionId={currentSessionId}
+                    agentId={selectedAgentId}
                 />
             )}
 

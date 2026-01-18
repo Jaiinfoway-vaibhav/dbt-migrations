@@ -7,6 +7,7 @@
 # - RabbitMQ 4.0
 # - Ray (distributed computing)
 # - Phoenix (observability & tracing)
+# - Ollama (Local LLM for compliance checking)
 #
 # Usage:
 #   Start infrastructure:  docker-compose up -d
@@ -164,6 +165,54 @@ services:
       - intellibooks-network
 
   # ============================================
+  # Ollama - Local LLM for Compliance Checking
+  # ============================================
+  # Ollama provides a lightweight local LLM for context-aware compliance checking.
+  # This replaces heuristic regex-based checking with AI-powered policy violation
+  # detection that understands context and nuance.
+  #
+  # Benefits:
+  # - Context-aware: Understands intent and context, not just keywords
+  # - Natural language policies: Users can write policies in plain English
+  # - Better accuracy: Fewer false positives/negatives than regex
+  # - Privacy: All processing happens locally (no data sent to cloud)
+  # - Cost-free: No API costs for compliance checking
+  #
+  # After starting, pull the model:
+  #   docker exec intellibooks-ollama ollama pull llama3.2:1b-instruct
+  #
+  # To use OpenAI instead, set COMPLIANCE_PROVIDER=openai in .env
+  ollama:
+    image: ollama/ollama:latest
+    container_name: intellibooks-ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_KEEP_ALIVE=24h
+      - OLLAMA_NUM_PARALLEL=4
+      - OLLAMA_MAX_LOADED_MODELS=2
+    volumes:
+      - ollama_data:/root/.ollama  # Persist models and configuration
+    ports:
+      - "11434:11434"  # Ollama API endpoint
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:11434/api/tags" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    networks:
+      - intellibooks-network
+    restart: unless-stopped
+    # GPU support (optional - uncomment if you have NVIDIA GPU)
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # ============================================
   # Development Tools (profile: tools)
   # ============================================
 
@@ -210,6 +259,8 @@ volumes:
     name: intellibooks-phoenix-data
   mlflow_artifacts:
     name: intellibooks-mlflow-artifacts
+  ollama_data:
+    name: intellibooks-ollama-data  # Stores downloaded models (~1-2GB per model)
 
 networks:
   intellibooks-network:

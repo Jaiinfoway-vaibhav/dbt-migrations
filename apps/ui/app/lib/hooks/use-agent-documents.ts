@@ -32,8 +32,20 @@ export function useUploadAgentDocument() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ file, agentId, documentId }: { file: File; agentId: string; documentId?: string }) =>
-      uploadAgentDocument(file, agentId, documentId),
+    mutationFn: ({ 
+      file, 
+      agentId, 
+      documentId, 
+      sessionId, 
+      userId 
+    }: { 
+      file: File; 
+      agentId: string; 
+      documentId?: string;
+      sessionId?: string;
+      userId?: string;
+    }) =>
+      uploadAgentDocument(file, agentId, documentId, sessionId, userId),
     onSuccess: (_, variables) => {
       // Invalidate and refetch agent documents
       queryClient.invalidateQueries({ queryKey: ["agent-documents", variables.agentId] });

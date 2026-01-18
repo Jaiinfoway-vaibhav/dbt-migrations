@@ -515,19 +515,6 @@ export function ActionPanel({
   onDeleteSource,
   onClearAll,
   onClearKnowledgeBase,
-  stats,
-  selectedTools = [],
-  onToolsChange,
-  selectedTool,
-  onToolSelect,
-  suggestedTools = [],
-  selectedSubagents = [],
-  onSubagentsChange,
-  onAgentCreated,
-  selectedAgentId = null,
-  onAgentSelect,
-  onAgentEdit,
-  onAgentDelete,
   onOpenInChat,
   className = "",
 }: ActionPanelProps) {
@@ -544,8 +531,8 @@ export function ActionPanel({
           <InlineDocumentHistory
             userId={userId}
             onUploadClick={onUploadClick}
-            activeDocumentId={activeDocumentId}
-            onDocumentSelect={onDocumentSelect}
+            // activeDocumentId={activeDocumentId}
+            // onDocumentSelect={onDocumentSelect}
           />
         );
 

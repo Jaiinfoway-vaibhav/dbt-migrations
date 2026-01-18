@@ -28,6 +28,7 @@ interface WebSocketContextValue {
   processingStatus: ProcessingStatus | null;
   // Add a message to the chat programmatically (e.g., for summaries after upload)
   addMessage: (message: Message) => void;
+  clearMessages: VoidFunction
 }
 
 const WebSocketContext = createContext<WebSocketContextValue | undefined>(undefined);
@@ -110,8 +111,8 @@ export function WebSocketProvider({
         });
       }
 
-      // After 60 seconds, show timeout error
-      if (elapsed > 60000) {
+      // After 5minutes, show timeout error
+      if (elapsed > 60000 * 5) {
         setProcessingStatus(null);
         setProcessingStartTime(null);
         setMessages((prev) => [
@@ -511,6 +512,10 @@ export function WebSocketProvider({
     }
   }, [currentUserId]);
 
+  const clearMessages = useCallback(() => {
+    setMessages([]);
+  }, []);
+
   const value: WebSocketContextValue = {
     status,
     error,
@@ -522,7 +527,10 @@ export function WebSocketProvider({
     setSessionId,
     processingStatus,
     addMessage,
+    clearMessages,
   };
+
+
 
   return (
     <WebSocketContext.Provider value={value}>

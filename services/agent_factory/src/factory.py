@@ -237,12 +237,52 @@ Remember: Justifications should read like a natural explanation of your reasonin
                 
                 # Add compliance middleware if enabled in policy config
                 if policy_config and policy_config.get("enable_compliance", False):
+                    # Get compliance LLM settings from config
+                    try:
+                        from services.agents.src.config import get_settings
+                        settings = get_settings()
+                        use_llm = settings.compliance_use_llm
+                        provider = settings.compliance_provider
+                        llm_model = settings.compliance_llm_model
+                        ollama_url = settings.compliance_ollama_url
+                        openai_key = settings.openai_api_key
+                        openai_model = settings.compliance_openai_model
+                        cache_enabled = settings.compliance_cache_enabled
+                        timeout = settings.compliance_timeout_seconds
+                        fallback_regex = settings.compliance_fallback_to_regex
+                    except Exception as e:
+                        logger.warning(f"Failed to load compliance settings: {e}, using defaults")
+                        use_llm = True
+                        provider = "ollama"
+                        llm_model = "llama3.2:1b-instruct"
+                        ollama_url = "http://localhost:11434"
+                        openai_key = ""
+                        openai_model = "gpt-4o-mini"
+                        cache_enabled = True
+                        timeout = 5.0
+                        fallback_regex = True
+                    
                     compliance = ComplianceMiddleware(
                         strict_mode=policy_config.get("strict_mode", False),
                         log_violations=policy_config.get("log_violations", True),
+                        custom_policies=policy_config.get("custom_policies", []),
+                        enable_audit_logging=policy_config.get("enable_audit_logging", False),
+                        use_llm_checker=use_llm,
+                        compliance_provider=provider,
+                        llm_model_name=llm_model,
+                        ollama_base_url=ollama_url,
+                        openai_api_key=openai_key if provider == "openai" else None,
+                        openai_model=openai_model,
+                        compliance_cache_enabled=cache_enabled,
+                        compliance_timeout_seconds=timeout,
+                        fallback_to_regex=fallback_regex,
                     )
                     middleware.append(compliance)
-                    logger.info(f"Compliance middleware enabled for agent {agent_id} (strict_mode={policy_config.get('strict_mode', False)})")
+                    logger.info(
+                        f"Compliance middleware enabled for agent {agent_id} "
+                        f"(strict_mode={policy_config.get('strict_mode', False)}, "
+                        f"llm_checker={use_llm})"
+                    )
                 # Note: If compliance is disabled, we don't add compliance middleware
                 # Guardrails middleware is always added for basic safety
             except Exception as e:

@@ -693,11 +693,14 @@ async def process_with_mcp_agent(message: ChatMessage) -> ChatResponse:
 
     # Create ResearchAgent with user_id for MCP integrations
     # Note: ResearchAgent will automatically restrict to MCP tools via mcp_only flag
-    logger.info(f"🔌 Using MCP Agent (ONLY integration tools, NO document search)")
+    import json
+    # {"type":"message","content":"Discuss what these sources say about Oauth, in the larger context of MCP-Complete-Guide.","session_id":"session-1768657808339-8c59deec","user_id":"user_37HwvNM0NAkza0T2RzJcPmX2Roy","message_id":"user-1768711211894-0.3431196729533642","metadata":{"document_id":"doc-1768659102948"}}
+    logger.info(f"🔌 Using MCP Agent (ONLY integration tools, NO document search)  {json.dumps(message)}")
     research_agent = ResearchAgent(
         session_id=message.session_id,
         user_id=message.user_id if hasattr(message, 'user_id') else None,
-        enable_memory=True
+        enable_memory=True,
+        document_id=message.metadata.get("document_id") if message.metadata else None
     )
 
     # Add timeout to prevent hanging
@@ -775,7 +778,9 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
     research_agent = ResearchAgent(
         session_id=message.session_id,
         user_id=message.user_id if hasattr(message, 'user_id') else None,
-        enable_memory=True
+        enable_memory=True,
+        document_id=message.metadata.get("document_id") if message.metadata else None,
+        agent_id=message.metadata.get("agent_id") if message.metadata else None
     )
 
     # Extract document_id from metadata if available for document-specific filtering
@@ -857,7 +862,7 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
             "sources": sources,
             "sources_count": len(sources),
             "confidence": confidence,
-            "agent_id": agent_result.metadata.get("agent_id", "research-agent") if agent_result.metadata else "research-agent",
+            "agent_id": agent_result.metadata.get("agent_id", message.metadata.get("agent_id")) if agent_result.metadata else message.metadata.get("agent_id"),
             "fast_path": False,  # Indicates this used live MCP calls
         }
         
@@ -891,8 +896,6 @@ async def process_smart_message(
     - Knowledge base search (RAG)
     - Hybrid approach
     """
-    logger.info(f"Processing smart message for session {message.session_id}")
-
     # Detect intent (now async - uses LLM if available, falls back to regex)
     intent, confidence = await detect_intent(message.content)
     logger.info(f"Detected intent: {intent.value} (confidence: {confidence:.2f})")
@@ -1062,7 +1065,7 @@ async def handle_smart_message(
         message_data["session_id"] = session_id
         if "type" not in message_data:
             message_data["type"] = "message"
-
+        logger.info(f"🔍 Message data: {str(message_data)}")
         chat_message = ChatMessage(**message_data)
 
         # Check if a specific agent is requested - if so, route to chat_handler

@@ -4,7 +4,7 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel
 import logging
 
-from ..vector_store import ChromaVectorStore, SearchResult
+from ..vector_store import VectorStore, SearchResult
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +22,9 @@ class SemanticRetriever:
 
     def __init__(
         self,
-        vector_store: ChromaVectorStore,
+        vector_store: VectorStore,
         default_top_k: int = 5,
-        min_score_threshold: float = 0.05,  # Lowered from 0.5 - ChromaDB returns lower scores
+        min_score_threshold: float = 0.3,  # pgvector returns cosine similarity (0-1), higher is better
     ):
         self.vector_store = vector_store
         self.default_top_k = default_top_k

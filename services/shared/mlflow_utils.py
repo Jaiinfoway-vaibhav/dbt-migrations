@@ -363,16 +363,33 @@ def log_agent_execution_metrics(
                     except Exception:
                         pass
 
+        # Helper function to trim error strings to 5000 chars
+        def trim_error_for_description(error_data: Any, max_length: int = 5000) -> Any:
+            """Recursively trim error strings in error_info dict to max_length chars."""
+            if isinstance(error_data, str):
+                if len(error_data) > max_length:
+                    return error_data[:max_length - 50] + f"\n... [TRUNCATED: original length was {len(error_data)} chars, trimmed to {max_length}]"
+                return error_data
+            elif isinstance(error_data, dict):
+                return {k: trim_error_for_description(v, max_length) for k, v in error_data.items()}
+            elif isinstance(error_data, list):
+                return [trim_error_for_description(item, max_length) for item in error_data]
+            return error_data
+        
+        # Trim error_info if present before adding to description
+        trimmed_error_info = None
+        if error_info:
+            trimmed_error_info = trim_error_for_description(error_info, max_length=5000)
+        
         description_payload = {
             "type": "agent_execution",
             "agent_id": agent_id,
             "session_id": session_id,
             "user_input": str(user_input) if user_input else None,
-            "error_info": error_info,
+            "error_info": trimmed_error_info,
             "tool_calls_count": len(tool_calls) if tool_calls else 0,
             "tool_names": tool_call_names,
         }
-        description_json = json.dumps(description_payload, indent=2, default=str, ensure_ascii=True)
         
         # Helper function to safely set MLflow note tag with 5000 char limit
         def safe_set_note_tag(tag_value: str):
