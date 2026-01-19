@@ -6,6 +6,10 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
+# Import with proper module path
+from services.mcp_runtime.src.tool_adapter import create_langchain_tool_from_mcp
+from services.mcp_runtime.src.mcp_process import MCPProcessManager
+from services.mcp_runtime.src.config import get_server_config
 
 from dotenv import load_dotenv
 
@@ -724,11 +728,141 @@ Remember: Justifications should read like a natural explanation of your reasonin
         
         If agent_id is provided, uses agent connection mapping for isolation.
         Otherwise, falls back to user_id-based connection (backward compatible).
+        
+        Supports both HTTP-based (via MCP Gateway) and process-based (via MCP Runtime) MCP servers.
         """
         import httpx
         mcp_gateway_url = os.getenv("MCP_GATEWAY_URL", "http://localhost:8005")
         server_name = tool_config.get("server")  # e.g., 'gmail-mcp'
         
+        # Check if process-based MCP is enabled for this server
+        mcp_gmail_enabled = os.getenv("MCP_GMAIL_ENABLED", "false").lower() == "true"
+        
+        logger.info(
+            f"[Agent Factory] Creating MCP tool function | "
+            f"tool_name={tool_name} | server_name={server_name} | "
+            f"user_id={user_id} | agent_id={agent_id or 'none'} | "
+            f"mcp_gmail_enabled={mcp_gmail_enabled} | process_based_mode={'YES' if (server_name == 'gmail-mcp' and mcp_gmail_enabled) else 'NO'}"
+        )
+        
+        if server_name == "gmail-mcp" and mcp_gmail_enabled:
+            # Use process-based MCP Runtime
+            logger.info(
+                f"[Agent Factory] Using PROCESS-BASED MCP Runtime for Gmail | "
+                f"tool_name={tool_name} | server_name={server_name} | "
+                f"user_id={user_id} | agent_id={agent_id or 'none'}"
+            )
+            try:
+                # Import MCP Runtime components
+                import sys
+                from pathlib import Path
+                
+                # Add mcp-runtime to path
+                mcp_runtime_path = Path(__file__).parent.parent.parent.parent / "mcp-runtime" / "src"
+                if str(mcp_runtime_path) not in sys.path:
+                    sys.path.insert(0, str(mcp_runtime_path))
+                
+                # Get server configuration
+                server_config = get_server_config(server_name)
+                if not server_config:
+                    logger.warning(f"No process-based config for {server_name}, falling back to HTTP")
+                else:
+                    # Get agent's connection mapping if agent_id is provided
+                    connection_id = None
+                    if agent_id and server_name:
+                        try:
+                            from .agent_connection_manager import AgentConnectionManager
+                            connection_manager = AgentConnectionManager()
+                            connection_mapping = await connection_manager.get_agent_connection(
+                                agent_id, user_id, server_name
+                            )
+                            if connection_mapping:
+                                connection_id = connection_mapping.get("connection_id")
+                                logger.info(
+                                    f"Using agent connection {connection_id} for process-based MCP: "
+                                    f"agent {agent_id}, server {server_name}, tool {tool_name}"
+                                )
+                        except Exception as e:
+                            logger.warning(f"Failed to get agent connection mapping: {e}. Using default connection.")
+                    
+                    # Get or create MCP process
+                    logger.info(
+                        f"[Agent Factory] Getting or creating MCP process | "
+                        f"server_name=gmail | user_id={user_id} | "
+                        f"connection_id={connection_id or 'none'} | command={server_config['command']} | "
+                        f"args={server_config['args']} | oauth_provider={server_config.get('oauth_provider')}"
+                    )
+                    process_manager = MCPProcessManager.get_instance()
+                    mcp_process = await process_manager.get_or_create_process(
+                        server_name="gmail",
+                        user_id=user_id,
+                        connection_id=connection_id,
+                        command=server_config["command"],
+                        args=server_config["args"],
+                        oauth_provider=server_config.get("oauth_provider"),
+                    )
+                    
+                    # Discover tools from the process
+                    logger.info(
+                        f"[Agent Factory] Discovering tools from process-based MCP | "
+                        f"server_name={server_name} | tool_name={tool_name} | "
+                        f"user_id={user_id} | connection_id={connection_id or 'none'}"
+                    )
+                    try:
+                        tools = await mcp_process.list_tools()
+                        tool_schema = next((t for t in tools if t.get("name") == tool_name), None)
+                        if not tool_schema:
+                            logger.warning(
+                                f"[Agent Factory] Tool not found in process, using tool_config | "
+                                f"tool_name={tool_name} | available_tools={[t.get('name') for t in tools]} | "
+                                f"user_id={user_id}"
+                            )
+                            tool_schema = tool_config
+                        else:
+                            logger.info(
+                                f"[Agent Factory] Tool schema found in process | "
+                                f"tool_name={tool_name} | schema_keys={list(tool_schema.keys())} | "
+                                f"user_id={user_id}"
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            f"[Agent Factory] Failed to discover tools from process, using tool_config | "
+                            f"tool_name={tool_name} | error={str(e)} | error_type={type(e).__name__} | "
+                            f"user_id={user_id}"
+                        )
+                        tool_schema = tool_config
+                    
+                    # Create LangChain tool function
+                    logger.info(
+                        f"[Agent Factory] Creating LangChain tool function from MCP process | "
+                        f"tool_name={tool_name} | server_name={server_name} | "
+                        f"user_id={user_id} | connection_id={connection_id or 'none'}"
+                    )
+                    tool_func = await create_langchain_tool_from_mcp(
+                        mcp_process=mcp_process,
+                        tool_schema=tool_schema,
+                        user_id=user_id,
+                        connection_id=connection_id,
+                    )
+                    
+                    logger.info(
+                        f"[Agent Factory] ✅ Successfully created process-based MCP tool | "
+                        f"tool_name={tool_name} | server_name={server_name} | "
+                        f"user_id={user_id} | agent_id={agent_id or 'none'} | "
+                        f"connection_id={connection_id or 'none'} | tool_function={tool_func.__name__}"
+                    )
+                    return tool_func
+                    
+            except Exception as e:
+                logger.exception(f"Failed to create process-based MCP tool, falling back to HTTP: {e}")
+                # Fall through to HTTP-based implementation
+        
+        # HTTP-based MCP (existing implementation)
+        logger.info(
+            f"[Agent Factory] Using HTTP-based MCP Gateway | "
+            f"tool_name={tool_name} | server_name={server_name} | "
+            f"user_id={user_id} | agent_id={agent_id or 'none'}"
+        )
         # Get agent's connection mapping if agent_id is provided
         connection_id = None
         if agent_id and server_name:

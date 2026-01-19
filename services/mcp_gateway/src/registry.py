@@ -274,8 +274,8 @@ class MCPRegistry:
                 "name": "gmail-mcp",
                 "version": "1.0.0",
                 "description": "Gmail integration MCP server via Nango OAuth",
-                "endpoint": os.getenv("GMAIL_MCP_URL", "http://localhost:8771"),
-                "transport": "http",
+                "endpoint": None if os.getenv("MCP_GMAIL_ENABLED", "false").lower() == "true" else os.getenv("GMAIL_MCP_URL", "http://localhost:8771"),
+                "transport": "stdio" if os.getenv("MCP_GMAIL_ENABLED", "false").lower() == "true" else "http",
                 "tools": [
                     {"name": "list_messages", "description": "List Gmail messages with optional filters"},
                     {"name": "get_message", "description": "Get a specific Gmail message by ID"},
