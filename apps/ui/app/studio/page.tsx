@@ -1186,7 +1186,7 @@ function KnowledgePageContent({
                                     }}
                                     onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
-                                    onToolsChange={setSelectedTools}
+                                    onToolsChange={(d) => dispatch(setSelectedTools(d))}
                                     selectedTool={selectedTool}
                                     onToolSelect={setSelectedTool}
                                     suggestedTools={suggestedTools}

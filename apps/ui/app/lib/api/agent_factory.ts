@@ -327,11 +327,10 @@ export async function suggestTools(
     userId?: string,
 ): Promise<SuggestToolsResponse> {
     const config: any = {
-        method: "POST",
+        timeout: 300000, // 5 minutes for tool suggestion operations
         headers: {
             "Content-Type": "application/json",
         },
-        body: JSON.stringify(request),
     };
 
     if (userId) {

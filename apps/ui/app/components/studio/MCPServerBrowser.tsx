@@ -116,13 +116,17 @@ export default function MCPServerBrowser({
 
   // Check if a tool is selected (either in selectedTools or in any subagent)
   const isToolSelected = (toolName: string, serverName: string): boolean => {
+    // Ensure selectedTools is always an array
+    const currentSelectedTools = Array.isArray(selectedTools) ? selectedTools : [];
+    
     // Check in selectedTools
-    const inSelectedTools = selectedTools.some(
+    const inSelectedTools = currentSelectedTools.some(
       (st) => st.server === serverName && st.toolName === toolName
     );
     
     // Check in selectedSubagents
-    const inSubagents = selectedSubagents.some((subagent) =>
+    const currentSubagents = Array.isArray(selectedSubagents) ? selectedSubagents : [];
+    const inSubagents = currentSubagents.some((subagent) =>
       subagent.tools.some((t) => t.server === serverName && t.toolName === toolName)
     );
     
@@ -143,14 +147,19 @@ export default function MCPServerBrowser({
       connected: connectionStatus.connected,
     };
 
+    // Ensure selectedTools is always an array
+    const currentSelectedTools = Array.isArray(selectedTools) ? selectedTools : [];
+
     const isSelected = isToolSelected(tool.name, server.name);
 
     if (isSelected) {
       // Remove tool (only from selectedTools, not from subagents - subagents are managed separately)
-      onToolsChange(selectedTools.filter((st) => !(st.server === server.name && st.toolName === tool.name)));
+      const updatedTools = currentSelectedTools.filter((st) => !(st.server === server.name && st.toolName === tool.name));
+      onToolsChange(updatedTools);
     } else {
-      // Add tool
-      onToolsChange([...selectedTools, toolToToggle]);
+      // Add tool - ensure we're working with a proper array
+      const updatedTools = [...currentSelectedTools, toolToToggle];
+      onToolsChange(updatedTools);
     }
   };
 
@@ -349,7 +358,7 @@ export default function MCPServerBrowser({
         {/* Footer */}
         <div className="flex items-center justify-between p-4 border-t border-gray-200 shrink-0">
           <div className="text-sm text-gray-500">
-            {selectedTools.length} tool{selectedTools.length !== 1 ? "s" : ""} selected
+            {Array.isArray(selectedTools) ? selectedTools.length : 0} tool{(Array.isArray(selectedTools) ? selectedTools.length : 0) !== 1 ? "s" : ""} selected
           </div>
           <div className="flex gap-2">
             <button
