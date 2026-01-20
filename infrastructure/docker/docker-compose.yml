@@ -149,7 +149,7 @@ services:
       - MLFLOW_DEFAULT_ARTIFACT_ROOT=mlflow-artifacts:/
       - MLFLOW_ARTIFACTS_DESTINATION=/mlflow/artifacts
     volumes:
-      - "C:/PROJECTS/IntelliBooksStudio/mlflow_artifacts:/mlflow/artifacts"
+      - "mlflow_artifacts:/mlflow/artifacts"
     depends_on:
       postgres:
         condition: service_healthy
