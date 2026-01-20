@@ -19,17 +19,16 @@ logger = logging.getLogger(__name__)
 # MCP server mapping: service-name -> module-path
 # Only include servers that actually exist in src/
 MCP_SERVERS: Dict[str, str] = {
-    "github-mcp": "services.mcp-servers.src.github_server:app",
-    "slack-mcp": "services.mcp-servers.src.slack_server:app",
-    "teams-mcp": "services.mcp-servers.src.teams_server:app",
-    "gmail-mcp": "services.mcp-servers.src.gmail_server:app",
-    "clickup-mcp": "services.mcp-servers.src.clickup_server:app",
-    "notion-mcp": "services.mcp-servers.src.notion_server:app",
-    "jira-mcp": "services.mcp-servers.src.jira_server:app",
-    "drive-mcp": "services.mcp-servers.src.drive_server:app",
-    "azure-devops-mcp": "services.mcp-servers.src.azure_devops_server:app",
-    "zoho-mail-mcp": "services.mcp-servers.src.zoho_mail_server:app",
-    "zoom-mcp": "services.mcp-servers.src.zoom_server:app",
+    "github-mcp": "services.mcp_servers.src.github_server:app",
+    "slack-mcp": "services.mcp_servers.src.slack_server:app",
+    "teams-mcp": "services.mcp_servers.src.teams_server:app",
+    "gmail-mcp": "services.mcp_servers.src.gmail_server:app",
+    "clickup-mcp": "services.mcp_servers.src.clickup_server:app",
+    "notion-mcp": "services.mcp_servers.src.notion_server:app",
+    "jira-mcp": "services.mcp_servers.src.jira_server:app",
+    "drive-mcp": "services.mcp_servers.src.drive_server:app",
+    "zoho-mail-mcp": "services.mcp_servers.src.zoho_mail_server:app",
+    "zoom-mcp": "services.mcp_servers.src.zoom_server:app",
 }
 
 

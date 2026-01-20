@@ -39,7 +39,7 @@ const serviceMap = {
   'activity-hub': 'services.activity-hub.main:app',
   'gmail-mcp': 'services.mcp_servers.src.gmail_server:app',
   'github-mcp': 'services.mcp_servers.src.github_server:app',
-  'slack-mcp': 'services.mcp-servers.src.slack_server:app',
+  'slack-mcp': 'services.mcp_servers.src.slack_server:app',
   'teams-mcp': 'services.mcp_servers.src.teams_server:app',
   'zoom-mcp': 'services.mcp_servers.src.zoom_server:app',
   'clickup-mcp': 'services.mcp_servers.src.clickup_server:app',
