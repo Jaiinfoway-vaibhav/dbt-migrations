@@ -75,6 +75,7 @@ export default function AgentBuilderExplorer({
   const [browserTargetFolder, setBrowserTargetFolder] = useState<"tools" | "subagents" | null>(null);
   const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
   const [showSubagentModal, setShowSubagentModal] = useState(false);
+  const [dismissedSuggestedTools, setDismissedSuggestedTools] = useState<Set<string>>(new Set());
   const browserTargetFolderRef = useRef<"tools" | "subagents" | null>(null);
   const prevSubagentsCountRef = useRef(selectedSubagents.length);
   
@@ -94,7 +95,7 @@ export default function AgentBuilderExplorer({
   const { data: servers = [], isLoading: serversLoading } = useMCPServers();
   const { data: allTools = [], isLoading: toolsLoading } = useMCPTools();
 
-  // Combine suggested tools and selected tools, but exclude tools that are in subagents
+  // Combine suggested tools and selected tools, but exclude tools that are in subagents or dismissed
   const allToolsToShow = useMemo(() => {
     const toolsInSubagents = new Set<string>();
     selectedSubagents.forEach(sa => {
@@ -112,13 +113,14 @@ export default function AgentBuilderExplorer({
     });
     suggestedTools.forEach(tool => {
       const key = `${tool.server}-${tool.toolName}`;
-      if (!toolMap.has(key) && !toolsInSubagents.has(key)) {
+      // Only include suggested tools that haven't been dismissed and aren't already in selectedTools
+      if (!toolMap.has(key) && !toolsInSubagents.has(key) && !dismissedSuggestedTools.has(key)) {
         toolMap.set(key, tool);
       }
     });
     
     return Array.from(toolMap.values());
-  }, [selectedTools, suggestedTools, selectedSubagents]);
+  }, [selectedTools, suggestedTools, selectedSubagents, dismissedSuggestedTools]);
 
   // Get connection status for all servers
   const serverNames = useMemo(() => servers.map((s) => s.name), [servers]);
@@ -251,9 +253,12 @@ export default function AgentBuilderExplorer({
               item.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
               (item.type === "tool" && item.data && (item.data as MCPTool).description?.toLowerCase().includes(searchQuery.toLowerCase()));
 
+            // Always keep Tools and Subagents folders visible so users can add tools
+            const isRootFolder = item.id === "tools" || item.id === "subagents";
+
             if (item.type === "folder" && item.children) {
               const filteredChildren = filterItems(item.children);
-              if (filteredChildren.length > 0 || matchesSearch) {
+              if (filteredChildren.length > 0 || matchesSearch || isRootFolder) {
                 return {
                   ...item,
                   children: filteredChildren,
@@ -335,20 +340,30 @@ export default function AgentBuilderExplorer({
       };
     }
 
-    const isSelected = selectedTools.some(
+    // Check if tool is in selectedTools (not just suggestedTools)
+    const isInSelectedTools = selectedTools.some(
       (st) => st.server === toolToToggle.server && st.toolName === toolToToggle.toolName
     );
 
-    if (isSelected) {
-      // Remove tool
+    if (isInSelectedTools) {
+      // Remove tool from selectedTools
       onToolsChange(selectedTools.filter((st) => !(st.server === toolToToggle.server && st.toolName === toolToToggle.toolName)));
       // Clear selection if this was the selected tool
       if (selectedTool && selectedTool.server === toolToToggle.server && selectedTool.toolName === toolToToggle.toolName) {
         onToolSelect?.(null);
       }
     } else {
-      // Add tool
+      // Add tool to selectedTools (this will "accept" a suggested tool)
       onToolsChange([...selectedTools, toolToToggle]);
+      // If this was a dismissed suggested tool, remove it from dismissed set
+      const toolKey = `${toolToToggle.server}-${toolToToggle.toolName}`;
+      if (dismissedSuggestedTools.has(toolKey)) {
+        setDismissedSuggestedTools(prev => {
+          const next = new Set(prev);
+          next.delete(toolKey);
+          return next;
+        });
+      }
       // Auto-select the tool when adding
       onToolSelect?.(toolToToggle);
     }
@@ -494,6 +509,11 @@ export default function AgentBuilderExplorer({
         (st) => st.server === (isSystemTool ? "system" : server!.name) && st.toolName === toolName
       );
       
+      // Check if tool is in suggestedTools
+      const isInSuggestedTools = suggestedTools.some(
+        (st) => st.server === (isSystemTool ? "system" : server!.name) && st.toolName === toolName
+      );
+      
       // Check if tool is in any subagent's tools
       const isInSubagents = selectedSubagents.some((subagent) =>
         subagent.tools.some(
@@ -501,8 +521,8 @@ export default function AgentBuilderExplorer({
         )
       );
       
-      // Tool is selected if it's in selectedTools OR in any subagent
-      const isSelected = isInSelectedTools || isInSubagents;
+      // Tool is selected if it's in selectedTools OR in suggestedTools OR in any subagent
+      const isSelected = isInSelectedTools || isInSuggestedTools || isInSubagents;
       
       const isCurrentlySelected = selectedTool?.server === (isSystemTool ? "system" : server?.name) && selectedTool?.toolName === toolName;
 
@@ -519,6 +539,7 @@ export default function AgentBuilderExplorer({
       // Handle toggle for system tools
       const handleToggle = (e: React.MouseEvent) => {
         e.stopPropagation();
+        console.log("getting called", {isSystemTool, toolData})
         if (isSystemTool && 'toolName' in toolData) {
           // Toggle selection for system tools
           const toolToToggle = toolData as SelectedTool;
@@ -531,6 +552,15 @@ export default function AgentBuilderExplorer({
             ));
           } else {
             onToolsChange([...selectedTools, toolToToggle]);
+            // If this was a dismissed suggested tool, remove it from dismissed set
+            const toolKey = `${toolToToggle.server}-${toolToToggle.toolName}`;
+            if (dismissedSuggestedTools.has(toolKey)) {
+              setDismissedSuggestedTools(prev => {
+                const next = new Set(prev);
+                next.delete(toolKey);
+                return next;
+              });
+            }
           }
         } else if (server) {
           handleToolToggle(toolData, server, e);
@@ -548,7 +578,7 @@ export default function AgentBuilderExplorer({
         >
           <div className="w-[14px] shrink-0" />
           <button
-            onClick={handleToggle}
+            onClick={(e) => handleToggle(e)}
             className="shrink-0"
             title={isSelected ? "Remove tool" : "Add tool"}
           >
@@ -565,33 +595,81 @@ export default function AgentBuilderExplorer({
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                const toolToRemove = 'toolName' in toolData ? toolData as SelectedTool : null;
-                if (toolToRemove) {
-                  onToolsChange(selectedTools.filter(
-                    (st) => !(st.server === toolToRemove.server && st.toolName === toolToRemove.toolName)
-                  ));
-                  if (selectedTool && selectedTool.server === toolToRemove.server && selectedTool.toolName === toolToRemove.toolName) {
-                    onToolSelect?.(null);
-                  }
+                console.log('getting called', {toolData, })
+                
+                // Determine the tool to remove
+                let toolToRemove: SelectedTool;
+                if ('toolName' in toolData) {
+                  toolToRemove = toolData as SelectedTool;
                 } else if (server) {
-                  // For MCPTool, convert and remove
+                  // For MCPTool, convert to SelectedTool
                   const connectionStatus = connectionsStatus[server.name] || { connected: false, providerKey: null };
                   const providerKey = getNangoProviderKey(server.name);
-                  const toolToRemove: SelectedTool = {
-                    server: server.name,
+                  toolToRemove = {
+                    server: isSystemTool ? "system" : server.name,
                     toolName: toolName,
-                    description: 'toolName' in toolData ? (toolData as SelectedTool).description : (toolData as MCPTool).description || "",
-                    inputSchema: 'toolName' in toolData ? (toolData as SelectedTool).inputSchema : (toolData as MCPTool).inputSchema || {},
+                    description: (toolData as MCPTool).description || "",
+                    inputSchema: (toolData as MCPTool).inputSchema || {},
                     requiresOAuth: server.metadata?.requires_auth || false,
                     oauthProvider: providerKey || undefined,
                     connected: connectionStatus.connected,
                   };
-                  onToolsChange(selectedTools.filter(
-                    (st) => !(st.server === toolToRemove.server && st.toolName === toolToRemove.toolName)
-                  ));
-                  if (selectedTool && selectedTool.server === toolToRemove.server && selectedTool.toolName === toolToRemove.toolName) {
-                    onToolSelect?.(null);
+                } else {
+                  return; // Can't determine tool, exit early
+                }
+
+                const toolServer = toolToRemove.server;
+                const toolNameToRemove = toolToRemove.toolName;
+                const toolKey = `${toolServer}-${toolNameToRemove}`;
+
+                // Check if tool is in any subagent's tools and remove it
+                if (onSubagentsChange && selectedSubagents.length > 0) {
+                  const updatedSubagents = selectedSubagents.map(subagent => {
+                    const hasTool = subagent.tools.some(
+                      (st) => st.server === toolServer && st.toolName === toolNameToRemove
+                    );
+                    if (hasTool) {
+                      return {
+                        ...subagent,
+                        tools: subagent.tools.filter(
+                          (st) => !(st.server === toolServer && st.toolName === toolNameToRemove)
+                        ),
+                      };
+                    }
+                    return subagent;
+                  });
+                  
+                  // Only update if there were changes
+                  const hasChanges = updatedSubagents.some((sa, idx) => 
+                    sa.tools.length !== selectedSubagents[idx].tools.length
+                  );
+                  if (hasChanges) {
+                    onSubagentsChange(updatedSubagents);
                   }
+                }
+
+                // Remove from selectedTools if it's there
+                const isInSelectedTools = selectedTools.some(
+                  (st) => st.server === toolServer && st.toolName === toolNameToRemove
+                );
+                console.log({isInSelectedTools, selectedTools, toolServer, toolNameToRemove})
+                if (isInSelectedTools) {
+                  onToolsChange(selectedTools.filter(
+                    (st) => !(st.server === toolServer && st.toolName === toolNameToRemove)
+                  ));
+                }
+
+                // If tool is only in suggestedTools (not in selectedTools), dismiss it
+                const isInSuggestedTools = suggestedTools.some(
+                  (st) => st.server === toolServer && st.toolName === toolNameToRemove
+                );
+                if (isInSuggestedTools && !isInSelectedTools) {
+                  setDismissedSuggestedTools(prev => new Set([...prev, toolKey]));
+                }
+
+                // Clear selection if this was the selected tool
+                if (selectedTool && selectedTool.server === toolServer && selectedTool.toolName === toolNameToRemove) {
+                  onToolSelect?.(null);
                 }
               }}
               className="opacity-0 group-hover:opacity-100 p-0.5 hover:bg-red-100 rounded transition-opacity shrink-0"
@@ -684,13 +762,7 @@ export default function AgentBuilderExplorer({
 
       {/* Explorer content */}
       <div className="flex-1 overflow-y-auto p-2 min-h-0">
-        {allToolsToShow.length === 0 && suggestedTools.length === 0 && selectedSubagents.length === 0 && !serversLoading && !toolsLoading ? (
-          <div className="flex flex-col items-center justify-center py-8 text-center px-4">
-            <Bot size={32} className="text-gray-300 mb-2" />
-            <p className="text-sm text-gray-500 mb-1">No tools added yet</p>
-            <p className="text-xs text-gray-400">Describe your agent in the chat to get tool suggestions, or click the + button to add tools</p>
-          </div>
-        ) : serversLoading || toolsLoading ? (
+        {serversLoading || toolsLoading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 size={20} className="text-gray-400 animate-spin" />
           </div>
@@ -700,7 +772,14 @@ export default function AgentBuilderExplorer({
             <p className="text-sm text-gray-500">No tools available</p>
           </div>
         ) : (
-          <div className="space-y-0.5">{explorerItems.map((item) => renderItem(item))}</div>
+          <div className="space-y-0.5">
+            {explorerItems.map((item) => renderItem(item))}
+            {allToolsToShow.length === 0 && suggestedTools.length === 0 && selectedSubagents.length === 0 && (
+              <div className="flex flex-col items-center justify-center py-6 text-center px-4 mt-4">
+                <p className="text-xs text-gray-400">Describe your agent in the chat to get tool suggestions, or click the + button above to add tools</p>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
@@ -712,13 +791,16 @@ export default function AgentBuilderExplorer({
             setShowServerBrowser(false);
             setBrowserTargetFolder(null);
           }}
-          selectedTools={browserTargetFolder === "subagents" ? [] : selectedTools}
+          selectedTools={browserTargetFolder === "subagents" ? [] : (Array.isArray(selectedTools) ? selectedTools : [])}
           selectedSubagents={selectedSubagents}
           onToolsChange={(newTools) => {
             const currentTargetFolder = browserTargetFolderRef.current || browserTargetFolder;
             
             if (currentTargetFolder === "tools") {
-              onToolsChange(newTools);
+              // Ensure we always pass an array
+              const toolsArray = Array.isArray(newTools) ? newTools : [];
+              onToolsChange(toolsArray);
+
               setExpandedFolders(prev => new Set([...prev, "tools"]));
             } else if (currentTargetFolder === "subagents" && onSubagentsChange) {
               const allExistingTools = new Set<string>();
