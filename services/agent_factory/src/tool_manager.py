@@ -63,7 +63,17 @@ class ToolManager:
             raw_mcp_tools = tools_data.get("tools", [])
             logger.info(f"   ✅ Received {len(raw_mcp_tools)} tools from MCP Gateway")
             
+            # ALLOWED servers for tool suggestions (only these will be included)
+            ALLOWED_SERVERS = {
+                "github-mcp",
+                "gmail-mcp", 
+                "zoho-mail-mcp",
+                "slack-mcp",
+                "zoom-mcp"
+            }
+            
             # Add type field to MCP tools and ensure server field is present
+            # Filter to only include tools from allowed servers
             mcp_tools = [
                 {
                     **tool,
@@ -71,9 +81,10 @@ class ToolManager:
                     "server": tool.get("server"),  # Ensure server field is present
                 }
                 for tool in raw_mcp_tools
-                if tool.get("server")  # Only include tools with server field
+                if tool.get("server") and tool.get("server") in ALLOWED_SERVERS  # Only include tools from allowed servers
             ]
-            logger.info(f"   ✅ Processed {len(mcp_tools)} MCP tools (filtered {len(raw_mcp_tools) - len(mcp_tools)} without server)")
+            filtered_count = len(raw_mcp_tools) - len(mcp_tools)
+            logger.info(f"   ✅ Processed {len(mcp_tools)} MCP tools from allowed servers (filtered {filtered_count} tools from other servers)")
         except httpx.ConnectError as e:
             logger.error(f"❌ [ToolManager] Cannot connect to MCP Gateway at {MCP_GATEWAY_URL}: {e}")
             logger.error(f"   💡 Make sure MCP Gateway is running on port 8005")

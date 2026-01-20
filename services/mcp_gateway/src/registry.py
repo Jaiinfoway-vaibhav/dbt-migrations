@@ -345,20 +345,6 @@ class MCPRegistry:
                 "metadata": {"category": "integration", "requires_auth": True},
             },
             {
-                "name": "azure-devops-mcp",
-                "version": "1.0.0",
-                "description": "Azure DevOps integration MCP server",
-                "endpoint": os.getenv("AZURE_DEVOPS_MCP_URL", "http://localhost:8780"),
-                "transport": "http",
-                "tools": [
-                    {"name": "list_work_items", "description": "List work items"},
-                    {"name": "get_work_item", "description": "Get work item details"},
-                    {"name": "list_sprints", "description": "List sprints"},
-                    {"name": "get_sprint", "description": "Get sprint details"},
-                ],
-                "metadata": {"category": "integration", "requires_auth": True},
-            },
-            {
                 "name": "zoom-mcp",
                 "version": "1.0.0",
                 "description": "Zoom integration MCP server",
