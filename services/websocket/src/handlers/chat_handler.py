@@ -1161,10 +1161,25 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             logger.info(f"✅ Using agent instance for {agent_id} (cached or newly created)")
                             
                             # Execute with Deep Agent (uses LangGraph format)
-                            # Pass session_id in context for HIL tool wrappers
+                            # Pass session_id, document_id, and user_id in context for tool wrappers (knowledge_search isolation)
                             import contextvars
+                            
+                            # Create context variables for execution isolation
                             session_id_var = contextvars.ContextVar('session_id', default=None)
+                            document_id_var = contextvars.ContextVar('document_id', default=None)
+                            user_id_var = contextvars.ContextVar('user_id', default=None)
+                            
+                            # Set context before agent execution
                             session_id_var.set(message.session_id)
+                            user_id_var.set(message.user_id if hasattr(message, 'user_id') else None)
+                            
+                            # Extract document_id from metadata if available
+                            document_id = None
+                            if message.metadata and isinstance(message.metadata, dict):
+                                document_id = message.metadata.get("document_id")
+                            if document_id:
+                                document_id_var.set(document_id)
+                                logger.info(f"📄 Setting document_id context: {document_id}")
                             
                             # Use session_id as thread_id for checkpointer (required for HIL)
                             config = {"configurable": {"thread_id": message.session_id}}

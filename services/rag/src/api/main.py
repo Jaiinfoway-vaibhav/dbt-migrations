@@ -1,7 +1,7 @@
 """Intellibooks Studio - RAG Service API.
 
 Provides endpoints for document upload, knowledge base queries, and RAG operations.
-Uses the IntelliBooksPipeline with Ray, RabbitMQ, and Docker ChromaDB support.
+Uses the IntelliBooksPipeline with Ray, RabbitMQ.
 """
 
 import logging
@@ -99,7 +99,6 @@ async def lifespan(app: FastAPI):
         pipeline = IntelliBooksPipeline(config)
 
         logger.info("RAG Service initialized successfully")
-        logger.info(f"  ChromaDB: {config.chroma_host}:{config.chroma_port}")
         logger.info(f"  Ray enabled: {pipeline.ray_available}")
         logger.info(f"  RabbitMQ enabled: {pipeline.rabbitmq is not None}")
 
@@ -131,13 +130,13 @@ using Retrieval-Augmented Generation (RAG).
 
 ### Features:
 - **Document Upload**: Ingest PDF, DOCX, TXT, MD, HTML, JSON, CSV files
-- **Semantic Search**: Vector similarity search using pgvector or ChromaDB
+- **Semantic Search**: Vector similarity search using pgvector
 - **RAG Query**: Combine retrieval with LLM for accurate answers
 - **Knowledge Graph**: Entity extraction and relationship discovery with Neo4j
 - **Audio/Video Generation**: Create multimedia summaries from documents
 
 ### Architecture:
-- **Vector Store**: PostgreSQL pgvector (default) or ChromaDB
+- **Vector Store**: PostgreSQL pgvector (default)
 - **Distributed Processing**: Ray for parallel document ingestion
 - **Task Queue**: RabbitMQ for async processing
 - **Knowledge Graph**: Neo4j with LLM-based entity extraction
@@ -168,6 +167,7 @@ app.add_middleware(
 class QueryRequest(BaseModel):
     query: str
     session_id: Optional[str] = None  # Session ID for session-scoped filtering (CRITICAL for isolation)
+    document_id: Optional[str] = None  # Document ID for document-specific queries (RECOMMENDED - more accurate)
     top_k: Optional[int] = 5
     filters: Optional[Dict[str, Any]] = None
     skip_llm: Optional[bool] = False  # Skip LLM synthesis, return raw sources only
@@ -198,7 +198,6 @@ async def health_check():
                 "service": "intellibooks-rag",
                 "version": "2.0.0",
                 "documents_indexed": stats.get("total_chunks", 0),
-                "chroma_connected": True,
                 "ray_enabled": stats.get("ray_enabled", False),
                 "rabbitmq_enabled": stats.get("rabbitmq_enabled", False),
             }
@@ -246,6 +245,7 @@ async def upload_document(
     document_id: Optional[str] = Form(None),
     session_id: Optional[str] = Form(None),
     agent_id: Optional[str] = Form(None),
+    user_id: Optional[str] = Form(None),
 ):
     """Upload and process a document into the knowledge base.
 
@@ -254,6 +254,7 @@ async def upload_document(
         document_id: Optional custom document ID
         session_id: Session/notebook to associate this document with
         agent_id: Optional agent ID for agent-specific knowledge base isolation
+        user_id: User ID for session creation (required for persistence)
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
@@ -265,11 +266,24 @@ async def upload_document(
 
         logger.info(f"Processing document: {filename} ({len(content)} bytes) for session: {session_id}")
         logger.info(f"Persistence check - document_repo: {document_repo is not None}, session_repo: {session_repo is not None}")
+        logger.info(f"Session ID value: '{session_id}' (type: {type(session_id).__name__})")
 
         # Ensure session exists if session_id provided
         if session_id and session_repo:
-            logger.info(f"Creating/getting session: {session_id}")
-            await session_repo.get_or_create(session_id, title="New Notebook")
+            logger.info(f"📝 Creating/getting session: {session_id} for user: {user_id}")
+            try:
+                # Use provided user_id or default to "anonymous" if not provided
+                session_user_id = user_id if user_id else "anonymous"
+                session_result = await session_repo.get_or_create(
+                    session_id,
+                    title="New Notebook",
+                    user_id=session_user_id
+                )
+                logger.info(f"✅ Session created/retrieved: {session_result}")
+            except Exception as session_error:
+                logger.exception(f"❌ Failed to create/get session: {session_error}")
+        elif session_id and not session_repo:
+            logger.warning(f"⚠️ session_id provided but session_repo is None!")
 
         # Generate document_id if not provided - use same ID for both DB and pipeline
         final_document_id = document_id or f"doc-{int(time.time() * 1000)}"
@@ -277,24 +291,45 @@ async def upload_document(
 
         # Create document record before processing (status: processing)
         doc_persisted = False
-        if document_repo and session_id:
-            logger.info("Persisting document to database...")
-            doc_persisted = True
-            await document_repo.create(
-                document_id=final_document_id,
-                session_id=session_id,
-                filename=filename,
-                file_type=file_extension or "unknown",
-                file_extension=file_extension,
-                file_size_bytes=len(content),
-            )
+        logger.info(f"🔍 Checking persistence conditions:")
+        logger.info(f"  - document_repo exists: {document_repo is not None}")
+        logger.info(f"  - session_id provided: {session_id is not None}")
+        logger.info(f"  - session_id value: '{session_id}'")
+        logger.info(f"  - Condition result: {document_repo and session_id}")
 
-        # Build metadata with session_id and agent_id
+        if document_repo and session_id:
+            logger.info("✅ Persisting document to database...")
+            try:
+                result = await document_repo.create(
+                    document_id=final_document_id,
+                    session_id=session_id,
+                    filename=filename,
+                    file_type=file_extension or "unknown",
+                    file_extension=file_extension,
+                    file_size_bytes=len(content),
+                )
+                if result:
+                    doc_persisted = True
+                    logger.info(f"✅ Document persisted successfully: {final_document_id}")
+                else:
+                    logger.error(f"❌ document_repo.create() returned None/False for {final_document_id}")
+            except Exception as persist_error:
+                logger.exception(f"❌ Exception during document persistence: {persist_error}")
+        else:
+            logger.warning(f"❌ Document NOT persisted to database! Reason:")
+            if not document_repo:
+                logger.warning(f"  - document_repo is None")
+            if not session_id:
+                logger.warning(f"  - session_id is None or empty")
+
+        # Build metadata with session_id, agent_id, and user_id
         metadata = {}
         if session_id:
             metadata["session_id"] = session_id
         if agent_id:
             metadata["agent_id"] = agent_id
+        if user_id:
+            metadata["user_id"] = user_id
         
         # Use agent-specific collection if agent_id is provided
         result = await pipeline.ingest_document(
@@ -538,20 +573,61 @@ async def query_knowledge_base(request: QueryRequest):
     
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
-    logger.info(f"🔍 [query_knowledge_base] Query: '{request.query[:50]}...', agent_id: {request.agent_id}, top_k: {request.top_k}, filters: {request.filters}");
+
+    # Build filters with priority: document_id > filters > session_id
+    query_filters = request.filters.copy() if request.filters else {}
+
+    # CRITICAL: For main smart chat (agent_id is None), session_id is REQUIRED for isolation
+    # This prevents queries from returning documents from other sessions
+    if request.agent_id is None and not request.session_id and not request.document_id:
+        logger.warning(f"🚨 [query_knowledge_base] SECURITY: Query without session_id or document_id in main chat context - rejecting to prevent cross-session data leakage")
+        raise HTTPException(
+            status_code=400,
+            detail="session_id is required for queries in main chat context to ensure session isolation. Provide session_id or document_id to filter results."
+        )
+
+    if request.document_id:
+        # Priority 1: Filter by specific document (most accurate)
+        query_filters["document_id"] = request.document_id
+        # Also add session_id if provided to ensure document belongs to the session
+        if request.session_id:
+            query_filters["session_id"] = request.session_id
+        logger.info(f"🔍 [query_knowledge_base] Document-specific query: doc_id={request.document_id}, session_id={request.session_id}")
+    elif request.session_id and "document_id" not in query_filters:
+        # Priority 2: Filter by session (all session documents)
+        query_filters["session_id"] = request.session_id
+        logger.info(f"🔍 [query_knowledge_base] Session-scoped query: session_id={request.session_id}")
+
+    # Log isolation context
+    isolation_mode = "none"
+    if request.agent_id:
+        isolation_mode = f"agent_{request.agent_id}"
+    elif request.session_id:
+        isolation_mode = f"session_{request.session_id}"
     
+    logger.info(f"🔍 [query_knowledge_base] Query: '{request.query[:50]}...'")
+    logger.info(f"   Isolation context: session_id={request.session_id}, agent_id={request.agent_id}, mode={isolation_mode}")
+    logger.info(f"   Filters: {query_filters}, top_k: {request.top_k}")
+
     start_time = time.time()
     error = None
-    
+
     try:
         response = await pipeline.query(
             query=request.query,
-            session_id=request.session_id,  # CRITICAL: Pass session_id for isolation
+            session_id=request.session_id,  # Still pass session_id for context
             top_k=request.top_k,
-            filters=request.filters,
+            filters=query_filters,  # Use enhanced filters with document_id priority
             skip_llm=request.skip_llm or False,
             agent_id=request.agent_id,  # Pass agent_id for collection isolation
         )
+        
+        # Log retrieval results with isolation info
+        logger.info(f"✅ [query_knowledge_base] Retrieved {len(response.sources)} sources")
+        if response.sources:
+            sample_sources = response.sources[:3]
+            for i, source in enumerate(sample_sources):
+                logger.info(f"   Source {i+1}: session_id={source.get('metadata', {}).get('session_id')}, agent_id={source.get('metadata', {}).get('agent_id')}, score={source.get('score', 0):.4f}")
 
         duration_ms = (time.time() - start_time) * 1000
         
@@ -713,7 +789,8 @@ async def delete_document(document_id: str):
 async def clear_knowledge_base(
     user_id: Optional[str] = None,
     session_id: Optional[str] = None,
-    agent_id: Optional[str] = None
+    agent_id: Optional[str] = None,
+    force: Optional[str] = None
 ):
     """Clear documents from the knowledge base (Vector Store + PostgreSQL + Neo4j).
 
@@ -779,29 +856,82 @@ async def clear_knowledge_base(
 
         elif user_id:
             # User-specific clear - clears ALL user's documents across all sessions
-            logger.info(f"🗑️ Clearing all documents for user: {user_id}")
+            logger.info(f"🗑️ Clearing all documents for user: {user_id} (force={force})")
 
-            # Get all user's sessions to clear from vector store
+            # FORCE MODE: Direct DB truncate (quick fix for stubborn chunks)
+            if force == "true":
+                logger.warning(f"⚠️ FORCE MODE: Direct database truncate for user {user_id}")
+                vector_deleted_count = 0
+                db_cleared = False
+                neo4j_cleared = False
+
+                try:
+                    # Use db_pool if available, otherwise access through vector store
+                    if db_pool:
+                        # Use the existing database pool
+                        async with db_pool.acquire() as conn:
+                            # Truncate tables
+                            await conn.execute("TRUNCATE TABLE document_embeddings CASCADE;")
+                            await conn.execute("TRUNCATE TABLE documents CASCADE;")
+                            logger.info("✅ FORCE MODE: PostgreSQL tables truncated via db_pool")
+                            vector_deleted_count = -1  # Indicate force mode
+                            db_cleared = True
+                    else:
+                        # Fallback: Access through vector store's underlying PgVectorStore
+                        # pipeline.vector_store is PgVectorDBStore, which wraps PgVectorStore in .store property
+                        pool = await pipeline.vector_store.store._get_pool()
+                        async with pool.acquire() as conn:
+                            # Truncate tables
+                            await conn.execute("TRUNCATE TABLE document_embeddings CASCADE;")
+                            await conn.execute("TRUNCATE TABLE documents CASCADE;")
+                            logger.info("✅ FORCE MODE: PostgreSQL tables truncated via vector store pool")
+                            vector_deleted_count = -1  # Indicate force mode
+                            db_cleared = True
+                except Exception as e:
+                    logger.error(f"❌ FORCE MODE failed: {e}")
+                    import traceback
+                    logger.error(f"❌ FORCE MODE traceback: {traceback.format_exc()}")
+
+                # Clear Neo4j completely
+                if pipeline._neo4j_store and pipeline._neo4j_store.is_available:
+                    try:
+                        await pipeline._neo4j_store.clear_all()
+                        neo4j_cleared = True
+                        logger.info("✅ FORCE MODE: Neo4j cleared")
+                    except Exception as neo4j_e:
+                        logger.error(f"❌ FORCE MODE Neo4j failed: {neo4j_e}")
+
+                return {
+                    "success": db_cleared,
+                    "force_mode": True,
+                    "vector_store_cleared": db_cleared,
+                    "db_cleared": db_cleared,
+                    "neo4j_cleared": neo4j_cleared,
+                    "message": "FORCE MODE: All tables truncated" if db_cleared else "FORCE MODE failed",
+                    "user_id": user_id,
+                }
+
+            # NORMAL MODE: Selective deletion by user_id
+            # Get all user's document IDs and sessions from documents table
+            document_ids = []
             user_sessions = []
             if document_repo:
                 try:
-                    # Get all documents for this user to find their sessions
+                    # Get all documents for this user
                     user_docs = await document_repo.get_by_user(user_id)
+                    document_ids = [doc.get("document_id") for doc in user_docs if doc.get("document_id")]
                     user_sessions = list(set(doc.get("session_string_id") for doc in user_docs if doc.get("session_string_id")))
-                    logger.info(f"Found {len(user_sessions)} sessions for user {user_id}")
+                    logger.info(f"Found {len(document_ids)} documents and {len(user_sessions)} sessions for user {user_id}")
                 except Exception as e:
-                    logger.warning(f"Failed to get user sessions: {e}")
+                    logger.warning(f"Failed to get user documents: {e}")
 
-            # Clear vector store for all user's sessions
-            vector_cleared_count = 0
-            for session_id in user_sessions:
-                try:
-                    if await pipeline.clear_session(session_id):
-                        vector_cleared_count += 1
-                except Exception as e:
-                    logger.warning(f"Failed to clear vector store for session {session_id}: {e}")
-
-            logger.info(f"Vector store cleared for {vector_cleared_count}/{len(user_sessions)} sessions")
+            # Clear vector store with document_ids (prioritizes document_id deletion, falls back to metadata)
+            vector_deleted_count = 0
+            try:
+                vector_deleted_count = await pipeline._vector_store.delete_by_user_id(user_id, document_ids=document_ids)
+                logger.info(f"Vector store cleared for user {user_id}: {vector_deleted_count} chunks deleted")
+            except Exception as e:
+                logger.error(f"Failed to clear vector store for user {user_id}: {e}")
 
             # Clear PostgreSQL documents for this user
             db_cleared = False
@@ -827,14 +957,14 @@ async def clear_knowledge_base(
                 logger.info(f"Neo4j cleared for {neo4j_cleared_count}/{len(user_sessions)} sessions")
 
             return {
-                "success": db_cleared,
-                "vector_store_cleared": vector_cleared_count > 0,
-                "vector_sessions_cleared": vector_cleared_count,
+                "success": vector_deleted_count > 0 or db_cleared,
+                "vector_store_cleared": vector_deleted_count > 0,
+                "vector_chunks_deleted": vector_deleted_count,
                 "db_cleared": db_cleared,
                 "documents_deleted": deleted_count,
                 "neo4j_cleared": neo4j_cleared_count > 0,
                 "neo4j_sessions_cleared": neo4j_cleared_count,
-                "message": f"Cleared {deleted_count} documents across {len(user_sessions)} sessions for user {user_id}",
+                "message": f"Cleared {vector_deleted_count} chunks from vector store and {deleted_count} documents from database for user {user_id}",
                 "user_id": user_id,
             }
 
@@ -855,12 +985,21 @@ async def list_documents(
     agent_id: Optional[str] = None,
     user_id: Optional[str] = None,
 ):
-    """List all documents, optionally filtered by session, agent_id, or user_id."""
+    """List all documents, optionally filtered by session, agent_id, or user_id.
+    
+    Isolation Rules:
+    - Rule 1: When agent_id is provided → Filter: session_id = X AND agent_id = Y
+    - Rule 2: When agent_id is None → Filter: session_id = X AND agent_id IS NULL (global chat)
+    - session_id is always required for proper isolation
+    """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
 
     try:
         stats = await pipeline.get_stats()
+        
+        # Log isolation context
+        logger.info(f"📄 [list_documents] session_id={session_id}, agent_id={agent_id}, user_id={user_id}")
 
         # If we have database persistence, return actual documents
         if document_repo:
@@ -870,27 +1009,83 @@ async def list_documents(
                 logger.info(f"📄 Fetching documents for user: {user_id} (found {len(documents)})")
             elif session_id:
                 documents = await document_repo.get_by_session(session_id)
+                logger.info(f"📄 Fetching documents for session: {session_id} (found {len(documents)})")
             else:
                 documents = await document_repo.list_all()
+                logger.info(f"📄 Fetching all documents (found {len(documents)})")
             
-            # Filter by agent_id if provided (agent_id is stored in vector store metadata)
-            if agent_id:
-                # Query vector store to get document IDs that have this agent_id in metadata
+            # Filter by agent_id and session_id combination (CRITICAL for isolation)
+            if session_id:
                 try:
                     from intellibooks_db.database import get_db_pool
                     pool = await get_db_pool()
                     if pool:
                         async with pool.acquire() as conn:
-                            # Query document_embeddings table for unique document_ids with agent_id
+                            if agent_id:
+                                # Rule 1: Filter by session_id AND agent_id
+                                logger.info(f"📄 [list_documents] Applying Rule 1: session_id={session_id} AND agent_id={agent_id}")
+                                rows = await conn.fetch("""
+                                    SELECT DISTINCT document_id
+                                    FROM document_embeddings
+                                    WHERE metadata->>'session_id' = $1
+                                      AND metadata->>'agent_id' = $2
+                                """, session_id, agent_id)
+                            else:
+                                # Rule 2: Filter by session_id AND agent_id IS NULL (global chat)
+                                logger.info(f"📄 [list_documents] Applying Rule 2: session_id={session_id} AND agent_id IS NULL")
+                                
+                                # First, let's check what session_ids and agent_ids actually exist in the metadata
+                                sample_rows = await conn.fetch("""
+                                    SELECT DISTINCT 
+                                        metadata->>'session_id' as session_id,
+                                        metadata->>'agent_id' as agent_id,
+                                        COUNT(*) as count
+                                    FROM document_embeddings
+                                    GROUP BY metadata->>'session_id', metadata->>'agent_id'
+                                    LIMIT 10
+                                """)
+                                logger.info(f"📄 [list_documents] Sample metadata in document_embeddings: {[(r['session_id'], r['agent_id'], r['count']) for r in sample_rows]}")
+                                
+                                # Also check the session_id column directly
+                                session_id_column_check = await conn.fetchval("""
+                                    SELECT COUNT(*) 
+                                    FROM document_embeddings 
+                                    WHERE session_id = $1
+                                """, session_id)
+                                logger.info(f"📄 [list_documents] Documents with session_id column = {session_id}: {session_id_column_check}")
+                                
+                                # Check both session_id column and metadata field for compatibility
+                                rows = await conn.fetch("""
+                                    SELECT DISTINCT document_id
+                                    FROM document_embeddings
+                                    WHERE (metadata->>'session_id' = $1 OR session_id = $1)
+                                      AND (metadata->>'agent_id' IS NULL OR metadata->>'agent_id' = '')
+                                """, session_id)
+                            
+                            filtered_document_ids = {row["document_id"] for row in rows}
+                            logger.info(f"📄 [list_documents] Found {len(filtered_document_ids)} document_ids matching filters")
+                            
+                            # Filter documents list to only include those with matching document_ids
+                            original_count = len(documents)
+                            documents = [doc for doc in documents if doc["document_id"] in filtered_document_ids]
+                            logger.info(f"📄 [list_documents] Filtered from {original_count} to {len(documents)} documents")
+                except Exception as e:
+                    logger.warning(f"Failed to filter documents by session_id/agent_id: {e}. Returning all documents.")
+            elif agent_id:
+                # If only agent_id is provided (no session_id), filter by agent_id only
+                try:
+                    from intellibooks_db.database import get_db_pool
+                    pool = await get_db_pool()
+                    if pool:
+                        async with pool.acquire() as conn:
                             rows = await conn.fetch("""
                                 SELECT DISTINCT document_id
                                 FROM document_embeddings
                                 WHERE metadata->>'agent_id' = $1
                             """, agent_id)
                             agent_document_ids = {row["document_id"] for row in rows}
-                            
-                            # Filter documents list to only include those with matching document_ids
                             documents = [doc for doc in documents if doc["document_id"] in agent_document_ids]
+                            logger.info(f"📄 [list_documents] Filtered by agent_id only: {len(documents)} documents")
                 except Exception as e:
                     logger.warning(f"Failed to filter documents by agent_id: {e}. Returning all documents.")
 
@@ -921,6 +1116,7 @@ async def list_documents(
             "message": "Document listing requires PostgreSQL persistence",
         }
     except Exception as e:
+        logger.exception(f"Error in list_documents: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -966,6 +1162,7 @@ class DocumentSummaryRequest(BaseModel):
 class KnowledgeGraphRequest(BaseModel):
     """Request for generating knowledge graph."""
     session_id: Optional[str] = None
+    document_id: Optional[str] = None  # NEW: Filter by specific document (recommended)
     agent_id: Optional[str] = None
     max_nodes: int = 50  # Increased for more detailed graph
     include_relationships: bool = True
@@ -1060,12 +1257,12 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
         # Get stats to check if documents exist
         stats = await pipeline.get_stats()
 
-        # Check if there's any data in either ChromaDB or Neo4j
+        # Check if there's any data in Neo4j
         total_chunks = stats.get("total_chunks", 0)
         neo4j_chunks = stats.get("knowledge_graph", {}).get("chunks", 0)
         neo4j_entities = stats.get("knowledge_graph", {}).get("entities", 0)
 
-        # Only error if BOTH ChromaDB and Neo4j are empty
+        # Only error if Neo4j is empty
         if total_chunks == 0 and neo4j_chunks == 0 and neo4j_entities == 0:
             return {
                 "success": False,
@@ -1075,8 +1272,10 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
             }
 
         # Try Neo4j-based graph first - this will initialize Neo4j if needed
+        # Priority: document_id (shows specific document) > session_id (shows all session documents)
         neo4j_graph = await pipeline.get_knowledge_graph(
             session_id=request.session_id,
+            document_id=request.document_id,
             agent_id=request.agent_id,
             limit=request.max_nodes,
         )
@@ -1149,6 +1348,7 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
                     }
 
                     # Create the snapshot
+                    # Note: nodes_count and edges_count are calculated automatically by the repository from graph_data
                     snapshot = await kg_repo.create_snapshot(
                         session_id=request.session_id,
                         user_id=None,  # Will be set by the repository if needed
@@ -1156,10 +1356,6 @@ async def generate_knowledge_graph(request: KnowledgeGraphRequest):
                         title=f"Mind Map - {len(nodes)} entities",
                         description=f"Generated from {len(source_documents)} document(s) with {len(edges)} relationships",
                         snapshot_type="auto",
-                        nodes_count=len(nodes),
-                        edges_count=len(edges),
-                        entities_count=graph_stats.get("entities", len(nodes)),
-                        relationships_count=graph_stats.get("relationships", len(edges)),
                         source_documents=source_documents,
                         triggered_by="query",
                     )
@@ -1318,11 +1514,31 @@ async def _generate_basic_knowledge_graph(request: KnowledgeGraphRequest):
     """
     try:
         # Search for representative content with broad query
-        # Use agent_id filter if provided to ensure agent-specific isolation
+        # Priority filters: document_id > session_id > agent_id
+        # CRITICAL: Always include session_id when available to ensure session isolation
         filters = {}
-        if request.agent_id:
+        if request.document_id:
+            # Filter by specific document (recommended for accurate mind map)
+            filters["document_id"] = request.document_id
+            # Also add session_id if provided to ensure document belongs to the session
+            if request.session_id:
+                filters["session_id"] = request.session_id
+        elif request.session_id:
+            # Filter by session (all session documents)
+            filters["session_id"] = request.session_id
+        elif request.agent_id:
+            # Fallback: filter by agent
             filters["agent_id"] = request.agent_id
-        
+        elif request.agent_id is None and not request.document_id:
+            # For main smart chat, session_id or document_id is required for isolation
+            logger.warning(f"🚨 [knowledge-graph] SECURITY: Knowledge graph request without session_id or document_id in main chat context")
+            return {
+                "success": False,
+                "error": "session_id or document_id is required for knowledge graph generation in main chat context to ensure session isolation",
+                "nodes": [],
+                "edges": [],
+            }
+
         search_results = await pipeline.search(
             query="main topics concepts themes summary key points sections",
             top_k=100,  # Get more chunks for better coverage

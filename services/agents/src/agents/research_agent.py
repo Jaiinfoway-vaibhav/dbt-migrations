@@ -144,12 +144,27 @@ DO NOT use knowledge_search for live data. Try again with the correct tool."""
 
     # Extract agent_id from filters if present
     agent_id = None
-    if filters and "agent_id" in filters:
-        agent_id = filters.get("agent_id")
-        logger.info(f"🔍 [knowledge_search] Agent ID found in filters: {agent_id}")
+    document_id = None
+    session_id = None
+    if filters:
+        if "agent_id" in filters:
+            agent_id = filters.get("agent_id")
+            logger.info(f"🔍 [knowledge_search] Agent ID found in filters: {agent_id}")
+        else:
+            logger.info(f"🔍 [knowledge_search] No agent_id in filters - will use default collection and filter out agent-specific docs")
+        if "document_id" in filters:
+            document_id = filters.get("document_id")
+            logger.info(f"🔍 [knowledge_search] Document ID found in filters: {document_id}")
+        else:
+            logger.info(f"🔍 [knowledge_search] No document_id in filters - will use default collection and filter out document-specific docs")
+        if "session_id" in filters:
+            session_id = filters.get("session_id")
+            logger.info(f"🔍 [knowledge_search] Session ID found in filters: {session_id}")
+        else:
+            logger.info(f"🔍 [knowledge_search] No session_id in filters - will use default collection and filter out session-specific docs")
     else:
-        logger.info(f"🔍 [knowledge_search] No agent_id in filters - will use default collection and filter out agent-specific docs")
-    
+        import json
+        logger.error(f"No filters are provided to knowledge_search {filters}")
     start_time = time.time()
     error = None
     
@@ -165,6 +180,8 @@ DO NOT use knowledge_search for live data. Try again with the correct tool."""
                     "filters": filters,
                     "skip_llm": True,  # Skip RAG's LLM to avoid double processing
                     "agent_id": agent_id,  # Pass agent_id for isolated collection
+                    "document_id": document_id,  # Pass document_id for isolated collection
+                    "session_id": session_id,  # Pass session_id for isolated collection
                 }
             )
             response.raise_for_status()
@@ -297,6 +314,7 @@ DO NOT use knowledge_search for live data. Try again with the correct tool."""
 def query_knowledge_base(
     question: str,
     max_results: int = 5,
+    filters: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
     Query the knowledge base and return a formatted answer with sources.
@@ -304,11 +322,15 @@ def query_knowledge_base(
     Args:
         question: The research question
         max_results: Maximum number of sources to include
+        filters: Optional metadata filters (e.g., {"session_id": "123"})
+            "agent_id": agent_id,  # Pass agent_id for isolated collection
+            "document_id": document_id,  # Pass document_id for isolated collection
+            "session_id": session_id,  # Pass session_id for isolated collection
 
     Returns:
         Formatted string with answer and source citations
     """
-    result = knowledge_search(question, top_k=max_results)
+    result = knowledge_search(question, top_k=max_results, filters=filters if filters else None)
 
     if result.get("error"):
         return result["answer"]
@@ -1323,49 +1345,6 @@ def query_neo4j(
         return f"❌ Neo4j query failed: {e}"
 
 
-def search_vector_store(
-    query: str,
-    collection: str = "default",
-    top_k: int = 5,
-) -> str:
-    """
-    Search the pgvector/ChromaDB vector store for similar documents.
-
-    This is useful for semantic search across embedded documents.
-
-    Args:
-        query: Search query text
-        collection: Collection name (default: "default")
-        top_k: Number of results (default: 5)
-
-    Returns:
-        Formatted search results with similarity scores
-    """
-    logger.info(f"🔍 Vector search: '{query}' in collection '{collection}'")
-
-    # Use knowledge_search which already handles vector search
-    result = knowledge_search(query, top_k=top_k)
-
-    if result.get("error"):
-        return f"❌ Vector search failed: {result.get('error')}"
-
-    sources = result.get("sources", [])
-    if not sources:
-        return "No similar documents found in vector store."
-
-    lines = [f"🔍 Found {len(sources)} similar documents:\n"]
-
-    for i, src in enumerate(sources, 1):
-        score = src.get("score", 0.0)
-        preview = src.get("preview", "")[:200]
-        doc_id = src.get("transcript_id") or src.get("document_id", "unknown")
-
-        lines.append(f"\n{i}. **Document: {doc_id}** (Score: {score:.3f})")
-        lines.append(f"   {preview}...")
-
-    return "\n".join(lines)
-
-
 # ============ LOCAL FILESYSTEM INTEGRATION ============
 
 def list_local_files(
@@ -1446,7 +1425,7 @@ def list_local_files(
 class ResearchAgent(BaseAgent):
     """Research Agent using LangChain Deep Agents with RAG integration."""
 
-    def __init__(self, session_id: Optional[str] = None, user_id: Optional[str] = None, enable_memory: bool = True):
+    def __init__(self, session_id: Optional[str] = None, user_id: Optional[str] = None, enable_memory: bool = True, document_id: Optional[str] = None, agent_id: Optional[str] = None):
         if not DEEP_AGENTS_AVAILABLE:
             raise ImportError(
                 "Deep Agents not available. Install with: pip install deepagents"
@@ -1462,6 +1441,18 @@ class ResearchAgent(BaseAgent):
         self.user_id = user_id  # For accessing user's emails, repos, etc.
         self.enable_memory = enable_memory
         self.memory_manager = None  # Will be initialized if memory is enabled
+        self.document_id = document_id  # For document-specific RAG filtering
+        self._rag_agent_id = agent_id  # For agent-specific RAG filtering (avoid conflict with BaseAgent.agent_id property)
+        
+        if document_id:
+            logger.info(f"🔍 [ResearchAgent] Document ID found: {document_id}")
+        else:
+            logger.info(f"🔍 [ResearchAgent] No document ID provided")
+        
+        if agent_id:
+            logger.info(f"🔍 [ResearchAgent] Agent ID found: {agent_id}")
+        else:
+            logger.info(f"🔍 [ResearchAgent] No agent ID provided")
         
         # Get LLM settings
         llm_settings = create_llm_settings()
@@ -1686,16 +1677,27 @@ Remember: You have access to powerful integrations. Use them intelligently to he
             """Search UPLOADED documents (PDFs, docs) in current session knowledge base. NOT for emails/repos."""
             if filters is None:
                 filters = {}
-            # Add session_id filter if session_id is not "default"
-            if self.session_id and self.session_id != "default":
+            # Priority 1: Filter by document_id if specified (most specific)
+            if self.document_id:
+                filters["document_id"] = self.document_id
+            # Priority 2: Filter by session_id if session_id is not "default"
+            elif self.session_id and self.session_id != "default":
                 filters["session_id"] = self.session_id
+            elif self._rag_agent_id:
+                filters["agent_id"] = self._rag_agent_id
             return knowledge_search(query, top_k=top_k, filters=filters)
 
         def session_query_knowledge_base(question: str, max_results: int = 5) -> str:
             """Query UPLOADED documents in knowledge base. Use list_gmail_messages/list_zoho_messages for emails."""
             filters = {}
-            if self.session_id and self.session_id != "default":
+            # Priority 1: Filter by document_id if specified (most specific)
+            if self.document_id:
+                filters["document_id"] = self.document_id
+            # Priority 2: Filter by session_id if session_id is not "default"
+            elif self.session_id and self.session_id != "default":
                 filters["session_id"] = self.session_id
+            elif self._rag_agent_id:
+                filters["agent_id"] = self._rag_agent_id
             result = knowledge_search(question, top_k=max_results, filters=filters if filters else None)
 
             if result.get("error"):
@@ -1715,6 +1717,41 @@ Remember: You have access to powerful integrations. Use them intelligently to he
                     )
 
             return "\n".join(response_parts)
+
+        def session_search_vector_store(query: str, collection: str = "default", top_k: int = 5) -> str:
+            """Search the pgvector/ChromaDB vector store for similar documents in current session knowledge base."""
+            # Build filters with session_id for session isolation
+            filters = {}
+            # Priority 1: Filter by document_id if specified (most specific)
+            if self.document_id:
+                filters["document_id"] = self.document_id
+            # Priority 2: Filter by session_id if session_id is not "default"
+            elif self.session_id and self.session_id != "default":
+                filters["session_id"] = self.session_id
+            elif self._rag_agent_id:
+                filters["agent_id"] = self._rag_agent_id
+            
+            # Use knowledge_search which already handles vector search
+            result = knowledge_search(query, top_k=top_k, filters=filters if filters else None)
+            
+            if result.get("error"):
+                return f"❌ Vector search failed: {result.get('error')}"
+            
+            sources = result.get("sources", [])
+            if not sources:
+                return "No similar documents found in vector store."
+            
+            lines = [f"🔍 Found {len(sources)} similar documents:\n"]
+            
+            for i, src in enumerate(sources, 1):
+                score = src.get("score", 0.0)
+                preview = src.get("preview", "")[:200] if src.get("preview") else (src.get("content_preview", "")[:200] if src.get("content_preview") else "")
+                doc_id = src.get("transcript_id") or src.get("document_id", "unknown")
+                
+                lines.append(f"\n{i}. **Document: {doc_id}** (Score: {score:.3f})")
+                lines.append(f"   {preview}...")
+            
+            return "\n".join(lines)
 
         # Create user-scoped wrappers for integration tools (emails, repos, etc.)
         # These automatically pass the user_id to fetch the user's data
@@ -1740,7 +1777,7 @@ Remember: You have access to powerful integrations. Use them intelligently to he
             # Knowledge Base & RAG (session-scoped - ONLY for uploaded documents)
             session_knowledge_search,
             session_query_knowledge_base,
-            search_vector_store,
+            session_search_vector_store,
             # GitHub
             get_github_repos,
             list_github_repos,
@@ -1963,11 +2000,18 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 or input_data.get("message")
                 or input_data.get("text", "")
             )
-            
+
             if not query:
                 result.error = "No research query provided"
                 result.mark_complete()
                 return result
+
+            # Extract document_id if provided for document-specific RAG filtering
+            if "document_id" in input_data:
+                self.document_id = input_data.get("document_id")
+                self.logger.info(f"📄 Document-specific RAG filtering enabled: document_id={self.document_id}")
+            else:
+                self.document_id = None
 
             # Apply guardrails to input BEFORE invoking deep agent (same pattern as ChatAgent)
             from ..middleware import GuardrailsMiddleware
@@ -2045,7 +2089,13 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 # Try to get a quick answer directly from knowledge_search
                 timeout_response = "I apologize, but the request took too long to process. Let me try a simpler approach."
                 try:
-                    search_result = knowledge_search(query, top_k=5)
+                    # Build filters with session_id for session isolation
+                    filters = {}
+                    if self.document_id:
+                        filters["document_id"] = self.document_id
+                    elif self.session_id and self.session_id != "default":
+                        filters["session_id"] = self.session_id
+                    search_result = knowledge_search(query, top_k=5, filters=filters if filters else None)
                     if search_result.get("answer"):
                         timeout_response = search_result["answer"]
                         result.success = True
@@ -2170,7 +2220,7 @@ Focus on identifying patterns, connections, and key insights across sources.""",
                 # Zoom
                 'list_zoom_meetings', 'list_zoom_recordings',
                 # Databases
-                'query_postgresql', 'query_neo4j', 'search_vector_store',
+                'query_postgresql', 'query_neo4j', 'session_search_vector_store',
                 # Local files
                 'list_local_files',
             ]
@@ -2264,7 +2314,13 @@ Focus on identifying patterns, connections, and key insights across sources.""",
             if not sources:
                 self.logger.info("🔍 No sources in tool results, calling knowledge_search directly to get sources...")
                 try:
-                    search_result = knowledge_search(query, top_k=5)
+                    # Build filters with session_id for session isolation
+                    filters = {}
+                    if self.document_id:
+                        filters["document_id"] = self.document_id
+                    elif self.session_id and self.session_id != "default":
+                        filters["session_id"] = self.session_id
+                    search_result = knowledge_search(query, top_k=5, filters=filters if filters else None)
                     if search_result.get("sources"):
                         sources = search_result["sources"]
                         confidence = search_result.get("confidence", 0.0)

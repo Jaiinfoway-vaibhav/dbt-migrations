@@ -83,6 +83,9 @@ from .models import (
 from .storage import list_user_agents, update_agent_last_used
 from .agent_loader import load_agent_from_db, get_agent_summary
 from .database import init_schema, get_db_pool, close_db_pool
+from services.agents.src.llm_factory import create_llm_settings
+
+llm_settings = create_llm_settings()
 
 app = FastAPI(
     title="Agent Factory",
@@ -145,7 +148,7 @@ class AgentIdentity(BaseModel):
 
 class AgentConfig(BaseModel):
     llm_provider: str = "openrouter"  # openai, anthropic, openrouter
-    llm_model: str = "anthropic/claude-sonnet-4"
+    llm_model: str = llm_settings.get("model", "anthropic/claude-sonnet-4")
     temperature: float = 0.7
     max_tokens: int = 4096
     system_prompt: Optional[str] = None
@@ -511,6 +514,7 @@ Respond with a JSON object containing:
 Only include tools from the available list. Be specific and practical.
 """
 
+
     try:
         response = await client.post(
             "https://openrouter.ai/api/v1/chat/completions",
@@ -519,7 +523,7 @@ Only include tools from the available list. Be specific and practical.
                 "Content-Type": "application/json",
             },
             json={
-                "model": "anthropic/claude-sonnet-4",
+                "model": llm_settings.get("model", "anthropic/claude-sonnet-4"),
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": prompt},
@@ -1182,7 +1186,7 @@ class CreateDirectAgentRequest(BaseModel):
     policy_config: Optional[PolicyConfigRequest] = Field(default=None, description="Policy and compliance configuration")
     llm_config: Dict[str, Any] = Field(default_factory=lambda: {
         "provider": "openrouter",
-        "model": "anthropic/claude-sonnet-4",
+        "model": llm_settings.get("model", "anthropic/claude-sonnet-4"),
         "temperature": 0.7,
         "max_tokens": 4096,
     })
@@ -2013,7 +2017,7 @@ async def update_agent(
         # Extract LLM config
         llm_config = request.llm_config
         llm_provider = llm_config.get("provider", "openrouter")
-        llm_model = llm_config.get("model", "anthropic/claude-sonnet-4")
+        llm_model = llm_config.get("model", llm_settings.get("model", "anthropic/claude-sonnet-4"))
         llm_temperature = llm_config.get("temperature", 0.7)
         llm_max_tokens = llm_config.get("max_tokens", 4096)
         

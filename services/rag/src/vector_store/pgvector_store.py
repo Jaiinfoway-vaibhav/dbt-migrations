@@ -55,7 +55,7 @@ def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
 
             # Use local_files_only if model is already cached to avoid HuggingFace timeouts
             try:
-                _sentence_transformer = SentenceTransformer(model_name, cache_folder=cache_dir, local_files_only=True)
+                _sentence_transformer = SentenceTransformer(model_name, cache_folder=cache_dir)
                 logger.info(f"Loaded embedding model from cache: {model_name}")
             except Exception as e:
                 # If not in cache, download with increased timeout
@@ -63,10 +63,14 @@ def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
                 _sentence_transformer = SentenceTransformer(model_name, cache_folder=cache_dir)
                 logger.info(f"Downloaded and loaded embedding model: {model_name}")
         except ImportError:
-            logger.warning("SentenceTransformer not available, using simple embeddings")
-            _sentence_transformer = SimpleEmbedder()
+            logger.warning("SentenceTransformer not available, trying FlagEmbedding fallback...")
+            try:
+                _sentence_transformer = FlagEmbeddingFallback()
+                logger.info("✅ Using FlagEmbedding as fallback embedding model")
+            except Exception as e:
+                logger.error(f"FlagEmbedding fallback also failed: {e}, using SimpleEmbedder as last resort")
+                _sentence_transformer = SimpleEmbedder()
     return _sentence_transformer
-
 
 def get_pgvector_settings():
     """Get PostgreSQL pgvector settings from environment."""
@@ -106,8 +110,69 @@ def get_pgvector_settings():
     }
 
 
+class FlagEmbeddingFallback:
+    """FlagEmbedding fallback embedder using BAAI/bge-small-en-v1.5 (384 dims).
+    
+    Provides real semantic embeddings when sentence-transformers is unavailable.
+    Uses FlagEmbedding library which is actively maintained and has no HuggingFace dependency issues.
+    """
+    
+    def __init__(self, model_name: str = None, dim: int = 384):
+        """Initialize FlagEmbedding fallback.
+        
+        Args:
+            model_name: Model name (defaults to EMBEDDING_FALLBACK_MODEL env var or BAAI/bge-small-en-v1.5)
+            dim: Embedding dimension (384 for bge-small-en-v1.5)
+        """
+        try:
+            from FlagEmbedding import FlagModel
+            
+            # Get model name from env or use default
+            if model_name is None:
+                model_name = os.getenv("EMBEDDING_FALLBACK_MODEL", "BAAI/bge-small-en-v1.5")
+            
+            self.model_name = model_name
+            self.dim = dim
+            
+            logger.info(f"Loading FlagEmbedding model: {model_name}")
+            self.model = FlagModel(model_name, query_instruction_for_retrieval="Represent this sentence for searching relevant passages:")
+            logger.info(f"✅ FlagEmbedding model loaded: {model_name}")
+        except ImportError:
+            raise ImportError("FlagEmbedding not available. Install with: pip install FlagEmbedding>=1.2.0")
+        except Exception as e:
+            raise RuntimeError(f"Failed to load FlagEmbedding model {model_name}: {e}")
+    
+    def encode(self, texts: List[str], convert_to_numpy: bool = True) -> np.ndarray:
+        """Generate embeddings for texts using FlagEmbedding.
+        
+        Args:
+            texts: List of text strings to embed
+            convert_to_numpy: Whether to convert to numpy array (default: True)
+            
+        Returns:
+            numpy array of embeddings with shape (len(texts), dim)
+        """
+        if isinstance(texts, str):
+            texts = [texts]
+        
+        # FlagModel.encode() returns numpy array directly
+        embeddings = self.model.encode(texts)
+        
+        if convert_to_numpy:
+            if not isinstance(embeddings, np.ndarray):
+                embeddings = np.array(embeddings)
+        else:
+            embeddings = embeddings.tolist()
+        
+        return embeddings
+
+
 class SimpleEmbedder:
-    """Simple fallback embedder using hash-based embeddings."""
+    """Simple fallback embedder using hash-based embeddings.
+    
+    This is a last resort fallback when both SentenceTransformer and FlagEmbedding fail.
+    Uses hash-based random embeddings which are NOT semantic but provide consistent results.
+    """
 
     def __init__(self, dim: int = 384):
         self.dim = dim
@@ -300,6 +365,16 @@ class PgVectorStore:
                 # Extract session_id and document_id from metadata or use defaults
                 session_id = metadatas[i].get("session_id", "default")
                 document_id = metadatas[i].get("document_id", doc.id.split("_chunk_")[0] if "_chunk_" in doc.id else doc.id)
+                agent_id = metadatas[i].get("agent_id")
+
+                # Log metadata being stored (first chunk only to avoid spam)
+                if i == 0:
+                    logger.info(f"📦 [add_documents] Storing chunk {doc.id[:50]}... with metadata:")
+                    logger.info(f"   session_id (column): {session_id}")
+                    logger.info(f"   session_id (metadata): {metadatas[i].get('session_id')}")
+                    logger.info(f"   agent_id (metadata): {agent_id}")
+                    logger.info(f"   document_id: {document_id}")
+                    logger.info(f"   Full metadata keys: {list(metadatas[i].keys())}")
 
                 await conn.execute("""
                     INSERT INTO document_embeddings
@@ -331,7 +406,16 @@ class PgVectorStore:
         top_k: int = 5,
         filters: Optional[Dict[str, Any]] = None,
     ) -> List[SearchResult]:
-        """Search for similar documents using cosine similarity."""
+        """Search for similar documents using cosine similarity.
+        
+        Args:
+            query: Search query text
+            top_k: Number of results to return
+            filters: Optional metadata filters. Special handling:
+                - If agent_id is None or empty string, filters for documents where agent_id IS NULL
+                - If agent_id is provided, filters for documents with that agent_id
+                - session_id is always required when filtering (users are always in a session)
+        """
         await self._ensure_initialized()
 
         # Generate query embedding
@@ -340,21 +424,34 @@ class PgVectorStore:
 
         pool = await self._get_pool()
         async with pool.acquire() as conn:
-            # Build filter clause
+            # Build filter clause with proper NULL handling
             filter_clause = ""
             filter_params = []
             param_idx = 3  # $1 is embedding, $2 is top_k
 
+            # Get total count before filtering for logging
+            total_count_before_filter = await conn.fetchval("SELECT COUNT(*) FROM document_embeddings")
+
             if filters:
                 filter_conditions = []
                 for key, value in filters.items():
-                    if isinstance(value, list):
+                    # Special handling for agent_id: None or empty string means filter for NULL
+                    if key == "agent_id" and (value is None or value == "" or value == "null"):
+                        filter_conditions.append("(metadata->>'agent_id' IS NULL OR metadata->>'agent_id' = '')")
+                        # No parameter needed for NULL check
+                    elif key == "agent_id" and value is not None:
+                        # Filter for specific agent_id
+                        filter_conditions.append(f"metadata->>'{key}' = ${param_idx}")
+                        filter_params.append(str(value))
+                        param_idx += 1
+                    elif isinstance(value, list):
                         # Handle IN clause
                         placeholders = ", ".join(f"${param_idx + i}" for i in range(len(value)))
                         filter_conditions.append(f"metadata->>'{key}' IN ({placeholders})")
-                        filter_params.extend(value)
+                        filter_params.extend([str(v) for v in value])
                         param_idx += len(value)
                     else:
+                        # Regular equality filter
                         filter_conditions.append(f"metadata->>'{key}' = ${param_idx}")
                         filter_params.append(str(value))
                         param_idx += 1
@@ -375,12 +472,19 @@ class PgVectorStore:
                 LIMIT $2
             """
 
+            # Log filter details
+            session_id = filters.get("session_id") if filters else None
+            agent_id = filters.get("agent_id") if filters else None
             logger.info(f"🔍 PgVectorStore.search: query length={len(query)}, top_k={top_k}")
+            logger.info(f"   Filters: session_id={session_id}, agent_id={agent_id}")
+            logger.info(f"   Filter clause: {filter_clause}")
+            logger.info(f"   Total documents before filter: {total_count_before_filter}")
 
             rows = await conn.fetch(query_sql, embedding_str, top_k, *filter_params)
 
             # Convert to SearchResult objects
             results = []
+            sample_metadata = []
             for row in rows:
                 metadata = row["metadata"] if row["metadata"] else {}
                 if isinstance(metadata, str):
@@ -392,10 +496,52 @@ class PgVectorStore:
                     score=float(row["similarity"]),
                     metadata=metadata,
                 ))
+                
+                # Collect sample metadata for logging (first 3 results)
+                if len(sample_metadata) < 3:
+                    sample_metadata.append({
+                        "chunk_id": row["chunk_id"],
+                        "session_id": metadata.get("session_id"),
+                        "agent_id": metadata.get("agent_id"),
+                        "document_id": metadata.get("document_id"),
+                    })
 
-            logger.info(f"✅ PgVectorStore returned {len(results)} results")
+            # Log results with MLflow integration
+            logger.info(f"✅ PgVectorStore returned {len(results)} results (filtered from {total_count_before_filter} total)")
             for i, r in enumerate(results):
-                logger.info(f"   [{i+1}] ID: {r.id}, Score: {r.score:.4f}")
+                logger.info(f"   [{i+1}] ID: {r.id}, Score: {r.score:.4f}, session_id={r.metadata.get('session_id')}, agent_id={r.metadata.get('agent_id')}")
+            
+            # Log sample metadata
+            if sample_metadata:
+                logger.info(f"   Sample metadata: {json.dumps(sample_metadata, indent=2)}")
+
+            # MLflow integration: Store filter details in MLflow run description/tags
+            try:
+                import mlflow
+                if mlflow.active_run():
+                    # Add filter details to run description
+                    filter_details = {
+                        "session_id": session_id,
+                        "agent_id": agent_id,
+                        "filter_clause": filter_clause,
+                        "results_count": len(results),
+                        "total_before_filter": total_count_before_filter,
+                        "sample_metadata": sample_metadata,
+                    }
+                    mlflow.log_params({
+                        "search_session_id": str(session_id) if session_id else "None",
+                        "search_agent_id": str(agent_id) if agent_id else "None",
+                        "search_results_count": len(results),
+                        "search_total_before_filter": total_count_before_filter,
+                    })
+                    mlflow.set_tags({
+                        "isolation_mode": "session_and_agent" if (session_id and agent_id) else ("session_only" if session_id else "none"),
+                    })
+                    logger.info(f"📊 MLflow: Logged search filter details")
+            except ImportError:
+                logger.debug("MLflow not available, skipping MLflow logging")
+            except Exception as e:
+                logger.warning(f"Failed to log to MLflow: {e}")
 
             return results
 
@@ -449,6 +595,55 @@ class PgVectorStore:
         except Exception as e:
             logger.error(f"Failed to delete session documents: {e}")
             return False
+
+    async def delete_by_user_id(self, user_id: str, document_ids: list = None) -> int:
+        """Delete all documents for a user across all sessions.
+
+        Args:
+            user_id: The user_id to delete documents for
+            document_ids: Optional list of document_ids to delete (from documents table)
+
+        Returns:
+            Number of chunks deleted
+        """
+        await self._ensure_initialized()
+
+        try:
+            pool = await self._get_pool()
+            async with pool.acquire() as conn:
+                deleted_count = 0
+
+                # If we have document_ids from the database, use those
+                if document_ids:
+                    logger.info(f"Deleting chunks for {len(document_ids)} documents")
+                    result = await conn.execute(
+                        "DELETE FROM document_embeddings WHERE document_id = ANY($1)",
+                        document_ids
+                    )
+                    deleted_count = int(result.split()[-1]) if result and result.split() else 0
+                    logger.info(f"Deleted {deleted_count} chunks by document_ids for user {user_id}")
+                else:
+                    # Fallback: try metadata user_id (for newer chunks)
+                    result = await conn.execute(
+                        "DELETE FROM document_embeddings WHERE metadata->>'user_id' = $1",
+                        user_id
+                    )
+                    deleted_count = int(result.split()[-1]) if result and result.split() else 0
+                    logger.info(f"Deleted {deleted_count} chunks by metadata user_id for user {user_id}")
+
+                    # If nothing deleted by metadata, warn that old chunks exist
+                    if deleted_count == 0:
+                        total_chunks = await conn.fetchval("SELECT COUNT(*) FROM document_embeddings")
+                        if total_chunks > 0:
+                            logger.warning(
+                                f"⚠️ No chunks deleted by user_id, but {total_chunks} total chunks exist. "
+                                "These may be orphaned chunks from before user tracking was implemented."
+                            )
+
+                return deleted_count
+        except Exception as e:
+            logger.error(f"Failed to delete user documents from vector store: {e}")
+            return 0
 
     async def get_document(self, doc_id: str) -> Optional[Document]:
         """Get a document by ID."""

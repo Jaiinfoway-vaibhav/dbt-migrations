@@ -48,7 +48,7 @@ async def _try_connect(config: DatabaseConfig, host: str) -> Optional[Pool]:
                 max_size=config.max_pool_size,
                 command_timeout=60,
             ),
-            timeout=3.0  # 3 second timeout for connection
+            timeout=10.0  # 10 second timeout for connection (increased for slow servers)
         )
         # Test connection
         async with pool.acquire() as conn:

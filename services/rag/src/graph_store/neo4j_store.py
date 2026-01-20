@@ -453,16 +453,50 @@ class Neo4jStore:
         return {"entity": None, "relationships": []}
 
     async def get_knowledge_graph(self, session_id: Optional[str] = None,
+                                   document_id: Optional[str] = None,
                                    limit: int = 100) -> Dict[str, Any]:
         """
         Get the full knowledge graph for visualization.
         Returns nodes and edges in a format compatible with React Flow.
+
+        Args:
+            session_id: Filter by session (shows all documents in session)
+            document_id: Filter by specific document (recommended - shows only this document's entities)
+            limit: Maximum number of nodes to return
         """
         if not self._available:
             return {"nodes": [], "edges": []}
 
         # Query all entities and their relationships
-        if session_id:
+        # Priority: document_id > session_id > global
+        # CRITICAL: When document_id is provided, also check session_id if available to ensure session isolation
+        if document_id:
+            # RECOMMENDED: Filter by specific document for accurate mind map
+            # Also filter by session_id if provided to ensure document belongs to the session
+            if session_id:
+                query = """
+                MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {document_id: $document_id, session_id: $session_id, source: 'rag'})
+                WITH collect(DISTINCT e) as entities
+                UNWIND entities as e
+                OPTIONAL MATCH (e)-[r:RELATED_TO]-(other:Entity)
+                WHERE other IN entities
+                RETURN DISTINCT e, r, other
+                LIMIT $limit
+                """
+                params = {"document_id": document_id, "session_id": session_id, "limit": limit}
+            else:
+                query = """
+                MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {document_id: $document_id, source: 'rag'})
+                WITH collect(DISTINCT e) as entities
+                UNWIND entities as e
+                OPTIONAL MATCH (e)-[r:RELATED_TO]-(other:Entity)
+                WHERE other IN entities
+                RETURN DISTINCT e, r, other
+                LIMIT $limit
+                """
+                params = {"document_id": document_id, "limit": limit}
+        elif session_id:
+            # Fallback: Filter by session (may include multiple documents)
             query = """
             MATCH (e:Entity)-[:EXTRACTED_FROM]->(:Chunk)-[:PART_OF]->(d:Document {session_id: $session_id, source: 'rag'})
             WITH collect(DISTINCT e) as entities
@@ -474,7 +508,7 @@ class Neo4jStore:
             """
             params = {"session_id": session_id, "limit": limit}
         else:
-            # Global knowledge graph
+            # Global knowledge graph (all documents)
             query = """
             MATCH (e:Entity)
             OPTIONAL MATCH (e)-[r:RELATED_TO]->(other:Entity)
@@ -724,6 +758,29 @@ class Neo4jStore:
                 return True
         except Exception as e:
             logger.error(f"Failed to clear session {session_id} from Neo4j: {e}")
+            return False
+
+    async def clear_all(self) -> bool:
+        """Clear ALL nodes and relationships from Neo4j (FORCE MODE).
+
+        WARNING: This deletes everything in the database!
+        Use only for complete database reset.
+
+        Returns:
+            True if successful, False otherwise
+        """
+        if not self._available:
+            logger.warning("Neo4j not available, cannot clear")
+            return False
+
+        try:
+            async with self.session() as session:
+                query = "MATCH (n) DETACH DELETE n"
+                await session.run(query)
+                logger.warning("⚠️ CLEARED ALL Neo4j data (FORCE MODE)")
+                return True
+        except Exception as e:
+            logger.error(f"Failed to clear all Neo4j data: {e}")
             return False
 
 

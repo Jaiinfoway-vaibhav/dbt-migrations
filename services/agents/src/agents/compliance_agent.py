@@ -24,8 +24,8 @@ except ImportError:
 
 # Import RAG components for regulatory knowledge search
 try:
-    from services.rag.src.rag_pipeline import ChromaDBStore, RAGConfig, load_config
-    from services.rag.src.vector_store import ChromaVectorStore
+    from services.rag.src.rag_pipeline import RAGConfig, load_config
+    from services.rag.src.vector_store import VectorStore
     from services.rag.src.retriever import SemanticRetriever
     from services.rag.src.query_engine import RAGQueryEngine
     RAG_AVAILABLE = True
@@ -33,14 +33,14 @@ except ImportError:
     try:
         project_root = Path(__file__).parent.parent.parent.parent.parent
         sys.path.insert(0, str(project_root))
-        from services.rag.src.rag_pipeline import ChromaDBStore, RAGConfig, load_config
+        from services.rag.src.rag_pipeline import RAGConfig, load_config
+        from services.rag.src.vector_store import VectorStore
         from services.rag.src.retriever import SemanticRetriever
         from services.rag.src.query_engine import RAGQueryEngine
         RAG_AVAILABLE = True
     except ImportError as e:
         logging.warning(f"RAG components not available: {e}")
         RAG_AVAILABLE = False
-        ChromaDBStore = None
         RAGConfig = None
         SemanticRetriever = None
         RAGQueryEngine = None
@@ -81,10 +81,10 @@ def get_rag_engine():
     if _rag_engine is None and RAG_AVAILABLE:
         try:
             rag_config = load_config()
-            collection_name = rag_config.chroma_collection
+            collection_name = "intellibooks_knowledge"
             logger.info(f"Initializing RAG engine for compliance agent with collection: {collection_name}")
 
-            vector_store = ChromaVectorStore(
+            vector_store = VectorStore(
                 collection_name=collection_name,
                 embedding_model=rag_config.embedding_model,
             )

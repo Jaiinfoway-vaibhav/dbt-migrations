@@ -4,7 +4,7 @@ from typing import List, Optional, Dict, Any
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 import logging
 
-from ..vector_store import ChromaVectorStore, Document
+from ..vector_store import VectorStore, Document
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +14,7 @@ class DocumentIndexer:
 
     def __init__(
         self,
-        vector_store: ChromaVectorStore,
+        vector_store: VectorStore,
         chunk_size: int = 1000,
         chunk_overlap: int = 200,
     ):

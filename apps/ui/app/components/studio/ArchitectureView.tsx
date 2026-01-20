@@ -11,7 +11,7 @@ import {
     NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Expand, Minimize } from "lucide-react";
+import { Maximize2, Download, ThumbsUp, ThumbsDown, ChevronLeft, ChevronRight, Loader2, RefreshCw, Expand, Minimize, XCircle, Database } from "lucide-react";
 import { useUser } from '@clerk/nextjs';
 
 // RAG API Configuration
@@ -127,6 +127,8 @@ interface ArchitectureViewProps {
     graphData?: KnowledgeGraphData | null;
     agentId?: string;
     sessionId?: string | null;
+    documentId?: string | null; // Filter by specific document
+    documentName?: string | null; // Document name to display in header
 }
 
 const ArchitectureView: React.FC<ArchitectureViewProps> = ({
@@ -137,6 +139,8 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
     graphData: externalGraphData,
     agentId,
     sessionId,
+    documentId,
+    documentName,
 }) => {
     const { user } = useUser();
     const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(['root']));
@@ -155,6 +159,7 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 user_id: user?.id || 'anonymous',
                 max_nodes: 50,
                 mode: 'auto',
+                ...(documentId ? { document_id: documentId } : {}), // Priority: document_id
                 ...(agentId ? { agent_id: agentId } : {}),
                 ...(sessionId ? { session_id: sessionId } : {})
             };
@@ -188,15 +193,19 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                 setExpandedNodes(new Set(['root']));
             } else {
                 console.log('[ArchitectureView] ❌ No nodes or error:', data.error || 'No data available');
-                setError(data.error || 'No data available');
+                const errorMsg = data.error || (documentId
+                    ? 'No knowledge graph found for this document. The document may still be processing or may not have enough content to generate a graph.'
+                    : 'No documents indexed yet. Upload documents to generate a knowledge graph.');
+                setError(errorMsg);
             }
         } catch (err) {
             console.error('Error fetching knowledge graph:', err);
-            setError('Failed to load knowledge graph');
+            const errorMsg = err instanceof Error ? err.message : 'Failed to load knowledge graph';
+            setError(`⚠️ ${errorMsg}. Please try again or check your connection.`);
         } finally {
             setIsLoading(false);
         }
-    }, [user, agentId]);
+    }, [user, agentId, documentId, sessionId]);
 
     // Fetch data on mount if not provided externally, or when agentId changes
     useEffect(() => {
@@ -389,12 +398,22 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
 
                 {/* Header */}
                 <div className="flex items-center justify-between p-4 border-b border-gray-50 bg-white/50 backdrop-blur-sm z-20">
-                    <div className="space-y-1">
+                    <div className="space-y-1 flex-1 min-w-0">
                         {!isModal && (
                             <div className="flex items-center gap-2 text-[10px] text-gray-400 font-bold uppercase tracking-wider mb-2">
                                 <span className="cursor-pointer hover:text-gray-900 transition-colors">Studio</span>
                                 <span>&gt;</span>
                                 <span className="text-gray-900">Mindmap</span>
+                            </div>
+                        )}
+                        {/* Document name indicator */}
+                        {documentName && (
+                            <div className="flex items-center gap-2 mb-1">
+                                <div className="px-2 py-1 bg-blue-50 rounded-md">
+                                    <p className="text-xs font-medium text-blue-700 truncate max-w-[250px]" title={documentName}>
+                                        📄 {documentName}
+                                    </p>
+                                </div>
                             </div>
                         )}
                         <h2 className={`${isModal ? 'text-xl' : 'text-sm'} font-semibold text-gray-800 tracking-tight truncate max-w-[300px] lg:max-w-none`}>
@@ -427,12 +446,22 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                         </div>
                     ) : error ? (
                         <div className="absolute inset-0 flex items-center justify-center">
-                            <div className="flex flex-col items-center gap-3 text-center px-4">
-                                <p className="text-sm text-gray-500">{error}</p>
+                            <div className="flex flex-col items-center gap-4 text-center px-6 max-w-md">
+                                <div className="p-3 bg-red-50 rounded-full">
+                                    <XCircle className="w-8 h-8 text-red-500" />
+                                </div>
+                                <div>
+                                    <p className="text-sm font-medium text-gray-900 mb-1">Unable to Load Knowledge Graph</p>
+                                    <p className="text-sm text-gray-600">{error}</p>
+                                    {documentName && (
+                                        <p className="text-xs text-gray-400 mt-2">Document: {documentName}</p>
+                                    )}
+                                </div>
                                 <button
                                     onClick={fetchKnowledgeGraph}
-                                    className="px-4 py-2 bg-purple-500 text-white rounded-lg text-sm font-medium hover:bg-purple-600 transition-colors"
+                                    className="flex items-center gap-2 px-4 py-2 bg-purple-500 text-white rounded-lg text-sm font-medium hover:bg-purple-600 transition-colors"
                                 >
+                                    <RefreshCw size={14} />
                                     Try Again
                                 </button>
                             </div>
@@ -440,8 +469,11 @@ const ArchitectureView: React.FC<ArchitectureViewProps> = ({
                     ) : flowNodes.length === 0 ? (
                         <div className="absolute inset-0 flex items-center justify-center">
                             <div className="flex flex-col items-center gap-3 text-center px-4">
-                                <p className="text-sm text-gray-500">No documents indexed yet</p>
-                                <p className="text-xs text-gray-400">Upload documents to generate a knowledge graph</p>
+                                <Database className="w-12 h-12 text-gray-300" />
+                                <div>
+                                    <p className="text-sm font-medium text-gray-600 mb-1">No Knowledge Graph Available</p>
+                                    <p className="text-xs text-gray-400">Upload documents to generate a knowledge graph</p>
+                                </div>
                             </div>
                         </div>
                     ) : (

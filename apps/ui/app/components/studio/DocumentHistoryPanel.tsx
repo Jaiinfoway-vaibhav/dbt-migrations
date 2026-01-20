@@ -20,12 +20,13 @@ interface DocumentHistoryPanelProps {
     sessionId?: string;
     onClose: () => void;
     onRefresh?: () => void;
+    onDocumentSelect?: (documentId: string) => void;
 }
 
 import { RAG_SERVICE_URL } from "@/lib/config/api-urls";
 const RAG_API_URL = RAG_SERVICE_URL;
 
-const DocumentHistoryPanel: React.FC<DocumentHistoryPanelProps> = ({ sessionId, onClose, onRefresh }) => {
+const DocumentHistoryPanel: React.FC<DocumentHistoryPanelProps> = ({ sessionId, onClose, onRefresh, onDocumentSelect }) => {
     const { user } = useUser();
     const [documents, setDocuments] = useState<Document[]>([]);
     const [loading, setLoading] = useState(true);
@@ -223,7 +224,14 @@ const DocumentHistoryPanel: React.FC<DocumentHistoryPanelProps> = ({ sessionId, 
                         {documents.map((doc) => (
                             <div
                                 key={doc.document_id}
-                                className="bg-white border border-gray-200 rounded-xl p-4 hover:shadow-md transition-shadow"
+                                onClick={() => {
+                                    if (doc.status === 'ready' && onDocumentSelect) {
+                                        onDocumentSelect(doc.document_id);
+                                    }
+                                }}
+                                className={`bg-white border border-gray-200 rounded-xl p-4 transition-all ${
+                                    doc.status === 'ready' ? 'hover:shadow-md hover:border-blue-300 cursor-pointer' : ''
+                                }`}
                             >
                                 {/* Document Header */}
                                 <div className="flex items-start justify-between mb-3">

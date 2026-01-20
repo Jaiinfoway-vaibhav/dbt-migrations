@@ -295,7 +295,8 @@ export async function listDocuments(sessionId?: string): Promise<Document[]> {
 export async function uploadDocument(
     file: File,
     sessionId: string,
-    documentId?: string
+    documentId?: string,
+    userId?: string
 ): Promise<{
     success: boolean;
     document_id: string;
@@ -308,6 +309,9 @@ export async function uploadDocument(
     formData.append("session_id", sessionId);
     if (documentId) {
         formData.append("document_id", documentId);
+    }
+    if (userId) {
+        formData.append("user_id", userId);
     }
 
     const response = await fetch(`${RAG_API_URL}/api/rag/upload`, {

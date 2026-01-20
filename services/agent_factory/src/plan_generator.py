@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 from .models import AgentCapability, TrustLevel, ToolInfo, SubAgentInfo, AgentPlan
 from .tool_manager import ToolManager
 from .exceptions import ClarificationNeededError
+from services.agents.src.llm_factory import create_llm_settings
+
+llm_settings = create_llm_settings()
 
 # Load .env file from project root
 env_path = Path(__file__).parent.parent.parent.parent / ".env"
@@ -185,7 +188,7 @@ class AgentPlanGenerator:
                     # Fallback to direct creation
                     llm_settings = {
                         "provider": os.getenv("DEFAULT_LLM_PROVIDER", "openrouter"),
-                        "model": os.getenv("OPENROUTER_MODEL", "anthropic/claude-sonnet-4"),
+                        "model": os.getenv("OPENROUTER_MODEL", llm_settings.get("model", "anthropic/claude-sonnet-4")),
                         "api_key": os.getenv("OPENROUTER_API_KEY"),
                     }
                     logger.info(f"[LLM] Using fallback LLM settings: provider={llm_settings['provider']}, model={llm_settings['model']}")
@@ -197,7 +200,7 @@ class AgentPlanGenerator:
             logger.info(f"[LLM] Raw llm_settings from factory: {llm_settings}")
             
             provider = llm_settings.get("provider", "openrouter")
-            model = llm_settings.get("model", "anthropic/claude-sonnet-4")
+            model = llm_settings.get("model", llm_settings.get("model", "anthropic/claude-sonnet-4"))
             api_key = llm_settings.get("api_key")
             base_url = llm_settings.get("base_url")
             
@@ -212,11 +215,11 @@ class AgentPlanGenerator:
                         logger.info(f"[LLM] Using model from OPENROUTER_MODEL env: {model}")
                     else:
                         # Default to a capable model
-                        model = "anthropic/claude-sonnet-4"
+                        model = llm_settings.get("model", "anthropic/claude-sonnet-4")
                         logger.warning(f"[LLM] Forcing model to: {model} (Mistral 7B cannot handle complex JSON generation)")
                 elif not model or model == "":
                     # Fallback to a capable model
-                    model = env_model if env_model else "anthropic/claude-sonnet-4"
+                    model = env_model if env_model else llm_settings.get("model", "anthropic/claude-sonnet-4")
                     logger.info(f"[LLM] No model specified, using: {model}")
             
             logger.info(f"[LLM] LLM settings: provider={provider}, model={model}, base_url={base_url}")

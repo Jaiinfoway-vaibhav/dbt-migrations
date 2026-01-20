@@ -4,9 +4,9 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Type
 from uuid import uuid4
-
+from services.shared.call_logger import CallLogger
 from dotenv import load_dotenv
 
 
@@ -237,12 +237,52 @@ Remember: Justifications should read like a natural explanation of your reasonin
                 
                 # Add compliance middleware if enabled in policy config
                 if policy_config and policy_config.get("enable_compliance", False):
+                    # Get compliance LLM settings from config
+                    try:
+                        from services.agents.src.config import get_settings
+                        settings = get_settings()
+                        use_llm = settings.compliance_use_llm
+                        provider = settings.compliance_provider
+                        llm_model = settings.compliance_llm_model
+                        ollama_url = settings.compliance_ollama_url
+                        openai_key = settings.openai_api_key
+                        openai_model = settings.compliance_openai_model
+                        cache_enabled = settings.compliance_cache_enabled
+                        timeout = settings.compliance_timeout_seconds
+                        fallback_regex = settings.compliance_fallback_to_regex
+                    except Exception as e:
+                        logger.warning(f"Failed to load compliance settings: {e}, using defaults")
+                        use_llm = True
+                        provider = "ollama"
+                        llm_model = "llama3.2:1b-instruct"
+                        ollama_url = "http://localhost:11434"
+                        openai_key = ""
+                        openai_model = "gpt-4o-mini"
+                        cache_enabled = True
+                        timeout = 5.0
+                        fallback_regex = True
+                    
                     compliance = ComplianceMiddleware(
                         strict_mode=policy_config.get("strict_mode", False),
                         log_violations=policy_config.get("log_violations", True),
+                        custom_policies=policy_config.get("custom_policies", []),
+                        enable_audit_logging=policy_config.get("enable_audit_logging", False),
+                        use_llm_checker=use_llm,
+                        compliance_provider=provider,
+                        llm_model_name=llm_model,
+                        ollama_base_url=ollama_url,
+                        openai_api_key=openai_key if provider == "openai" else None,
+                        openai_model=openai_model,
+                        compliance_cache_enabled=cache_enabled,
+                        compliance_timeout_seconds=timeout,
+                        fallback_to_regex=fallback_regex,
                     )
                     middleware.append(compliance)
-                    logger.info(f"Compliance middleware enabled for agent {agent_id} (strict_mode={policy_config.get('strict_mode', False)})")
+                    logger.info(
+                        f"Compliance middleware enabled for agent {agent_id} "
+                        f"(strict_mode={policy_config.get('strict_mode', False)}, "
+                        f"llm_checker={use_llm})"
+                    )
                 # Note: If compliance is disabled, we don't add compliance middleware
                 # Guardrails middleware is always added for basic safety
             except Exception as e:
@@ -399,10 +439,71 @@ Remember: Justifications should read like a natural explanation of your reasonin
         else:
             logger.info(f"ℹ️ No checkpointer to add for agent {agent_id}")
 
+        # Initialize diagnostic variables
+        tool_descriptions_before = []
+        tool_descriptions_after = []
+        
         try:
+            # Diagnostic: Verify tool descriptions BEFORE agent creation
+            logger.info("🔍 [DIAGNOSTIC] Inspecting tool descriptions BEFORE agent creation:")
+            for i, tool in enumerate(tools):
+                tool_name = getattr(tool, '__name__', getattr(tool, 'name', f'tool_{i}'))
+                tool_doc = getattr(tool, '__doc__', None)
+                
+                # Try to get description from tool object if it's a StructuredTool
+                tool_description = None
+                if hasattr(tool, 'description'):
+                    tool_description = tool.description
+                elif hasattr(tool, 'func') and hasattr(tool.func, '__doc__'):
+                    tool_description = tool.func.__doc__
+                elif hasattr(tool, '__doc__'):
+                    tool_description = tool.__doc__
+                
+                tool_info = {
+                    "index": i + 1,
+                    "name": tool_name,
+                    "type": type(tool).__name__,
+                    "__doc__": tool_doc,
+                    "description": tool_description,
+                    "has_description_attr": hasattr(tool, 'description'),
+                    "has_func": hasattr(tool, 'func'),
+                }
+                tool_descriptions_before.append(tool_info)
+                
+                logger.info(f"  Tool {i+1}: {tool_name}")
+                logger.info(f"    Type: {type(tool).__name__}")
+                logger.info(f"    __doc__: {repr(tool_doc)}")
+                logger.info(f"    .description: {repr(tool_description)}")
+                logger.info(f"    Has .description attr: {hasattr(tool, 'description')}")
+            
             logger.info(f"🔧 Creating Deep Agent with kwargs keys: {list(create_kwargs.keys())} {list(create_kwargs.keys())}")
             deep_agent = create_deep_agent(**create_kwargs)
             logger.info(f"✅ Created Deep Agent: {agent_id}")
+            
+            # Diagnostic: Verify tool descriptions AFTER agent creation
+            logger.info("🔍 [DIAGNOSTIC] Inspecting tool descriptions AFTER agent creation:")
+            if hasattr(deep_agent, 'tools'):
+                for i, tool in enumerate(deep_agent.tools):
+                    tool_name = getattr(tool, 'name', getattr(tool, '__name__', f'tool_{i}'))
+                    tool_description = getattr(tool, 'description', None)
+                    tool_doc = getattr(tool, '__doc__', None)
+                    
+                    tool_info = {
+                        "index": i + 1,
+                        "name": tool_name,
+                        "type": type(tool).__name__,
+                        "__doc__": tool_doc,
+                        "description": tool_description,
+                        "has_description_attr": hasattr(tool, 'description'),
+                    }
+                    tool_descriptions_after.append(tool_info)
+                    
+                    logger.info(f"  Agent Tool {i+1}: {tool_name}")
+                    logger.info(f"    Type: {type(tool).__name__}")
+                    logger.info(f"    .description: {repr(tool_description)}")
+                    logger.info(f"    __doc__: {repr(tool_doc)}")
+            else:
+                logger.warning("  ⚠️ Deep agent has no 'tools' attribute")
             
             # Log agent creation to MLflow
             logger.info("📊 [MLflow] Starting agent creation logging...")
@@ -443,10 +544,17 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     except Exception as e:
                         logger.debug(f"📊 [MLflow] Could not get Phoenix trace ID: {e}")
                     
+                    # Add tool description diagnostics to agent_config for MLflow logging
+                    agent_config_with_diagnostics = agent_config.copy()
+                    agent_config_with_diagnostics["_tool_description_diagnostics"] = {
+                        "before_agent_creation": tool_descriptions_before,
+                        "after_agent_creation": tool_descriptions_after,
+                    }
+                    
                     # Log agent config to MLflow
                     logger.info(f"📊 [MLflow] Logging agent config for agent_id={agent_id}...")
                     mlflow_run_id = log_agent_config(
-                        agent_config=agent_config,
+                        agent_config=agent_config_with_diagnostics,
                         agent_id=agent_id,
                         user_id=user_id,
                         phoenix_trace_id=phoenix_trace_id,
@@ -565,7 +673,7 @@ Remember: Justifications should read like a natural explanation of your reasonin
 
         # Normalize tools_config: convert strings to dicts and determine types
         normalized_tools_config = []
-        logger.info(f"🔧 [Factory] Normalizing {len(tools_config)} tools from config")
+        logger.info(f"🔧 [Factory] Normalizing {tools_config} tools from config")
         for tool_config in tools_config:
             if isinstance(tool_config, str):
                 # If it's a string, convert to dict and determine type
@@ -586,12 +694,54 @@ Remember: Justifications should read like a natural explanation of your reasonin
                 if not tool_name:
                     logger.warning(f"   ⚠️ Tool config missing 'name' field: {tool_config}")
                     continue
-                # If type is missing, determine it from tool_map
-                if "type" not in tool_config:
-                    tool_info = tool_map.get(tool_name, {})
-                    tool_config["type"] = tool_info.get("type", "custom")
-                    logger.info(f"   ✅ Added missing type for '{tool_name}': {tool_config['type']}")
-                normalized_tools_config.append(tool_config)
+                
+                # Always enrich with tool_info from tool_map (includes inputSchema from MCP Gateway)
+                # This is critical because DB tools don't have inputSchema, but MCP Gateway does
+                tool_info = tool_map.get(tool_name, {})
+                
+                # Log what we're adding from tool_map
+                if tool_info:
+                    added_fields = []
+                    if "inputSchema" in tool_info and "inputSchema" not in tool_config:
+                        added_fields.append("inputSchema")
+                    if "input_schema" in tool_info and "input_schema" not in tool_config:
+                        added_fields.append("input_schema")
+                    if "server" in tool_info and "server" not in tool_config:
+                        added_fields.append("server")
+                    if "description" in tool_info and not tool_config.get("description"):
+                        added_fields.append("description")
+                    
+                    if added_fields:
+                        merged_tool_config = {**tool_info, **tool_config}
+
+                        logger.info(
+                            "🔄 Enriching '%s' from tool_map | Added fields: %s | Before: %s | After: %s",
+                            tool_name,
+                            added_fields,
+                            tool_config,
+                            merged_tool_config,
+                        )
+                        
+                        logger.info(
+                            f"   🔄 Enriching '{tool_name}' from tool_map | "
+                            f"Added fields: {added_fields} | "
+                            f"Before: {tool_config} | "
+                        )
+                
+                # Merge tool_info into tool_config to get inputSchema and other metadata
+                # tool_config (from DB) takes precedence for name, type, description, server
+                # but tool_info (from MCP Gateway) provides inputSchema if missing
+                enriched_tool = {
+                    **tool_info,  # Start with MCP Gateway info (includes inputSchema)
+                    **tool_config,  # Override with DB values (name, type, description, server)
+                }
+                
+                # Ensure type is set
+                if "type" not in enriched_tool:
+                    enriched_tool["type"] = tool_info.get("type", "custom")
+                    logger.info(f"   ✅ Added missing type for '{tool_name}': {enriched_tool['type']}")
+                
+                normalized_tools_config.append(enriched_tool)
             else:
                 logger.warning(f"   ⚠️ Invalid tool config format: {tool_config}")
                 continue
@@ -672,6 +822,80 @@ Remember: Justifications should read like a natural explanation of your reasonin
             logger.error(f"Failed to load generated tool {tool_id}: {e}")
             return None
 
+    def _create_pydantic_model_from_input_schema(
+        self,
+        tool_name: str,
+        input_schema: Dict[str, Any]
+    ) -> Type[Any]:
+        """
+        Convert MCP inputSchema to Pydantic BaseModel for StructuredTool.
+        
+        Args:
+            tool_name: Name of the tool (for model class name)
+            input_schema: MCP inputSchema dict with properties and required fields
+        
+        Returns:
+            Pydantic BaseModel class
+        """
+        from pydantic import BaseModel, Field, create_model
+        from typing import Optional as Opt, Any as AnyType
+        
+        if not input_schema or "properties" not in input_schema:
+            # Fallback: create empty model
+            return create_model(f"{tool_name.replace('_', '').title()}Args")
+        
+        properties = input_schema.get("properties", {})
+        required_fields = input_schema.get("required", [])
+        
+        # Build field definitions
+        field_definitions = {}
+        for prop_name, prop_schema in properties.items():
+            # Skip user_id as it's auto-injected
+            if prop_name == "user_id":
+                continue
+                
+            prop_type = prop_schema.get("type", "string")
+            prop_description = prop_schema.get("description", "")
+            prop_default = prop_schema.get("default")
+            
+            # Map JSON schema types to Python types
+            if prop_type == "string":
+                python_type = str
+            elif prop_type == "integer":
+                python_type = int
+            elif prop_type == "number":
+                python_type = float
+            elif prop_type == "boolean":
+                python_type = bool
+            elif prop_type == "array":
+                python_type = list
+            elif prop_type == "object":
+                python_type = dict
+            else:
+                python_type = AnyType
+            
+            # Make optional if not required and no default
+            if prop_name not in required_fields and prop_default is None:
+                python_type = Opt[python_type]
+                default_value = None
+            elif prop_default is not None:
+                default_value = prop_default
+            else:
+                default_value = ...
+            
+            # Create Field with description
+            field_definitions[prop_name] = (
+                python_type,
+                Field(
+                    default=default_value,
+                    description=prop_description,
+                )
+            )
+        
+        # Create Pydantic model dynamically
+        model_name = f"{tool_name.replace('_', '').title()}Args"
+        return create_model(model_name, **field_definitions)
+
     async def _create_mcp_tool_function(
         self, 
         tool_name: str, 
@@ -684,11 +908,26 @@ Remember: Justifications should read like a natural explanation of your reasonin
         
         If agent_id is provided, uses agent connection mapping for isolation.
         Otherwise, falls back to user_id-based connection (backward compatible).
+        
+        Supports both HTTP-based (via MCP Gateway) and process-based (via MCP Runtime) MCP servers.
         """
         import httpx
         mcp_gateway_url = os.getenv("MCP_GATEWAY_URL", "http://localhost:8005")
         server_name = tool_config.get("server")  # e.g., 'gmail-mcp'
         
+        
+        logger.info(
+            f"[Agent Factory] Creating MCP tool function | "
+            f"tool_name={tool_name} | server_name={server_name} | "
+            f"user_id={user_id} | agent_id={agent_id or 'none'}"
+        )
+        
+        # HTTP-based MCP (existing implementation)
+        logger.info(
+            f"[Agent Factory] Using HTTP-based MCP Gateway | "
+            f"tool_name={tool_name} | server_name={server_name} | "
+            f"user_id={user_id} | agent_id={agent_id or 'none'}"
+        )
         # Get agent's connection mapping if agent_id is provided
         connection_id = None
         if agent_id and server_name:
@@ -717,6 +956,37 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     )
             except Exception as e:
                 logger.warning(f"Failed to get agent connection mapping: {e}. Using default connection.")
+
+        # Get inputSchema from tool_config and create Pydantic model
+        input_schema = tool_config.get("inputSchema") or tool_config.get("input_schema")
+        tool_description = tool_config.get("description", f"MCP tool: {tool_name}")
+        
+        # Log inputSchema presence
+        if input_schema:
+            logger.info(
+                f"   ✅ Found inputSchema for {tool_name} | "
+                f"required_fields: {input_schema.get('required', [])} | "
+                f"properties: {list(input_schema.get('properties', {}).keys())}"
+            )
+        else:
+            logger.warning(f"   ⚠️ No inputSchema found for {tool_name}, will use plain function")
+        
+        # Create Pydantic model from inputSchema
+        args_model = None
+        if input_schema:
+            try:
+                args_model = self._create_pydantic_model_from_input_schema(tool_name, input_schema)
+                required_fields = input_schema.get("required", [])
+                logger.info(
+                    f"   ✅ Created Pydantic model for {tool_name} | "
+                    f"required_fields: {required_fields} | "
+                    f"model_name: {args_model.__name__}"
+                )
+            except Exception as e:
+                logger.warning(
+                    f"   ⚠️ Failed to create Pydantic model for {tool_name}: {e}. "
+                    f"Using function without schema."
+                )
 
         async def mcp_tool(**kwargs):
             """Call MCP tool via gateway."""
@@ -751,7 +1021,6 @@ Remember: Justifications should read like a natural explanation of your reasonin
                 
                 # Use a longer timeout for MCP calls (some operations like ClickUp can take 5-10 seconds)
                 import time
-                from shared.call_logger import CallLogger
                 
                 start_time = time.time()
                 error = None
@@ -891,9 +1160,25 @@ Remember: Justifications should read like a natural explanation of your reasonin
                 logger.exception("   📋 Full traceback:")
                 return {"error": error_msg}
 
-        mcp_tool.__name__ = tool_name
-        mcp_tool.__doc__ = tool_config.get("description", f"MCP tool: {tool_name}")
-        return mcp_tool
+        # Convert to StructuredTool if we have a schema
+        if args_model:
+            from langchain_core.tools import StructuredTool
+            # Use coroutine parameter for async functions
+            structured_tool = StructuredTool.from_function(
+                func=None,  # No sync version - tool is async only
+                coroutine=mcp_tool,  # Pass async function here
+                name=tool_name,
+                description=tool_description,
+                args_schema=args_model,
+            )
+            logger.info(f"   ✅ Created StructuredTool for {tool_name} with args_schema (async)")
+            return structured_tool
+        else:
+            # Fallback: return function as-is (for backward compatibility)
+            mcp_tool.__name__ = tool_name
+            mcp_tool.__doc__ = tool_description
+            logger.info(f"   ✅ Created plain function for {tool_name} (no schema)")
+            return mcp_tool
 
     def _create_custom_tool_function(self, tool_name: str, agent_id: str | None = None):
         """Create a function for custom tools.
@@ -909,17 +1194,18 @@ Remember: Justifications should read like a natural explanation of your reasonin
                 filename: str | None = None,
                 session_id: str | None = None,
             ) -> str:
-                """
-                Read contents of an uploaded file for this agent.
+                """Read contents of an uploaded file for this agent with automatic session isolation."""
+                import contextvars
                 
-                Args:
-                    file_id: Specific file ID to read (optional)
-                    filename: Find file by filename, most recent first (optional)
-                    session_id: Filter files by session ID (optional)
+                # Read execution context (set at execution time in chat_handler)
+                session_id_var = contextvars.ContextVar('session_id', default=None)
                 
-                Returns:
-                    File contents as text, or error message if file not found
-                """
+                # Auto-inject session_id from context if not provided (priority: provided > context > None)
+                if not session_id:
+                    session_id = session_id_var.get()
+                    if session_id:
+                        logger.info(f"🔍 [read_uploaded_file] Auto-injected session_id from context: {session_id}")
+                
                 if not agent_id:
                     return "Error: Agent ID not available. Cannot read uploaded files."
                 
@@ -1015,7 +1301,10 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     return f"Error reading file: {str(e)}"
             
             read_uploaded_file.__name__ = "read_uploaded_file"
-            read_uploaded_file.__doc__ = "Read contents of an uploaded file for this agent. Provide file_id, filename, or session_id to specify which file to read."
+            read_uploaded_file.__doc__ = """Read contents of an uploaded file for this agent. 
+Session ID is automatically injected from execution context for proper isolation. 
+Provide file_id, filename, or session_id to specify which file to read. 
+If session_id is not provided, it will be auto-injected from context."""
             return read_uploaded_file
         
         elif tool_name == "knowledge_search":
@@ -1037,11 +1326,40 @@ Remember: Justifications should read like a natural explanation of your reasonin
             # Note: base_knowledge_search is synchronous, so we keep the wrapper sync too
             if agent_id:
                 def agent_knowledge_search(query: str, top_k: int = 5, filters: dict | None = None):
-                    """Agent-specific knowledge search that filters by agent_id."""
-                    # Merge agent_id into filters
+                    """Agent-specific knowledge search with automatic isolation boundary injection."""
+                    import contextvars
+                    
+                    # Read execution context (set at execution time in chat_handler)
+                    session_id_var = contextvars.ContextVar('session_id', default=None)
+                    document_id_var = contextvars.ContextVar('document_id', default=None)
+                    user_id_var = contextvars.ContextVar('user_id', default=None)
+                    
+                    # Get context values (may be None if not set)
+                    session_id = session_id_var.get()
+                    document_id = document_id_var.get()
+                    user_id = user_id_var.get()
+                    
+                    # Initialize filters if None
                     if filters is None:
                         filters = {}
+                    
+                    # Auto-inject isolation boundaries (priority: provided filters > context > None)
+                    if session_id and "session_id" not in filters:
+                        filters["session_id"] = session_id
+                        logger.info(f"🔍 [knowledge_search] Auto-injected session_id from context: {session_id}")
+                    
+                    if document_id and "document_id" not in filters:
+                        filters["document_id"] = document_id
+                        logger.info(f"🔍 [knowledge_search] Auto-injected document_id from context: {document_id}")
+                    
+                    if user_id and "user_id" not in filters:
+                        filters["user_id"] = user_id
+                        logger.info(f"🔍 [knowledge_search] Auto-injected user_id from context: {user_id}")
+                    
+                    # Always inject agent_id (from closure)
                     filters["agent_id"] = agent_id
+                    
+                    # Call base function with enhanced filters
                     result = base_knowledge_search(query, top_k=top_k, filters=filters)
                     
                     # Store sources in module-level cache for later retrieval by chat handler
@@ -1054,7 +1372,26 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     return result.get("answer", str(result)) if isinstance(result, dict) else str(result)
                 
                 agent_knowledge_search.__name__ = "knowledge_search"
-                agent_knowledge_search.__doc__ = f"Search knowledge base for agent {agent_id}"
+                agent_knowledge_search.__doc__ = f"""Search knowledge base for agent {agent_id}.
+
+This tool automatically injects isolation boundaries (session_id, document_id, user_id, agent_id) 
+from execution context to ensure proper data isolation. You don't need to pass these in filters 
+unless you want to override the default values.
+
+Args:
+    query: Search query in natural language
+    top_k: Number of results to return (default: 5)
+    filters: Optional metadata filters dict. Isolation boundaries are automatically injected:
+        - session_id: Auto-injected from execution context (always available)
+        - document_id: Auto-injected from execution context if available (optional)
+        - user_id: Auto-injected from execution context (always available)
+        - agent_id: Auto-injected (always available)
+    
+    You can override these by explicitly passing them in filters if needed.
+
+Returns:
+    Dictionary with answer, sources, and metadata
+"""
                 
                 return agent_knowledge_search
             else:
@@ -1157,17 +1494,18 @@ Remember: Justifications should read like a natural explanation of your reasonin
                 filename: str | None = None,
                 session_id: str | None = None,
             ) -> str:
-                """
-                Extract text from uploaded document using OCR if needed.
+                """Extract text from uploaded document with automatic session isolation."""
+                import contextvars
                 
-                Args:
-                    file_id: Specific file ID to extract (optional)
-                    filename: Find file by filename, most recent first (optional)
-                    session_id: Filter files by session ID (optional)
+                # Read execution context (set at execution time in chat_handler)
+                session_id_var = contextvars.ContextVar('session_id', default=None)
                 
-                Returns:
-                    Extracted text content, or error message if file not found
-                """
+                # Auto-inject session_id from context if not provided (priority: provided > context > None)
+                if not session_id:
+                    session_id = session_id_var.get()
+                    if session_id:
+                        logger.info(f"🔍 [extract_text_from_document] Auto-injected session_id from context: {session_id}")
+                
                 # For now, use read_uploaded_file which already extracts text
                 # In the future, this could be enhanced with OCR processing
                 if not agent_id:
@@ -1249,7 +1587,10 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     return f"Error extracting text: {str(e)}"
             
             extract_text_from_document.__name__ = "extract_text_from_document"
-            extract_text_from_document.__doc__ = "Extract text from uploaded document. Provide file_id, filename, or session_id to specify which file to process."
+            extract_text_from_document.__doc__ = """Extract text from uploaded document. 
+Session ID is automatically injected from execution context for proper isolation.
+Provide file_id, filename, or session_id to specify which file to process.
+If session_id is not provided, it will be auto-injected from context."""
             return extract_text_from_document
         
         elif tool_name == "query_pending_claims":

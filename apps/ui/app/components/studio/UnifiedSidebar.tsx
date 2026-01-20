@@ -82,6 +82,17 @@ export function UnifiedSidebar({
 
   const setSelectedAction = (action: StudioAction) => {
     console.log("[UnifiedSidebar] Action selected:", action);
+    
+    // For "document-history" action, directly call onActionSelect and skip ActionPanel
+    // This is a side panel that should open directly, not through ActionPanel
+    if (action === "document-history") {
+      if (controlledOnActionSelect) {
+        controlledOnActionSelect(action);
+      }
+      return; // Don't show ActionPanel for documents - it's a side panel
+    }
+    
+    // For other actions, show ActionPanel
     setShowActionGrid(false); // Navigate to action panel
     if (controlledOnActionSelect) {
       controlledOnActionSelect(action);

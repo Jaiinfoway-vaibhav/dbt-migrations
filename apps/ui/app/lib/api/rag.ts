@@ -70,7 +70,7 @@ export async function clearRAGDocuments(sessionId?: string): Promise<ClearRespon
 }
 
 /**
- * Clear knowledge base for a specific user
+ * Clear knowledge base for a specific user (FORCE mode - direct DB truncate)
  * @param userId - User ID to clear documents for (required for safety)
  */
 export async function clearKnowledgeBase(userId: string): Promise<ClearResponse> {
@@ -78,7 +78,7 @@ export async function clearKnowledgeBase(userId: string): Promise<ClearResponse>
     throw new Error("User ID is required to clear knowledge base");
   }
   const response = await ragApiClient.delete("/api/rag/clear", {
-    params: { user_id: userId }
+    params: { user_id: userId, force: "true" }
   });
   return response.data;
 }

@@ -73,8 +73,23 @@ copy .env.example .env
 
 **For local testing, the defaults work fine!** You only need to edit `.env` if you want to:
 - Use real LLM API keys (OpenAI, Anthropic)
+- Configure compliance checking (Ollama or OpenAI)
 - Configure Google/Slack/Zoom integrations
 - Change service ports
+
+**Compliance Checking Configuration:**
+```bash
+# Choose compliance provider: "ollama" (local) or "openai" (cloud)
+COMPLIANCE_PROVIDER=ollama
+
+# For Ollama (local):
+COMPLIANCE_LLM_MODEL=llama3.2:1b-instruct
+COMPLIANCE_OLLAMA_URL=http://localhost:11434
+
+# For OpenAI (cloud):
+COMPLIANCE_OPENAI_MODEL=gpt-4o-mini
+OPENAI_API_KEY=your-openai-api-key
+```
 
 ### Step 5: Start Docker Infrastructure
 
@@ -92,18 +107,59 @@ docker-compose up -d
 docker-compose ps
 ```
 
-**Expected output:** All 5 services should be "healthy":
-- ✅ `intellibooks-postgres` (PostgreSQL 17 with pgvector) - Port 5433
+**Expected output:** All 6 services should be "healthy":
+- ✅ `intellibooks-postgres` (PostgreSQL 17 with pgvector) - Port 5432
 - ✅ `intellibooks-redis` (Redis 8) - Port 6379
 - ✅ `intellibooks-neo4j` (Neo4j 5.26) - Port 7687, 7474
 - ✅ `intellibooks-rabbitmq` (RabbitMQ 4.0) - Port 5672, 15672
 - ✅ `intellibooks-ray` (Ray distributed computing) - Port 8265, 10001
+- ✅ `intellibooks-ollama` (Local LLM for compliance) - Port 11434
+
+**After Docker starts, pull the Ollama model:**
+```bash
+# Pull the compliance checking model (this will download ~1.1GB)
+docker exec intellibooks-ollama ollama pull llama3.2:1b-instruct
+
+# Verify the model was pulled
+docker exec intellibooks-ollama ollama list
+```
 
 ```bash
 # Go back to project root
 cd ..\..
 # On macOS/Linux: cd ../..
 ```
+
+### Step 5.5: Install Ollama (Optional - for LLM Compliance Checking)
+
+Ollama is required for LLM-based compliance checking. If you want to use this feature:
+
+**macOS:**
+```bash
+brew install ollama
+```
+
+**Linux:**
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+**Windows:**
+Download and install from: https://ollama.com/download/windows
+
+**After installation, pull the model:**
+```bash
+ollama pull llama3.2:1b-instruct
+```
+
+**Verify installation:**
+```bash
+ollama list
+```
+
+You should see `llama3.2:1b-instruct` in the list.
+
+**Note:** If Ollama is not installed, compliance checking will automatically fall back to regex-based checking.
 
 ### Step 6: Start All Application Services
 

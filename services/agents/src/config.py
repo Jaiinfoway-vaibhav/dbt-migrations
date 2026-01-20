@@ -81,6 +81,17 @@ class Settings(BaseSettings):
     upload_storage_path: str = "./data/uploads"
     max_audio_size_mb: int = 100
 
+    # Compliance LLM Settings
+    compliance_use_llm: bool = True
+    compliance_provider: str = "ollama"  # "ollama" or "openai"
+    compliance_llm_model: str = "llama3.2:1b-instruct"  # Ollama model name
+    compliance_ollama_url: str = "http://localhost:11434"
+    compliance_openai_model: str = "gpt-4o-mini"  # OpenAI model name
+    compliance_cache_enabled: bool = True
+    compliance_cache_size: int = 1000
+    compliance_timeout_seconds: float = 5.0
+    compliance_fallback_to_regex: bool = True
+
     model_config = ConfigDict(
         env_file=(str(_root_env), str(_service_env)),  # Load root .env first, then local .env overrides
         env_file_encoding="utf-8",

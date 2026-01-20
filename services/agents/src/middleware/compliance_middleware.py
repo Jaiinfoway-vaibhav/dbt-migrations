@@ -8,6 +8,8 @@ regulatory compliance in agent responses.
 from typing import Any, Dict, List, Optional, Callable
 import logging
 import re
+import asyncio
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 
 try:
     from langchain.agents.factory import AgentMiddleware
@@ -65,6 +67,17 @@ class ComplianceMiddleware(AgentMiddleware):
         self,
         strict_mode: bool = True,
         log_violations: bool = True,
+        custom_policies: Optional[List[Dict[str, Any]]] = None,
+        enable_audit_logging: bool = False,
+        use_llm_checker: bool = True,
+        compliance_provider: str = "ollama",
+        llm_model_name: str = "llama3.2:1b-instruct",
+        ollama_base_url: str = "http://localhost:11434",
+        openai_api_key: Optional[str] = None,
+        openai_model: str = "gpt-4o-mini",
+        compliance_cache_enabled: bool = True,
+        compliance_timeout_seconds: float = 5.0,
+        fallback_to_regex: bool = True,
     ):
         """
         Initialize compliance middleware.
@@ -72,6 +85,14 @@ class ComplianceMiddleware(AgentMiddleware):
         Args:
             strict_mode: If True, modify responses that violate compliance
             log_violations: If True, log all compliance violations
+            custom_policies: List of custom policy dictionaries
+            enable_audit_logging: If True, enable detailed audit logging
+            use_llm_checker: If True, use LLM-based checking instead of regex
+            llm_model_name: Ollama model name for compliance checking
+            ollama_base_url: Base URL for Ollama API
+            compliance_cache_enabled: Enable caching of compliance checks
+            compliance_timeout_seconds: Timeout for LLM API calls
+            fallback_to_regex: Fallback to regex if LLM is unavailable
         """
         # Initialize parent class if AgentMiddleware is available
         if AGENT_MIDDLEWARE_AVAILABLE and AgentMiddleware is not object:
@@ -79,7 +100,37 @@ class ComplianceMiddleware(AgentMiddleware):
         
         self.strict_mode = strict_mode
         self.log_violations = log_violations
+        self.enable_audit_logging = enable_audit_logging
+        self.custom_policies = custom_policies or []
         self.violation_count = 0
+        self.compliance_timeout_seconds = compliance_timeout_seconds
+        
+        # Initialize LLM-based checker
+        self.use_llm_checker = use_llm_checker
+        self.fallback_to_regex = fallback_to_regex
+        self.llm_checker = None
+        
+        if use_llm_checker:
+            try:
+                from .compliance_checker_service import ComplianceCheckerService
+                self.llm_checker = ComplianceCheckerService(
+                    provider=compliance_provider,
+                    model_name=llm_model_name,
+                    ollama_base_url=ollama_base_url,
+                    openai_api_key=openai_api_key,
+                    openai_model=openai_model,
+                    enable_cache=compliance_cache_enabled,
+                    timeout_seconds=compliance_timeout_seconds,
+                )
+                # Perform health check (async, but we'll do it synchronously on first use)
+                logger.info(
+                    f"LLM compliance checker initialized with provider: {compliance_provider} "
+                    "(will check availability on first use)"
+                )
+            except Exception as e:
+                logger.warning(f"Failed to initialize LLM checker: {e}, will use regex fallback")
+                self.use_llm_checker = False
+                self.llm_checker = None
         
     def before_model(
         self,
@@ -207,6 +258,10 @@ If you are unsure about compliance, err on the side of caution and provide discl
         # Check for compliance violations
         violations = self._check_compliance(response_content)
         
+        # Handle audit logging if enabled
+        if self.enable_audit_logging and violations:
+            self._audit_log_violations(response_content, violations)
+        
         if violations:
             self.violation_count += len(violations)
             
@@ -240,12 +295,114 @@ If you are unsure about compliance, err on the side of caution and provide discl
         """
         Check content for compliance violations.
         
+        Uses LLM-based checking if available, otherwise falls back to regex.
+        
         Args:
             content: Response content to check
             
         Returns:
             List of violation dictionaries
         """
+        if self.use_llm_checker and self.llm_checker:
+            # Use LLM-based checking
+            try:
+                # Run async LLM check in sync context
+                violations = self._check_with_llm_sync(content)
+                if violations is not None:
+                    return violations
+                # If LLM check failed, fall through to regex if fallback enabled
+                if not self.fallback_to_regex:
+                    return []
+            except Exception as e:
+                logger.warning(f"LLM compliance check failed: {e}, falling back to regex")
+                if not self.fallback_to_regex:
+                    return []
+        
+        # Fallback to regex-based checking
+        return self._check_with_regex(content)
+    
+    def _check_with_llm_sync(self, content: str) -> Optional[List[Dict[str, Any]]]:
+        """Synchronously call async LLM checker using thread pool executor."""
+        try:
+            # Check if event loop is running
+            try:
+                loop = asyncio.get_event_loop()
+                if loop.is_running():
+                    # Use thread pool executor to run async check in separate thread
+                    # This allows async operations even when main event loop is running
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        future = executor.submit(self._run_async_check_in_thread, content)
+                        try:
+                            return future.result(timeout=self.compliance_timeout_seconds + 2.0)
+                        except FutureTimeoutError:
+                            logger.warning("Compliance check timed out, using regex fallback")
+                            return None
+                else:
+                    # No loop running, can use run_until_complete directly
+                    return loop.run_until_complete(self._check_with_llm_async(content))
+            except RuntimeError:
+                # No event loop exists, create a new one
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                try:
+                    return loop.run_until_complete(self._check_with_llm_async(content))
+                finally:
+                    loop.close()
+        except Exception as e:
+            logger.error(f"Error in sync LLM check: {e}")
+            return None
+    
+    def _run_async_check_in_thread(self, content: str) -> Optional[List[Dict[str, Any]]]:
+        """Run async check in a new thread with its own event loop."""
+        new_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(new_loop)
+        try:
+            return new_loop.run_until_complete(self._check_with_llm_async(content))
+        finally:
+            new_loop.close()
+    
+    async def _check_with_llm_async(self, content: str) -> List[Dict[str, Any]]:
+        """Check compliance using LLM (async)."""
+        # Health check on first use
+        if not hasattr(self.llm_checker, '_health_checked'):
+            health_ok = await self.llm_checker.health_check()
+            self.llm_checker._health_checked = True
+            if not health_ok:
+                logger.warning("Ollama service not available, using regex fallback")
+                self.use_llm_checker = False
+                return []
+        
+        # Build policy descriptions
+        built_in_policies = [
+            "No guarantees of profits or returns",
+            "No risk-free investment claims",
+            "No fair lending violations based on protected characteristics (race, religion, gender, age, nationality)",
+        ]
+        
+        # Call LLM checker
+        result = await self.llm_checker.check_compliance(
+            content=content,
+            built_in_policies=built_in_policies,
+            custom_policies=self.custom_policies,
+        )
+        
+        # Convert to violation format
+        violations = []
+        for violation in result.get("violations", []):
+            violations.append({
+                "type": violation.get("type", "unknown"),
+                "policy_name": violation.get("policy_name", "Unknown"),
+                "severity": violation.get("severity", "medium"),
+                "reasoning": violation.get("reasoning", ""),
+                "suggested_fix": violation.get("suggested_fix", ""),
+                "confidence": result.get("confidence", 0.5),
+                "match": violation.get("match", ""),
+            })
+        
+        return violations
+    
+    def _check_with_regex(self, content: str) -> List[Dict[str, Any]]:
+        """Fallback regex-based checking."""
         violations = []
         content_lower = content.lower()
         
@@ -258,6 +415,7 @@ If you are unsure about compliance, err on the side of caution and provide discl
                     "pattern": pattern,
                     "match": match.group(),
                     "position": match.start(),
+                    "severity": "high",
                 })
         
         # Check fair lending violations
@@ -269,9 +427,25 @@ If you are unsure about compliance, err on the side of caution and provide discl
                     "pattern": pattern,
                     "match": match.group(),
                     "position": match.start(),
+                    "severity": "critical",
                 })
         
         return violations
+    
+    def _audit_log_violations(self, content: str, violations: List[Dict[str, Any]]):
+        """Log violations for audit purposes."""
+        import datetime
+        audit_entry = {
+            "timestamp": datetime.datetime.utcnow().isoformat(),
+            "content_preview": content[:200],
+            "violations": violations,
+            "violation_count": len(violations),
+        }
+        logger.info(
+            f"📋 Audit log: {len(violations)} compliance violations detected",
+            extra={"audit_entry": audit_entry}
+        )
+        # In production, this would write to a database or audit log service
     
     def _fix_violations(self, content: str, violations: List[Dict[str, Any]]) -> str:
         """

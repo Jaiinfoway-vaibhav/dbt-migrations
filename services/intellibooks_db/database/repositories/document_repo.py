@@ -33,44 +33,74 @@ class DocumentRepository:
         extra_metadata: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """Create a new document record."""
+        logger.info(f"📝 [DocumentRepo.create] Called for document: {filename} (doc_id: {document_id}, session: {session_id})")
         try:
             async with self.pool.acquire() as conn:
-                # First get the session's UUID
-                session_uuid = await conn.fetchval(
-                    "SELECT id FROM chat_sessions WHERE session_id = $1",
+                # First get the session's UUID and user_id
+                session_row = await conn.fetchrow(
+                    "SELECT id, user_id FROM chat_sessions WHERE session_id = $1",
                     session_id,
                 )
-                if not session_uuid:
-                    logger.error(f"Session not found: {session_id}")
+                logger.info(f"📝 [DocumentRepo.create] Session lookup result: {session_row}")
+                if not session_row:
+                    logger.error(f"❌ [DocumentRepo.create] Session NOT FOUND: {session_id}")
                     return None
 
+                session_uuid = session_row['id']
+                user_id = session_row['user_id']
+                logger.info(f"✅ [DocumentRepo.create] Session found (UUID: {session_uuid}, user: {user_id}), proceeding with INSERT")
+
                 import json
-                row = await conn.fetchrow(
-                    """
-                    INSERT INTO documents (
-                        document_id, session_id, filename, file_type,
-                        file_extension, file_size_bytes, chunks_count,
-                        total_chars, content_hash, extra_metadata, status
+                import asyncio
+                logger.info(f"📝 [DocumentRepo.create] INSERT params: doc_id={document_id}, session_uuid={session_uuid}, filename={filename}")
+
+                try:
+                    # Add timeout to prevent hanging
+                    row = await asyncio.wait_for(
+                        conn.fetchrow(
+                            """
+                            INSERT INTO documents (
+                                document_id, session_id, user_id, filename, file_type,
+                                file_extension, file_size_bytes, chunks_count,
+                                total_chars, content_hash, extra_metadata, status
+                            )
+                            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'processing')
+                            ON CONFLICT (document_id) DO UPDATE SET
+                                filename = EXCLUDED.filename,
+                                file_type = EXCLUDED.file_type,
+                                updated_at = NOW()
+                            RETURNING *
+                            """,
+                            document_id,
+                            session_uuid,
+                            user_id,
+                            filename,
+                            file_type,
+                            file_extension,
+                            file_size_bytes,
+                            chunks_count,
+                            total_chars,
+                            content_hash,
+                            json.dumps(extra_metadata or {}),
+                        ),
+                        timeout=5.0  # 5 second timeout for INSERT
                     )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'processing')
-                    ON CONFLICT (document_id) DO UPDATE SET
-                        filename = EXCLUDED.filename,
-                        file_type = EXCLUDED.file_type,
-                        updated_at = NOW()
-                    RETURNING *
-                    """,
-                    document_id,
-                    session_uuid,
-                    filename,
-                    file_type,
-                    file_extension,
-                    file_size_bytes,
-                    chunks_count,
-                    total_chars,
-                    content_hash,
-                    json.dumps(extra_metadata or {}),
-                )
-                return dict(row) if row else None
+
+                    logger.info(f"📝 [DocumentRepo.create] INSERT completed, row={'EXISTS' if row else 'NULL'}")
+                    if row:
+                        logger.info(f"✅ [DocumentRepo.create] Document inserted successfully: {document_id}")
+                    else:
+                        logger.error(f"❌ [DocumentRepo.create] INSERT returned NULL for document: {document_id}")
+
+                    return dict(row) if row else None
+
+                except asyncio.TimeoutError:
+                    logger.error(f"❌ [DocumentRepo.create] INSERT TIMEOUT after 5s for document: {document_id}")
+                    return None
+                except Exception as insert_error:
+                    logger.error(f"❌ [DocumentRepo.create] INSERT ERROR: {insert_error}")
+                    logger.exception("Full INSERT error traceback:")
+                    return None
         except Exception as e:
             logger.error(f"Failed to create document: {e}")
             return None

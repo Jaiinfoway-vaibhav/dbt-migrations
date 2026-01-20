@@ -60,6 +60,8 @@ export const useStudioDocuments = (userId: string) => {
           const result = await uploadAgentDocumentMutation.mutateAsync({
             file,
             agentId: selectedAgentId,
+            sessionId: currentSessionId || undefined,
+            userId: userId,
           });
 
           if (result.success) {
@@ -90,16 +92,19 @@ export const useStudioDocuments = (userId: string) => {
     }
 
     // Otherwise, upload to session (default behavior)
-    // Ensure we have a session ID
+    // Use current session ID if available, otherwise create a new one
     let sessionId = currentSessionId;
     if (!sessionId) {
       sessionId = generateSessionId();
       try {
         await createSession("New Notebook", sessionId, userId);
+        console.log('[useStudioDocuments] Created new session for upload:', sessionId);
       } catch (e) {
         console.error("Failed to create session:", e);
         return;
       }
+    } else {
+      console.log('[useStudioDocuments] Using existing session for upload:', sessionId);
     }
 
     const newProgress: UploadProgress[] = files.map((f) => ({
@@ -119,7 +124,7 @@ export const useStudioDocuments = (userId: string) => {
           updates: { progress: 50, status: "processing" },
         }));
 
-        const result = await uploadDocument(file, sessionId!);
+        const result = await uploadDocument(file, sessionId!, undefined, userId);
 
         if (result.success) {
           dispatch(updateUploadProgress({
@@ -178,15 +183,19 @@ export const useStudioDocuments = (userId: string) => {
   const handleTextUpload = useCallback(async (content: string, type: 'text' | 'website' | 'youtube') => {
     const filename = type === 'text' ? 'Pasted Text' : content.substring(0, 50) + '...';
 
+    // Use current session ID if available, otherwise create a new one
     let sessionId = currentSessionId;
     if (!sessionId) {
       sessionId = generateSessionId();
       try {
         await createSession("New Notebook", sessionId, userId);
+        console.log('[useStudioDocuments] Created new session for text upload:', sessionId);
       } catch (e) {
         console.error("Failed to create session:", e);
         return;
       }
+    } else {
+      console.log('[useStudioDocuments] Using existing session for text upload:', sessionId);
     }
 
     dispatch(addUploadProgress({
@@ -204,7 +213,7 @@ export const useStudioDocuments = (userId: string) => {
       const blob = new Blob([content], { type: 'text/plain' });
       const file = new File([blob], `${type}_content_${Date.now()}.txt`, { type: 'text/plain' });
 
-      const result = await uploadDocument(file, sessionId!);
+      const result = await uploadDocument(file, sessionId!, undefined, userId);
 
       if (result.success) {
         dispatch(updateUploadProgress({

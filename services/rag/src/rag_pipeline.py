@@ -1,10 +1,9 @@
 """
-Intellibooks Studio - RAG Pipeline with Ray, RabbitMQ, and ChromaDB
+Intellibooks Studio - RAG Pipeline with Ray, RabbitMQ
 
 This module implements a production-ready RAG pipeline with:
 - Ray for distributed parallel processing of documents
 - RabbitMQ for task queuing and async processing
-- ChromaDB (Docker) for vector storage
 - Sentence Transformers for embeddings
 - LangChain for LLM integration
 """
@@ -32,12 +31,6 @@ logger = logging.getLogger(__name__)
 @dataclass
 class RAGConfig:
     """Configuration for RAG pipeline."""
-    # ChromaDB settings
-    chroma_host: str = "localhost"
-    chroma_port: int = 8000
-    chroma_collection: str = "intellibooks_knowledge"
-    chroma_use_http: bool = True  # Use HTTP client (Docker) or persistent client (local)
-    chroma_persist_directory: str = None  # Directory for persistent client (auto-set if None)
 
     # Embedding settings
     embedding_model: str = "all-MiniLM-L6-v2"
@@ -84,17 +77,7 @@ def load_config() -> RAGConfig:
     if env_path.exists():
         load_dotenv(env_path)
 
-    # Determine persist directory
-    persist_dir = os.getenv("CHROMA_PERSIST_DIRECTORY")
-    if not persist_dir:
-        persist_dir = str(Path(__file__).parent.parent.parent.parent / "data" / "chroma_db")
-    
     return RAGConfig(
-        chroma_host=os.getenv("CHROMA_HOST", "localhost"),
-        chroma_port=int(os.getenv("CHROMA_PORT", "8000")),
-        chroma_collection=os.getenv("CHROMA_COLLECTION", "intellibooks_knowledge"),
-        chroma_use_http=os.getenv("CHROMA_USE_HTTP", "true").lower() == "true",
-        chroma_persist_directory=persist_dir,
         embedding_model=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2"),
         chunk_size=int(os.getenv("RAG_CHUNK_SIZE", "1000")),
         chunk_overlap=int(os.getenv("RAG_CHUNK_OVERLAP", "200")),
@@ -208,431 +191,6 @@ class FallbackEmbedder:
         return np.array(embeddings)
 
 
-# ============ ChromaDB Vector Store (Docker) ============
-
-class ChromaDBHttpClient:
-    """Direct HTTP client for ChromaDB Docker instance.
-
-    This bypasses the chromadb Python package which has Pydantic v1/v2 compatibility issues.
-    Uses httpx to communicate directly with ChromaDB's REST API v2.
-    """
-
-    def __init__(self, host: str = "localhost", port: int = 8000):
-        self.base_url = f"http://{host}:{port}"
-        self._tenant = "default_tenant"
-        self._database = "default_database"
-        self._collection_ids = {}  # Cache collection name -> id mapping
-
-    def _api_base(self) -> str:
-        """Get the base path for tenant/database scoped API calls."""
-        return f"/api/v2/tenants/{self._tenant}/databases/{self._database}"
-
-    def _request(self, method: str, path: str, **kwargs) -> dict:
-        """Make HTTP request to ChromaDB."""
-        import httpx
-        url = f"{self.base_url}{path}"
-        with httpx.Client(timeout=60.0) as client:
-            response = client.request(method, url, **kwargs)
-            response.raise_for_status()
-            return response.json() if response.content else {}
-
-    def heartbeat(self) -> int:
-        """Check if ChromaDB is alive."""
-        result = self._request("GET", "/api/v2/heartbeat")
-        return result.get("nanosecond heartbeat", 0)
-
-    def get_or_create_collection(self, name: str, metadata: dict = None) -> str:
-        """Get or create a collection, returns collection ID."""
-        # Check cache first
-        if name in self._collection_ids:
-            return self._collection_ids[name]
-
-        # Try to get existing collection first
-        try:
-            result = self._request(
-                "GET",
-                f"{self._api_base()}/collections/{name}"
-            )
-            collection_id = result.get("id", name)
-            self._collection_ids[name] = collection_id
-            return collection_id
-        except Exception:
-            pass
-
-        # Create new collection
-        result = self._request(
-            "POST",
-            f"{self._api_base()}/collections",
-            json={
-                "name": name,
-                "metadata": metadata or {},
-                "get_or_create": True
-            }
-        )
-        collection_id = result.get("id", name)
-        self._collection_ids[name] = collection_id
-        return collection_id
-
-    def _get_collection_id(self, collection_name: str) -> str:
-        """Get collection ID from name, using cache."""
-        if collection_name not in self._collection_ids:
-            self.get_or_create_collection(collection_name)
-        return self._collection_ids.get(collection_name, collection_name)
-
-    def upsert(self, collection_name: str, ids: list, embeddings: list,
-               documents: list, metadatas: list):
-        """Upsert documents to collection."""
-        collection_id = self._get_collection_id(collection_name)
-        self._request(
-            "POST",
-            f"{self._api_base()}/collections/{collection_id}/upsert",
-            json={
-                "ids": ids,
-                "embeddings": embeddings,
-                "documents": documents,
-                "metadatas": metadatas,
-            }
-        )
-
-    def query(self, collection_name: str, query_embeddings: list, n_results: int = 5,
-              where: dict = None, include: list = None) -> dict:
-        """Query collection for similar documents."""
-        collection_id = self._get_collection_id(collection_name)
-        body = {
-            "query_embeddings": query_embeddings,
-            "n_results": n_results,
-            "include": include or ["documents", "metadatas", "distances"],
-        }
-        if where:
-            body["where"] = where
-
-        return self._request(
-            "POST",
-            f"{self._api_base()}/collections/{collection_id}/query",
-            json=body
-        )
-
-    def delete(self, collection_name: str, where: dict):
-        """Delete documents matching filter."""
-        collection_id = self._get_collection_id(collection_name)
-        self._request(
-            "POST",
-            f"{self._api_base()}/collections/{collection_id}/delete",
-            json={"where": where}
-        )
-
-    def delete_collection(self, collection_name: str):
-        """Delete entire collection."""
-        # ChromaDB v2 API requires collection NAME for deletion, not UUID
-        self._request(
-            "DELETE",
-            f"{self._api_base()}/collections/{collection_name}"
-        )
-        # Clear from cache
-        self._collection_ids.pop(collection_name, None)
-
-    def count(self, collection_name: str) -> int:
-        """Count documents in collection."""
-        collection_id = self._get_collection_id(collection_name)
-        result = self._request(
-            "GET",
-            f"{self._api_base()}/collections/{collection_id}/count"
-        )
-        return result if isinstance(result, int) else 0
-
-
-class ChromaDBPersistentClient:
-    """ChromaDB persistent client wrapper for local Python package."""
-    
-    def __init__(self, persist_directory: str, collection_name: str):
-        try:
-            import chromadb
-            self.chromadb = chromadb
-        except ImportError:
-            raise ImportError("ChromaDB package not installed. Install with: pip install chromadb")
-        
-        self.persist_directory = persist_directory
-        self.collection_name = collection_name
-        self._client = None
-        self._collection = None
-        self._collection_ids = {collection_name: collection_name}  # For compatibility
-        
-        # Ensure directory exists
-        Path(persist_directory).mkdir(parents=True, exist_ok=True)
-        
-    @property
-    def client(self):
-        """Get or create persistent client."""
-        if self._client is None:
-            self._client = self.chromadb.PersistentClient(path=self.persist_directory)
-        return self._client
-    
-    @property
-    def collection(self):
-        """Get or create collection."""
-        if self._collection is None:
-            self._collection = self.client.get_or_create_collection(
-                name=self.collection_name,
-                metadata={"hnsw:space": "cosine"},
-            )
-        return self._collection
-    
-    def heartbeat(self) -> int:
-        """Heartbeat check (always succeeds for persistent client)."""
-        return 1
-    
-    def get_or_create_collection(self, name: str, metadata: dict = None) -> str:
-        """Get or create collection (for compatibility with HTTP client interface)."""
-        if name != self.collection_name:
-            # Create a new collection if different name requested
-            self.client.get_or_create_collection(
-                name=name,
-                metadata=metadata or {"hnsw:space": "cosine"},
-            )
-            self._collection_ids[name] = name
-            return name
-        # Ensure our main collection exists
-        _ = self.collection
-        return name
-    
-    def upsert(self, collection_name: str, ids: list, embeddings: list,
-               documents: list, metadatas: list):
-        """Upsert documents."""
-        if collection_name != self.collection_name:
-            # Get the requested collection
-            collection = self.client.get_or_create_collection(name=collection_name)
-        else:
-            collection = self.collection
-        
-        collection.upsert(
-            ids=ids,
-            embeddings=embeddings,
-            documents=documents,
-            metadatas=metadatas,
-        )
-    
-    def query(self, collection_name: str, query_embeddings: list, n_results: int = 5,
-              where: dict = None, include: list = None) -> dict:
-        """Query collection."""
-        if collection_name != self.collection_name:
-            collection = self.client.get_collection(name=collection_name)
-        else:
-            collection = self.collection
-        
-        result = collection.query(
-            query_embeddings=query_embeddings,
-            n_results=n_results,
-            where=where,
-            include=include or ["documents", "metadatas", "distances"],
-        )
-        return result
-    
-    def delete(self, collection_name: str, where: dict):
-        """Delete documents."""
-        if collection_name != self.collection_name:
-            collection = self.client.get_collection(name=collection_name)
-        else:
-            collection = self.collection
-        
-        collection.delete(where=where)
-    
-    def delete_collection(self, collection_name: str):
-        """Delete collection."""
-        self.client.delete_collection(name=collection_name)
-        if collection_name == self.collection_name:
-            self._collection = None
-        self._collection_ids.pop(collection_name, None)
-    
-    def count(self, collection_name: str) -> int:
-        """Count documents."""
-        if collection_name != self.collection_name:
-            collection = self.client.get_collection(name=collection_name)
-        else:
-            collection = self.collection
-        return collection.count()
-
-
-class ChromaDBStore:
-    """Vector store using ChromaDB - supports both HTTP (Docker) and persistent (local) clients."""
-
-    def __init__(self, config: RAGConfig):
-        self.config = config
-        self._client = None
-        self._collection_id = None
-        self._embedding_service = EmbeddingService(config.embedding_model)
-        self._use_persistent = False
-
-    @property
-    def client(self):
-        """Lazy load ChromaDB client - tries HTTP first, falls back to persistent."""
-        if self._client is None:
-            # Try HTTP client first if configured
-            http_success = False
-            if self.config.chroma_use_http:
-                try:
-                    http_client = ChromaDBHttpClient(
-                        host=self.config.chroma_host,
-                        port=self.config.chroma_port,
-                    )
-                    # Verify connection - this will raise if ChromaDB server is not available
-                    http_client.heartbeat()
-                    self._client = http_client
-                    self._use_persistent = False
-                    http_success = True
-                    logger.info(f"Connected to ChromaDB HTTP server at {self.config.chroma_host}:{self.config.chroma_port}")
-                except Exception as e:
-                    logger.warning(f"Failed to connect to ChromaDB HTTP server: {e}")
-                    logger.info("Falling back to persistent ChromaDB client...")
-            
-            # Use persistent client if HTTP failed or not configured
-            if not http_success:
-                try:
-                    self._client = ChromaDBPersistentClient(
-                        persist_directory=self.config.chroma_persist_directory,
-                        collection_name=self.config.chroma_collection,
-                    )
-                    self._use_persistent = True
-                    logger.info(f"Using ChromaDB persistent client at {self.config.chroma_persist_directory}")
-                except Exception as e:
-                    logger.error(f"Failed to initialize ChromaDB persistent client: {e}")
-                    raise
-        return self._client
-
-    @property
-    def collection_name(self) -> str:
-        """Get collection name and ensure it exists."""
-        # Ensure client is initialized first
-        _ = self.client
-        
-        if self._collection_id is None:
-            if self._use_persistent:
-                # Persistent client handles collection creation automatically
-                _ = self.client.collection  # Access to trigger creation
-            else:
-                # HTTP client needs explicit collection creation
-                self._collection_id = self.client.get_or_create_collection(
-                    name=self.config.chroma_collection,
-                    metadata={"hnsw:space": "cosine"},
-                )
-            logger.info(f"Using collection: {self.config.chroma_collection}")
-        return self.config.chroma_collection
-
-    async def add_documents(self, documents: List[Document]) -> List[str]:
-        """Add documents to vector store."""
-        if not documents:
-            return []
-
-        ids = [doc.id for doc in documents]
-        contents = [doc.content for doc in documents]
-        metadatas = [doc.metadata for doc in documents]
-
-        # Generate embeddings
-        embeddings = self._embedding_service.encode(contents).tolist()
-
-        # Ensure collection exists
-        _ = self.collection_name
-
-        # Upsert to collection
-        self.client.upsert(
-            collection_name=self.config.chroma_collection,
-            ids=ids,
-            embeddings=embeddings,
-            documents=contents,
-            metadatas=metadatas,
-        )
-
-        logger.info(f"Added {len(documents)} documents to ChromaDB")
-        return ids
-
-    async def search(
-        self,
-        query: str,
-        top_k: int = 5,
-        filters: Optional[Dict[str, Any]] = None,
-    ) -> List[SearchResult]:
-        """Search for similar documents."""
-        # Import SearchResult from vector_store to match SemanticRetriever's expectation
-        from .vector_store import SearchResult as VectorStoreSearchResult
-        
-        # Generate query embedding
-        query_embedding = self._embedding_service.encode_single(query).tolist()
-
-        # Build where clause
-        where = None
-        if filters:
-            where = {}
-            for key, value in filters.items():
-                if isinstance(value, list):
-                    where[key] = {"$in": value}
-                else:
-                    where[key] = value
-
-        # Ensure collection exists
-        _ = self.collection_name
-
-        # Search
-        results = self.client.query(
-            collection_name=self.config.chroma_collection,
-            query_embeddings=[query_embedding],
-            n_results=top_k,
-            where=where,
-            include=["documents", "metadatas", "distances"],
-        )
-
-        # Convert to SearchResult from vector_store (not rag_pipeline's SearchResult)
-        # This ensures compatibility with SemanticRetriever
-        search_results = []
-        if results.get("ids") and results["ids"][0]:
-            for i, doc_id in enumerate(results["ids"][0]):
-                distance = results["distances"][0][i] if results.get("distances") else 0
-                score = 1 - distance
-
-                search_results.append(VectorStoreSearchResult(
-                    id=doc_id,
-                    content=results["documents"][0][i] if results.get("documents") else "",
-                    score=score,
-                    metadata=results["metadatas"][0][i] if results.get("metadatas") else {},
-                ))
-
-        return search_results
-
-    async def delete_by_document_id(self, document_id: str) -> bool:
-        """Delete all chunks for a document."""
-        try:
-            self.client.delete(
-                collection_name=self.config.chroma_collection,
-                where={"document_id": document_id}
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Failed to delete document {document_id}: {e}")
-            return False
-
-    async def clear(self) -> bool:
-        """Clear all documents."""
-        try:
-            self.client.delete_collection(self.config.chroma_collection)
-            self._collection_id = None
-            # Recreate collection
-            _ = self.collection_name
-            return True
-        except Exception as e:
-            # If collection doesn't exist (404), that's fine - it's already "cleared"
-            if "404" in str(e) or "Not Found" in str(e):
-                logger.info("Collection doesn't exist, nothing to clear")
-                self._collection_id = None
-                return True
-            logger.error(f"Failed to clear collection: {e}")
-            return False
-
-    async def count(self) -> int:
-        """Get document count."""
-        try:
-            return self.client.count(self.config.chroma_collection)
-        except Exception:
-            return 0
-
-
 class PgVectorDBStore:
     """Vector store using PostgreSQL pgvector - uses the same PostgreSQL as other data."""
 
@@ -647,7 +205,6 @@ class PgVectorDBStore:
         if self._store is None:
             from .vector_store.pgvector_store import PgVectorStore
             self._store = PgVectorStore(
-                collection_name=self.config.chroma_collection,  # Reuse collection name config
                 embedding_model=self.config.embedding_model,
                 embedding_dim=384,  # all-MiniLM-L6-v2 produces 384-dim vectors
             )
@@ -656,7 +213,7 @@ class PgVectorDBStore:
     @property
     def collection_name(self) -> str:
         """Get collection name."""
-        return self.config.chroma_collection
+        return "intellibooks_knowledge"
 
     async def add_documents(self, documents: List[Document]) -> List[str]:
         """Add documents to vector store."""
@@ -715,15 +272,9 @@ class PgVectorDBStore:
 
 def get_vector_store(config: RAGConfig):
     """Factory function to get the appropriate vector store based on configuration."""
-    import os
-    vector_store_type = os.getenv("VECTOR_STORE_TYPE", "pgvector").lower()
 
-    if vector_store_type == "chroma":
-        logger.info("Using ChromaDB vector store")
-        return ChromaDBStore(config)
-    else:
-        logger.info("Using PostgreSQL pgvector store")
-        return PgVectorDBStore(config)
+    logger.info("Using PostgreSQL pgvector store")
+    return PgVectorDBStore(config)
 
 
 # ============ Document Processing ============
@@ -1312,11 +863,6 @@ class IntelliBooksPipeline:
         
         # Create a new config with agent-specific collection
         agent_config = RAGConfig(
-            chroma_host=self.config.chroma_host,
-            chroma_port=self.config.chroma_port,
-            chroma_collection=agent_collection_name,  # Agent-specific collection
-            chroma_use_http=self.config.chroma_use_http,
-            chroma_persist_directory=self.config.chroma_persist_directory,
             embedding_model=self.config.embedding_model,
             embedding_dimension=self.config.embedding_dimension,
             chunk_size=self.config.chunk_size,
@@ -1503,12 +1049,26 @@ class IntelliBooksPipeline:
 
         # CRITICAL: Enforce session filtering for main smart chat
         # This ensures documents uploaded in one session don't appear in another session
-        if agent_id is None and session_id:
-            # Main smart chat: filter by session_id
+        if agent_id is None:
+            # Main smart chat: session_id is REQUIRED for isolation
             if not filters:
                 filters = {}
-            filters["session_id"] = session_id
-            logger.info(f"Enforcing session filter: session_id={session_id}")
+            
+            # If session_id is provided, always enforce it (even if document_id is in filters)
+            if session_id:
+                filters["session_id"] = session_id
+                logger.info(f"Enforcing session filter: session_id={session_id}")
+            elif "session_id" not in filters and "document_id" not in filters:
+                # No session_id and no filters - this is a security risk
+                # Return empty results to prevent cross-session data leakage
+                logger.warning(f"🚨 [query] SECURITY: Query without session_id or document_id filter in main chat - returning empty results to prevent cross-session data leakage")
+                return RAGResponse(
+                    answer="I couldn't find any relevant information in the knowledge base. Please provide a session_id to search within your session's documents.",
+                    sources=[],
+                    query=query,
+                    processing_time_ms=(time.time() - start_time) * 1000,
+                    retrieval_stats={"chunks_found": 0, "error": "session_id required for session isolation"},
+                )
 
         # Search for relevant documents with session filter applied
         # Note: When agent_id is provided, we use agent-specific collection (already isolated)
@@ -1643,6 +1203,18 @@ Answer:"""),
         else:
             logger.info(f"🔍 [search] Searching default collection (no agent_id), query: '{query[:50]}...'")
         
+        # CRITICAL: Enforce session filtering for main smart chat in search method too
+        # This ensures documents uploaded in one session don't appear in another session
+        if agent_id is None:
+            if not filters:
+                filters = {}
+            
+            # If no session_id or document_id in filters, this is a security risk
+            # Return empty results to prevent cross-session data leakage
+            if "session_id" not in filters and "document_id" not in filters:
+                logger.warning(f"🚨 [search] SECURITY: Search without session_id or document_id filter in main chat - returning empty results to prevent cross-session data leakage")
+                return []
+        
         # Search for relevant documents
         # Note: When agent_id is provided, we use agent-specific collection (already isolated)
         # When agent_id is None, we use default collection and filter results after retrieval
@@ -1702,35 +1274,34 @@ Answer:"""),
 
         stats = {
             "total_chunks": count,
-            "collection": self.config.chroma_collection,
+            "collection": "intellibooks_knowledge",
             "embedding_model": self.config.embedding_model,
-            "chroma_host": self.config.chroma_host,
-            "chroma_port": self.config.chroma_port,
             "ray_enabled": self.ray_available,
             "rabbitmq_enabled": self.rabbitmq is not None,
-            "knowledge_graph_enabled": self.config.enable_knowledge_graph,
-            "neo4j_available": self._neo4j_store.is_available if self._neo4j_store else False,
         }
-
-        # Add Neo4j stats if available
-        if self._neo4j_store and self._neo4j_store.is_available:
-            neo4j_stats = await self._neo4j_store.get_stats()
-            stats["knowledge_graph"] = neo4j_stats
 
         return stats
 
     async def get_knowledge_graph(
-        self, session_id: Optional[str] = None, agent_id: Optional[str] = None, limit: int = 100
+        self, session_id: Optional[str] = None, document_id: Optional[str] = None,
+        agent_id: Optional[str] = None, limit: int = 100
     ) -> Dict[str, Any]:
-        """Get knowledge graph data for visualization."""
+        """Get knowledge graph data for visualization.
+
+        Args:
+            session_id: Filter by session (shows all documents in session)
+            document_id: Filter by specific document (recommended - shows only this document's entities)
+            agent_id: Optional agent filter (for future use)
+            limit: Maximum nodes to return
+        """
         await self._init_knowledge_graph()
 
         if not self._neo4j_store or not self._neo4j_store.is_available:
             return {"nodes": [], "edges": [], "error": "Neo4j not available"}
 
-        # For now, pass session_id to Neo4j. In the future, we may need to filter by agent_id
-        # The agent_id filtering will be handled at the document level via vector store isolation
-        return await self._neo4j_store.get_knowledge_graph(session_id, limit)
+        # Priority: document_id > session_id
+        # Using document_id ensures mind map shows ONLY entities from that specific document
+        return await self._neo4j_store.get_knowledge_graph(session_id=session_id, document_id=document_id, limit=limit)
 
     async def search_entities(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
         """Search entities in knowledge graph."""

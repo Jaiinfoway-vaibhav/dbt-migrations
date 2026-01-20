@@ -8,6 +8,7 @@ import { KnowledgeGraph } from "../intelligence/KnowledgeGraph";
 import { ActionableMyDay } from "../intelligence/ActionableMyDay";
 import AgentBuilderExplorer from "./AgentBuilderExplorer";
 import AgentListPanel from "./AgentListPanel";
+import DocumentHistoryPanel from "./DocumentHistoryPanel";
 import { motion } from "framer-motion";
 import {
   Calendar,
@@ -28,9 +29,12 @@ import {
   Loader2,
   MessageSquare,
   XCircle,
+  Eye,
 } from "lucide-react";
 import { useAIOrchestrator } from "@/lib/ai-features/useAIOrchestrator";
 import type { AIFeatureType } from "@/lib/ai-features/types";
+import { useUser } from '@clerk/nextjs';
+import { RAG_SERVICE_URL } from "@/lib/config/api-urls";
 
 interface ActionPanelProps {
   action: StudioAction;
@@ -43,6 +47,9 @@ interface ActionPanelProps {
   onClearAll?: () => void;
   onClearKnowledgeBase?: () => void;
   stats?: any;
+  // Document selection for mind map
+  activeDocumentId?: string | null;
+  onDocumentSelect?: (documentId: string, filename: string) => void;
   // Agent props
   selectedTools?: any[];
   onToolsChange?: (tools: any[]) => void;
@@ -59,6 +66,256 @@ interface ActionPanelProps {
   // AI context integration
   onOpenInChat?: (feature: AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
   className?: string;
+}
+
+/**
+ * Inline Document History Component
+ * Shows user's documents directly in the left panel without a separate modal
+ */
+function InlineDocumentHistory({
+  userId,
+  onUploadClick,
+  activeDocumentId,
+  onDocumentSelect
+}: {
+  userId: string;
+  onUploadClick?: () => void;
+  activeDocumentId?: string | null;
+  onDocumentSelect?: (documentId: string, filename: string) => void;
+}) {
+  const { user } = useUser();
+  const [documents, setDocuments] = React.useState<any[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [error, setError] = React.useState<string | null>(null);
+  const [deletingIds, setDeletingIds] = React.useState<Set<string>>(new Set());
+  const [isClearing, setIsClearing] = React.useState(false);
+
+  const fetchDocuments = React.useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+
+      const params = new URLSearchParams();
+      if (user?.id) {
+        params.append('user_id', user.id);
+      }
+
+      const url = `${RAG_SERVICE_URL}/api/rag/documents?${params.toString()}`;
+      const response = await fetch(url);
+
+      if (!response.ok) {
+        throw new Error('Failed to fetch documents');
+      }
+
+      const data = await response.json();
+      setDocuments(data.documents || []);
+    } catch (err) {
+      console.error('Error fetching documents:', err);
+      setError('Failed to load documents');
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.id]);
+
+  React.useEffect(() => {
+    fetchDocuments();
+    // Auto-refresh every 5 seconds
+    const interval = setInterval(fetchDocuments, 5000);
+    return () => clearInterval(interval);
+  }, [fetchDocuments]);
+
+  const handleDelete = async (documentId: string) => {
+    if (!confirm('Delete this document from knowledge base?')) return;
+
+    setDeletingIds(prev => new Set(prev).add(documentId));
+    try {
+      const response = await fetch(`${RAG_SERVICE_URL}/api/rag/documents/${documentId}`, {
+        method: 'DELETE',
+      });
+      if (!response.ok) throw new Error('Failed to delete');
+      await fetchDocuments();
+    } catch (err) {
+      console.error('Error deleting document:', err);
+      alert('Failed to delete document');
+    } finally {
+      setDeletingIds(prev => {
+        const next = new Set(prev);
+        next.delete(documentId);
+        return next;
+      });
+    }
+  };
+
+  const formatDate = (dateString: string) => {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(new Date(dateString));
+  };
+
+  const handleClearAll = async () => {
+    if (!user?.id) return;
+
+    const totalChunks = documents.reduce((sum, doc) => sum + (doc.chunks_count || 0), 0);
+    const message = `⚠️ WARNING: This will permanently delete ALL ${documents.length} documents (${totalChunks} chunks) from your knowledge base.\n\nThis action cannot be undone. Continue?`;
+
+    if (!confirm(message)) return;
+
+    setIsClearing(true);
+    try {
+      const response = await fetch(`${RAG_SERVICE_URL}/api/rag/clear?user_id=${user.id}&force=true`, {
+        method: 'DELETE'
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to clear knowledge base');
+      }
+
+      await fetchDocuments();
+    } catch (err) {
+      console.error('Error clearing knowledge base:', err);
+      alert('Failed to clear knowledge base. Please try again.');
+    } finally {
+      setIsClearing(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-full">
+        <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="p-4 text-center text-red-600">
+        <AlertCircle className="w-8 h-8 mx-auto mb-2" />
+        <p>{error}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 h-full flex flex-col p-4">
+      {/* Header with Upload Button */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Documents</h3>
+          <p className="text-xs text-gray-500 mt-0.5">
+            {documents.length} {documents.length === 1 ? 'document' : 'documents'} in knowledge base
+          </p>
+        </div>
+        {onUploadClick && (
+          <button
+            onClick={onUploadClick}
+            className="flex items-center gap-2 px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-sm font-medium rounded-lg transition-colors"
+          >
+            <Upload size={14} />
+            Upload
+          </button>
+        )}
+      </div>
+
+      {/* Documents List */}
+      <div className="flex-1 overflow-y-auto min-h-0">
+        {documents.length === 0 ? (
+          <div className="text-center py-12 text-gray-500">
+            <FolderOpen className="w-16 h-16 mx-auto mb-4 text-gray-300" />
+            <p className="text-sm font-medium mb-2">No documents yet</p>
+            <p className="text-xs">Upload documents to build your knowledge base</p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {documents.map((doc) => {
+              const isActive = activeDocumentId === doc.document_id;
+              return (
+                <div
+                  key={doc.document_id}
+                  onClick={() => onDocumentSelect?.(doc.document_id, doc.filename)}
+                  className={`p-3 border rounded-lg transition-all group cursor-pointer ${
+                    isActive
+                      ? 'bg-purple-50 border-purple-500 shadow-sm'
+                      : 'bg-white border-gray-200 hover:border-blue-400 hover:shadow-sm'
+                  }`}
+                >
+                  <div className="flex items-start gap-2">
+                    {isActive && (
+                      <Eye size={16} className="text-purple-600 mt-0.5 flex-shrink-0" />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-sm font-semibold truncate ${
+                        isActive ? 'text-purple-900' : 'text-gray-900'
+                      }`}>
+                        {doc.filename}
+                      </p>
+                      <div className="flex items-center gap-2 mt-1 flex-wrap">
+                        <span className="text-xs text-gray-500">{doc.chunks_count || 0} chunks</span>
+                        <span className="text-xs text-gray-400">•</span>
+                        <span className={`text-xs font-medium ${
+                          doc.status === 'ready' ? 'text-green-600' :
+                          doc.status === 'processing' ? 'text-yellow-600' : 'text-red-600'
+                        }`}>
+                          {doc.status}
+                        </span>
+                        {doc.created_at && (
+                          <>
+                            <span className="text-xs text-gray-400">•</span>
+                            <span className="text-xs text-gray-500">{formatDate(doc.created_at)}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDelete(doc.document_id);
+                      }}
+                      disabled={deletingIds.has(doc.document_id)}
+                      className="p-1.5 text-red-600 hover:bg-red-50 rounded opacity-0 group-hover:opacity-100 transition-all disabled:opacity-50"
+                      title="Delete"
+                    >
+                      {deletingIds.has(doc.document_id) ? (
+                        <Loader2 size={14} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={14} />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Footer with Clear All Button */}
+      {documents.length > 0 && (
+        <div className="pt-3 border-t border-gray-200">
+          <button
+            onClick={handleClearAll}
+            disabled={isClearing}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-red-50 hover:bg-red-100 text-red-700 text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isClearing ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                Clearing...
+              </>
+            ) : (
+              <>
+                <Trash2 size={14} />
+                Clear All Knowledge Base
+              </>
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -258,19 +515,6 @@ export function ActionPanel({
   onDeleteSource,
   onClearAll,
   onClearKnowledgeBase,
-  stats,
-  selectedTools = [],
-  onToolsChange,
-  selectedTool,
-  onToolSelect,
-  suggestedTools = [],
-  selectedSubagents = [],
-  onSubagentsChange,
-  onAgentCreated,
-  selectedAgentId = null,
-  onAgentSelect,
-  onAgentEdit,
-  onAgentDelete,
   onOpenInChat,
   className = "",
 }: ActionPanelProps) {
@@ -284,77 +528,12 @@ export function ActionPanel({
     switch (action) {
       case "document-history":
         return (
-          <div className="space-y-4 h-full flex flex-col bg-gradient-to-b from-amber-50/50 to-white p-4 rounded-lg">
-            {/* Header */}
-            <div className="shrink-0">
-              <h3 className="text-lg font-bold text-gray-900">Document History</h3>
-              <p className="text-xs text-gray-500 mt-0.5">{sources.length} documents processed</p>
-            </div>
-
-            {/* Documents List */}
-            <div className="flex-1 overflow-y-auto min-h-0">
-              {sources.length === 0 ? (
-                <div className="text-center py-12 text-gray-500">
-                  <FolderOpen className="w-16 h-16 mx-auto mb-4 text-gray-300" />
-                  <p className="text-sm font-medium mb-2">No documents yet</p>
-                  <p className="text-xs mb-4">Upload documents to see them here</p>
-                  <button
-                    onClick={onUploadClick}
-                    className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-lg transition-colors"
-                  >
-                    Upload Document
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {sources.map((source) => (
-                    <div
-                      key={source.id}
-                      className="p-3.5 bg-gradient-to-r from-white to-gray-50 border border-gray-200 rounded-lg hover:border-amber-300 hover:shadow-md transition-all group"
-                    >
-                      <div className="flex items-start gap-2 mb-3">
-                        <FolderOpen className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-gray-900 truncate">
-                            {source.title}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="text-xs text-gray-500">{source.chunks} chunks</span>
-                            <span className="text-xs text-gray-400">•</span>
-                            <span className={`text-xs font-medium ${
-                              source.status === 'ready' ? 'text-green-600' :
-                              source.status === 'processing' ? 'text-yellow-600' : 'text-red-600'
-                            }`}>
-                              {source.status}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => {
-                            alert(`To view the mind map for "${source.title}":\n\n1. Open the Studio Panel (right side)\n2. Click "Mind Map" button\n3. Explore entities and relationships`);
-                          }}
-                          className="flex-1 px-3 py-1.5 text-xs bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors flex items-center justify-center gap-1.5 font-medium"
-                        >
-                          <Network size={14} />
-                          Mind Map
-                        </button>
-                        <button
-                          onClick={() => onDeleteSource?.(source.id)}
-                          className="px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-md transition-colors flex items-center gap-1"
-                          title="Delete"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          <InlineDocumentHistory
+            userId={userId}
+            onUploadClick={onUploadClick}
+            // activeDocumentId={activeDocumentId}
+            // onDocumentSelect={onDocumentSelect}
+          />
         );
 
       case "upload-source":

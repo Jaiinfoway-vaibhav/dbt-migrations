@@ -33,7 +33,7 @@ dependencies = [
 
     # Vector database / RAG
     "chromadb>=0.4.0",
-    "sentence-transformers>=2.2.0",
+    "sentence-transformers>=5.2.0",
     "numpy>=1.24.0",
 
     # Distributed processing
