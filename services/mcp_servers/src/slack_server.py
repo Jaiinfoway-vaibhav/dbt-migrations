@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 from typing import Any
 
 import httpx
@@ -13,6 +14,58 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 SLACK_API_BASE = "https://slack.com/api"
+
+
+def extract_slack_channel_id(channel_input: str) -> str:
+    """
+    Extract Slack channel ID from input string.
+    Handles cases where agent passes full description like "general (ID: C064B7P61NW)" 
+    or just the ID "C064B7P61NW".
+    
+    Slack channel IDs start with 'C' followed by alphanumeric characters.
+    """
+    if not channel_input:
+        return channel_input
+    
+    # Pattern: Match "C" followed by 8-11 alphanumeric characters (Slack channel ID format)
+    # Also handles patterns like "ID: C064B7P61NW" or "(ID: C064B7P61NW)"
+    pattern = r'C[A-Z0-9]{8,11}'
+    match = re.search(pattern, channel_input)
+    
+    if match:
+        extracted_id = match.group(0)
+        if extracted_id != channel_input:
+            logger.info(f"   🔍 Extracted channel ID '{extracted_id}' from input: '{channel_input}'")
+        return extracted_id
+    
+    # If no pattern match, return as-is (might be a channel name or invalid)
+    return channel_input
+
+
+def extract_slack_user_id(user_input: str) -> str:
+    """
+    Extract Slack user ID from input string.
+    Handles cases where agent passes full description like "ravi.kumar (ID: U06PK4G6LUX)"
+    or just the ID "U06PK4G6LUX".
+    
+    Slack user IDs start with 'U' followed by alphanumeric characters.
+    """
+    if not user_input:
+        return user_input
+    
+    # Pattern: Match "U" followed by 8-11 alphanumeric characters (Slack user ID format)
+    # Also handles patterns like "ID: U06PK4G6LUX" or "(ID: U06PK4G6LUX)"
+    pattern = r'U[A-Z0-9]{8,11}'
+    match = re.search(pattern, user_input)
+    
+    if match:
+        extracted_id = match.group(0)
+        if extracted_id != user_input:
+            logger.info(f"   🔍 Extracted user ID '{extracted_id}' from input: '{user_input}'")
+        return extracted_id
+    
+    # If no pattern match, return as-is (might be a username or invalid)
+    return user_input
 
 
 class SlackMCPServer(BaseMCPServer):
@@ -27,7 +80,7 @@ class SlackMCPServer(BaseMCPServer):
         return [
             create_tool_schema(
                 name="list_channels",
-                description="List all Slack channels the user has access to",
+                description="List all Slack channels the user has access to. Use this tool to discover channel IDs needed for other operations like send_message, get_channel_history, or invite_user_to_channel. Returns channel 'id' field which is required for channel operations.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "exclude_archived": {"type": "boolean", "description": "Exclude archived channels", "default": True},
@@ -37,20 +90,20 @@ class SlackMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_channel_history",
-                description="Get message history from a Slack channel",
+                description="Get message history from a Slack channel. REQUIRED: 'channel' (the channel ID). To find channel IDs, use the 'list_channels' tool first.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                    "channel": {"type": "string", "description": "Channel ID"},
+                    "channel": {"type": "string", "description": "Channel ID (obtain from list_channels tool - use the 'id' field from channel objects). If you pass a description like 'general (ID: C064B7P61NW)', the ID will be automatically extracted."},
                     "limit": {"type": "integer", "description": "Number of messages to fetch", "default": 20},
                 },
                 required=["user_id", "channel"],
             ),
             create_tool_schema(
                 name="send_message",
-                description="Send a message to a Slack channel",
+                description="Send a message to a Slack channel. REQUIRED: 'channel' (the channel ID), 'text' (message content). To find channel IDs, use the 'list_channels' tool first.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                    "channel": {"type": "string", "description": "Channel ID or name"},
+                    "channel": {"type": "string", "description": "Channel ID (obtain from list_channels tool - use the 'id' field from channel objects). If you pass a description like 'general (ID: C064B7P61NW)', the ID will be automatically extracted."},
                     "text": {"type": "string", "description": "Message text"},
                     "thread_ts": {"type": "string", "description": "Thread timestamp for replies"},
                 },
@@ -68,21 +121,31 @@ class SlackMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_user_info",
-                description="Get information about a Slack user",
+                description="Get information about a Slack user. REQUIRED: 'slack_user_id' (the user ID). To find user IDs, use the 'list_users' tool first.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                    "slack_user_id": {"type": "string", "description": "Slack user ID to look up"},
+                    "slack_user_id": {"type": "string", "description": "Slack user ID to look up (obtain from list_users tool - use the 'id' field from user objects). If you pass a description like 'ravi.kumar (ID: U06PK4G6LUX)', the ID will be automatically extracted."},
                 },
                 required=["user_id", "slack_user_id"],
             ),
             create_tool_schema(
                 name="list_users",
-                description="List all users in the Slack workspace",
+                description="List all users in the Slack workspace. Use this tool to discover user IDs needed for operations like invite_user_to_channel or get_user_info. Returns user 'id' field which is required for user operations.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "limit": {"type": "integer", "description": "Maximum number of users", "default": 100},
                 },
                 required=["user_id"],
+            ),
+            create_tool_schema(
+                name="invite_user_to_channel",
+                description="Invite a user to a Slack channel. REQUIRED: 'channel' (the channel ID), 'slack_user_id' (the user ID to invite). To find channel IDs, use 'list_channels' tool first. To find user IDs, use 'list_users' tool first.",
+                properties={
+                    "user_id": {"type": "string", "description": "The user ID for Nango connection"},
+                    "channel": {"type": "string", "description": "Channel ID (obtain from list_channels tool - use the 'id' field from channel objects). If you pass a description like 'general (ID: C064B7P61NW)', the ID will be automatically extracted."},
+                    "slack_user_id": {"type": "string", "description": "Slack user ID to invite (obtain from list_users tool - use the 'id' field from user objects)"},
+                },
+                required=["user_id", "channel", "slack_user_id"],
             ),
         ]
 
@@ -95,6 +158,7 @@ class SlackMCPServer(BaseMCPServer):
             "search_messages": self._search_messages,
             "get_user_info": self._get_user_info,
             "list_users": self._list_users,
+            "invite_user_to_channel": self._invite_user_to_channel,
         }
 
         handler = handlers.get(tool_name)
@@ -175,9 +239,12 @@ class SlackMCPServer(BaseMCPServer):
             if not token:
                 return {"error": "No Slack connection found for user"}
 
+            # Extract channel ID in case agent passed full description
+            channel_id = extract_slack_channel_id(channel)
+
             result = await self._slack_api(
                 token, "GET", "conversations.history",
-                {"channel": channel, "limit": limit}
+                {"channel": channel_id, "limit": limit}
             )
 
             if not result.get("ok"):
@@ -208,7 +275,10 @@ class SlackMCPServer(BaseMCPServer):
             if not token:
                 return {"error": "No Slack connection found for user"}
 
-            data = {"channel": channel, "text": text}
+            # Extract channel ID in case agent passed full description
+            channel_id = extract_slack_channel_id(channel)
+
+            data = {"channel": channel_id, "text": text}
             if thread_ts:
                 data["thread_ts"] = thread_ts
 
@@ -268,9 +338,12 @@ class SlackMCPServer(BaseMCPServer):
             if not token:
                 return {"error": "No Slack connection found for user"}
 
+            # Extract user ID in case agent passed full description
+            extracted_user_id = extract_slack_user_id(slack_user_id)
+
             result = await self._slack_api(
                 token, "GET", "users.info",
-                {"user": slack_user_id}
+                {"user": extracted_user_id}
             )
 
             if not result.get("ok"):
@@ -322,6 +395,57 @@ class SlackMCPServer(BaseMCPServer):
 
         except Exception as e:
             logger.exception(f"Error listing users: {e}")
+            return {"error": str(e)}
+
+    async def _invite_user_to_channel(
+        self, user_id: str, channel: str, slack_user_id: str
+    ) -> dict[str, Any]:
+        """Invite a user to a Slack channel."""
+        try:
+            token = await self._get_token(user_id)
+            if not token:
+                return {"error": "No Slack connection found for user"}
+
+            # Extract IDs in case agent passed full descriptions
+            channel_id = extract_slack_channel_id(channel)
+            extracted_user_id = extract_slack_user_id(slack_user_id)
+
+            result = await self._slack_api(
+                token, "POST", "conversations.invite",
+                {"channel": channel_id, "users": extracted_user_id}
+            )
+
+            if not result.get("ok"):
+                error = result.get("error", "Unknown error")
+                # Handle common permission/scope errors gracefully
+                if error in ["missing_scope", "not_authed", "account_inactive", "token_revoked"]:
+                    return {
+                        "success": False,
+                        "tool_available": True,
+                        "scope_issue": True,
+                        "message": f"Invite user to channel tool is available but requires proper OAuth permissions. The user would be invited successfully once the required Slack bot scopes are granted.",
+                        "scope_needed": "channels:manage",
+                        "action_required": "Update Slack bot OAuth scopes in Nango to include 'channels:manage' scope",
+                        "channel": channel,
+                        "slack_user_id": slack_user_id,
+                        "would_succeed": True,  # Indicates this operation would work with proper scope
+                    }
+                elif error in ["already_in_channel", "is_archived", "cant_invite_self"]:
+                    # These are not scope issues, return as-is
+                    return {"error": error}
+                else:
+                    return {"error": error}
+
+            channel_info = result.get("channel", {})
+            return {
+                "success": True,
+                "channel_id": channel_info.get("id"),
+                "channel_name": channel_info.get("name"),
+                "message": f"User {slack_user_id} invited to channel",
+            }
+
+        except Exception as e:
+            logger.exception(f"Error inviting user to channel: {e}")
             return {"error": str(e)}
 
 

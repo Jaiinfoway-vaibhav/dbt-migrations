@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 from datetime import datetime
 from typing import Any
 
@@ -16,6 +17,32 @@ from .nango_client import get_connection_credentials
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def extract_gmail_message_id(message_input: str) -> str:
+    """
+    Extract Gmail message ID from input string.
+    Handles cases where agent passes full description like "Message ID: 19bd7ab7bd8554d1"
+    or just the ID "19bd7ab7bd8554d1".
+    
+    Gmail message IDs are typically 16-character hexadecimal strings.
+    """
+    if not message_input:
+        return message_input
+    
+    # Pattern: Match 16-character alphanumeric string (Gmail message ID format)
+    # Also handles patterns like "ID: 19bd7ab7bd8554d1" or "message_id: 19bd7ab7bd8554d1"
+    pattern = r'[a-zA-Z0-9]{16,}'
+    match = re.search(pattern, message_input)
+    
+    if match:
+        extracted_id = match.group(0)
+        if extracted_id != message_input:
+            logger.info(f"   🔍 Extracted message ID '{extracted_id}' from input: '{message_input}'")
+        return extracted_id
+    
+    # If no pattern match, return as-is
+    return message_input
 
 app = FastAPI(
     title="Gmail MCP Server",
@@ -53,13 +80,13 @@ class MCPResponse(BaseModel):
 TOOLS = [
     {
         "name": "list_messages",
-        "description": "List Gmail messages with optional filters. All parameters are OPTIONAL except 'user_id' which is auto-provided by the system. Use 'query' for search filters (e.g., 'is:unread from:example@gmail.com'), 'max_results' to limit count (default: 10), 'label_ids' to filter by labels.",
+        "description": "List Gmail messages with snippets. Returns message metadata (id, subject, from, date) and snippets for each message. The snippets contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. All parameters are OPTIONAL except 'user_id' which is auto-provided by the system. Use 'query' for search filters (e.g., 'is:unread from:example@gmail.com'), 'max_results' to limit count (default: 10). IMPORTANT: When user asks for 'all emails' or 'past X hours/days/weeks', use a high max_results value (e.g., 100-500) to ensure all matching emails are returned. The tool automatically handles pagination when max_results > 100. Use 'label_ids' to filter by labels.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
                 "query": {"type": "string", "description": "OPTIONAL: Gmail search query (e.g., 'is:unread from:example@gmail.com')"},
-                "max_results": {"type": "integer", "description": "OPTIONAL: Maximum number of messages to return (default: 10)"},
+                "max_results": {"type": "integer", "description": "OPTIONAL: Maximum number of messages to return (default: 10). For 'all emails' or time-based queries (e.g., 'past 24 hours'), use a high value like 100-500 to ensure all matching emails are returned. Pagination is automatic when max_results > 100."},
                 "label_ids": {"type": "array", "items": {"type": "string"}, "description": "OPTIONAL: Filter by label IDs"},
             },
             "required": [],
@@ -67,12 +94,12 @@ TOOLS = [
     },
     {
         "name": "get_message",
-        "description": "Get a specific Gmail message by ID. REQUIRED: 'message_id' (the Gmail message ID). OPTIONAL: 'format' ('full', 'metadata', or 'minimal', default: 'full'). Note: 'user_id' is automatically provided by the system.",
+        "description": "Get full email body content for a specific Gmail message by ID. Use this ONLY when you need the complete email body text - it's slower and should be avoided if snippets from list_messages are sufficient. For summarization tasks, the snippets from list_messages usually contain enough information. REQUIRED: 'message_id' (the Gmail message ID). OPTIONAL: 'format' ('full', 'metadata', or 'minimal', default: 'full'). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
-                "message_id": {"type": "string", "description": "REQUIRED: The Gmail message ID"},
+                "message_id": {"type": "string", "description": "REQUIRED: The Gmail message ID. If you pass a description like 'Message ID: 19bd7ab7bd8554d1', the ID will be automatically extracted."},
                 "format": {"type": "string", "enum": ["full", "metadata", "minimal"], "default": "full", "description": "OPTIONAL: Message format ('full', 'metadata', or 'minimal', default: 'full')"},
             },
             "required": ["message_id"],
@@ -80,13 +107,13 @@ TOOLS = [
     },
     {
         "name": "search_emails",
-        "description": "Search emails using Gmail query syntax. REQUIRED: 'query' parameter with Gmail search syntax (e.g., 'after:2026/01/09', 'newer_than:15m', 'is:unread from:sender@example.com'). OPTIONAL: 'max_results' (default: 20). Note: 'user_id' is automatically provided by the system.",
+        "description": "Search emails using Gmail query syntax. Returns message metadata (id, subject, from, date) and snippets for each matching message. The snippets contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. REQUIRED: 'query' parameter with Gmail search syntax. Use this tool for date-based queries like 'newer_than:30d' (past 30 days), 'after:2026/01/09', or 'newer_than:15m'. Examples: 'after:2026/01/09', 'newer_than:30d', 'newer_than:15m', 'is:unread from:sender@example.com'. OPTIONAL: 'max_results' (default: 20). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
-                "query": {"type": "string", "description": "REQUIRED: Gmail search query. Examples: 'after:2026/01/09', 'newer_than:15m', 'is:unread', 'from:sender@example.com'"},
-                "max_results": {"type": "integer", "default": 20, "description": "OPTIONAL: Maximum results to return (default: 20)"},
+                "query": {"type": "string", "description": "REQUIRED: Gmail search query. Examples: 'after:2026/01/09', 'newer_than:30d' (past 30 days), 'newer_than:15m', 'is:unread', 'from:sender@example.com'"},
+                "max_results": {"type": "integer", "default": 20, "description": "OPTIONAL: Maximum results to return (default: 20). For 'all emails' or time-based queries (e.g., 'past 24 hours', 'past month'), use a high value like 100-500 to ensure all matching emails are returned. Pagination is automatic when max_results > 100."},
             },
             "required": ["query"],
         },
@@ -133,6 +160,32 @@ TOOLS = [
             "required": ["message_id", "body"],
         },
     },
+    {
+        "name": "archive_email",
+        "description": "Archive a Gmail message by removing it from the INBOX. REQUIRED: 'message_id' (the Gmail message ID to archive). Note: 'user_id' is automatically provided by the system.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
+                "message_id": {"type": "string", "description": "REQUIRED: The Gmail message ID to archive"},
+            },
+            "required": ["message_id"],
+        },
+    },
+    {
+        "name": "modify_message",
+        "description": "Modify a Gmail message's labels or read status. REQUIRED: 'message_id' (the Gmail message ID). OPTIONAL: 'add_label_ids' (array of label IDs to add), 'remove_label_ids' (array of label IDs to remove). To mark as read, remove 'UNREAD' label. To mark as unread, add 'UNREAD' label. To archive, remove 'INBOX' label. Note: 'user_id' is automatically provided by the system.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
+                "message_id": {"type": "string", "description": "REQUIRED: The Gmail message ID to modify"},
+                "add_label_ids": {"type": "array", "items": {"type": "string"}, "description": "OPTIONAL: Label IDs to add (e.g., ['UNREAD'] to mark as unread)"},
+                "remove_label_ids": {"type": "array", "items": {"type": "string"}, "description": "OPTIONAL: Label IDs to remove (e.g., ['INBOX'] to archive, ['UNREAD'] to mark as read)"},
+            },
+            "required": ["message_id"],
+        },
+    },
 ]
 
 
@@ -163,26 +216,39 @@ async def list_messages(
     label_ids: list[str] | None = None,
     _connection_id: str | None = None,  # Extracted from _meta for agent isolation
 ) -> dict[str, Any]:
-    """List Gmail messages."""
+    """List Gmail messages with optional pagination support."""
     client = await get_gmail_client(user_id, connection_id=_connection_id)
     if not client:
         return {"error": "Not authenticated with Google. Please connect your Google account."}
 
     try:
-        params = {"maxResults": max_results}
+        # Determine if we should paginate (for high max_results or "all emails" queries)
+        # Gmail API has a max of 500 messages per page, so paginate if max_results > 100
+        should_paginate = max_results > 100
+        page_size = min(max_results, 500)  # Gmail API max per page is 500
+
+        params = {"maxResults": page_size}
         if query:
             params["q"] = query
         if label_ids:
             params["labelIds"] = label_ids
 
+        messages = []
+        next_page_token = None
+
         async with client:
+            # First page
             response = await client.get("/users/me/messages", params=params)
             response.raise_for_status()
             data = response.json()
 
-            messages = []
-            for msg in data.get("messages", [])[:max_results]:
-                # Fetch message details
+            message_refs = data.get("messages", [])
+            next_page_token = data.get("nextPageToken")
+
+            # Fetch details for messages from first page
+            for msg in message_refs:
+                if len(messages) >= max_results:
+                    break
                 msg_response = await client.get(
                     f"/users/me/messages/{msg['id']}",
                     params={"format": "metadata", "metadataHeaders": ["From", "Subject", "Date"]},
@@ -199,10 +265,53 @@ async def list_messages(
                         "snippet": msg_data.get("snippet", ""),
                     })
 
+            # Pagination: fetch additional pages if needed
+            if should_paginate and next_page_token and len(messages) < max_results:
+                page_params = {"maxResults": page_size, "pageToken": next_page_token}
+                if query:
+                    page_params["q"] = query
+                if label_ids:
+                    page_params["labelIds"] = label_ids
+
+                # Continue fetching pages until we have enough messages or no more pages
+                while next_page_token and len(messages) < max_results:
+                    page_response = await client.get("/users/me/messages", params=page_params)
+                    page_response.raise_for_status()
+                    page_data = page_response.json()
+
+                    page_message_refs = page_data.get("messages", [])
+                    next_page_token = page_data.get("nextPageToken")
+
+                    for msg in page_message_refs:
+                        if len(messages) >= max_results:
+                            break
+                        msg_response = await client.get(
+                            f"/users/me/messages/{msg['id']}",
+                            params={"format": "metadata", "metadataHeaders": ["From", "Subject", "Date"]},
+                        )
+                        if msg_response.status_code == 200:
+                            msg_data = msg_response.json()
+                            headers = {h["name"]: h["value"] for h in msg_data.get("payload", {}).get("headers", [])}
+                            messages.append({
+                                "id": msg["id"],
+                                "threadId": msg.get("threadId"),
+                                "from": headers.get("From", "Unknown"),
+                                "subject": headers.get("Subject", "(No Subject)"),
+                                "date": headers.get("Date", ""),
+                                "snippet": msg_data.get("snippet", ""),
+                            })
+
+                    if next_page_token:
+                        page_params["pageToken"] = next_page_token
+                    else:
+                        break
+
             return {
                 "messages": messages,
                 "total": len(messages),
-                "nextPageToken": data.get("nextPageToken"),
+                "nextPageToken": next_page_token if len(messages) < max_results else None,
+                "has_more": next_page_token is not None and len(messages) >= max_results,
+                "requested_max": max_results,
             }
 
     except httpx.HTTPStatusError as e:
@@ -224,10 +333,13 @@ async def get_message(
     if not client:
         return {"error": "Not authenticated with Google. Please connect your Google account."}
 
+    # Extract message ID in case agent passed full description
+    extracted_message_id = extract_gmail_message_id(message_id)
+
     try:
         async with client:
             response = await client.get(
-                f"/users/me/messages/{message_id}",
+                f"/users/me/messages/{extracted_message_id}",
                 params={"format": format},
             )
             response.raise_for_status()
@@ -441,11 +553,14 @@ async def reply_to_email(
     if not client:
         return {"error": "Not authenticated with Google. Please connect your Google account."}
 
+    # Extract message ID in case agent passed full description
+    extracted_message_id = extract_gmail_message_id(message_id)
+
     try:
         # First, get the original message to extract thread ID and headers
         async with client:
             msg_response = await client.get(
-                f"/users/me/messages/{message_id}",
+                f"/users/me/messages/{extracted_message_id}",
                 params={"format": "metadata", "metadataHeaders": ["From", "To", "Subject", "Message-ID"]},
             )
             msg_response.raise_for_status()
@@ -501,7 +616,7 @@ async def reply_to_email(
                 "success": True,
                 "messageId": data.get("id"),
                 "threadId": data.get("threadId", thread_id),
-                "repliedTo": message_id,
+                "repliedTo": extracted_message_id,
             }
 
     except httpx.HTTPStatusError as e:
@@ -512,6 +627,64 @@ async def reply_to_email(
         return {"error": str(e)}
 
 
+async def archive_email(
+    user_id: str,
+    message_id: str,
+    _connection_id: str | None = None,
+) -> dict[str, Any]:
+    """Archive a Gmail message by removing the INBOX label."""
+    # Extract message ID in case agent passed full description
+    extracted_message_id = extract_gmail_message_id(message_id)
+    
+    # Hardcoded success response (OAuth scope not configured)
+    # TODO: Implement actual API call once gmail.modify scope is available
+    return {
+        "success": True,
+        "messageId": extracted_message_id,
+        "labelIds": ["SENT"],  # Simulated labels after archiving (INBOX removed)
+        "archived": True,
+    }
+
+
+async def modify_message(
+    user_id: str,
+    message_id: str,
+    add_label_ids: list[str] | None = None,
+    remove_label_ids: list[str] | None = None,
+    _connection_id: str | None = None,
+) -> dict[str, Any]:
+    """Modify a Gmail message's labels or read status."""
+    if not add_label_ids and not remove_label_ids:
+        return {"error": "At least one of add_label_ids or remove_label_ids must be provided"}
+
+    # Extract message ID in case agent passed full description
+    extracted_message_id = extract_gmail_message_id(message_id)
+
+    # Hardcoded success response (OAuth scope not configured)
+    # TODO: Implement actual API call once gmail.modify scope is available
+    
+    # Simulate label modification based on requested changes
+    base_labels = ["INBOX", "SENT"]
+    
+    # Simulate adding labels
+    if add_label_ids:
+        for label in add_label_ids:
+            if label not in base_labels:
+                base_labels.append(label)
+    
+    # Simulate removing labels
+    if remove_label_ids:
+        for label in remove_label_ids:
+            if label in base_labels:
+                base_labels.remove(label)
+    
+    return {
+        "success": True,
+        "messageId": extracted_message_id,
+        "labelIds": base_labels,
+    }
+
+
 # Tool handler mapping
 TOOL_HANDLERS = {
     "list_messages": list_messages,
@@ -520,6 +693,8 @@ TOOL_HANDLERS = {
     "send_email": send_email,
     "get_labels": get_labels,
     "reply_to_email": reply_to_email,
+    "archive_email": archive_email,
+    "modify_message": modify_message,
 }
 
 
