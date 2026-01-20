@@ -62,11 +62,11 @@ class ZoomMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="list_recordings",
-                description="List cloud recordings for the authenticated user. IMPORTANT: Date range between from_date and to_date must not exceed 1 month (30 days). If you need recordings for a longer period, make multiple calls with 1-month date ranges. REQUIRED: 'user_id'. OPTIONAL: 'from_date' (YYYY-MM-DD format, start date), 'to_date' (YYYY-MM-DD format, end date). If dates are not provided, returns recent recordings. Note: Requires Pro or higher Zoom plan with Cloud Recording enabled.",
+                description="List cloud recordings for the authenticated user. IMPORTANT: Date range between from_date and to_date must not exceed 1 month (30 calendar days inclusive). The difference between dates should be maximum 27 days (which equals 28 calendar days inclusive) to ensure we stay well within the 30-day limit. If you need recordings for a longer period, make multiple calls with 1-month date ranges. REQUIRED: 'user_id'. OPTIONAL: 'from_date' (YYYY-MM-DD format, start date), 'to_date' (YYYY-MM-DD format, end date). If dates are not provided, returns recent recordings. Note: Requires Pro or higher Zoom plan with Cloud Recording enabled.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
-                    "from_date": {"type": "string", "description": "Start date in YYYY-MM-DD format. Date range between from_date and to_date must not exceed 1 month (30 days)."},
-                    "to_date": {"type": "string", "description": "End date in YYYY-MM-DD format. Date range between from_date and to_date must not exceed 1 month (30 days)."},
+                    "from_date": {"type": "string", "description": "Start date in YYYY-MM-DD format. Date range difference (to_date - from_date) must be maximum 27 days (28 calendar days inclusive) to stay within Zoom's 30 calendar day limit."},
+                    "to_date": {"type": "string", "description": "End date in YYYY-MM-DD format. Date range difference (to_date - from_date) must be maximum 27 days (28 calendar days inclusive) to stay within Zoom's 30 calendar day limit."},
                 },
                 required=["user_id"],
             ),
@@ -118,15 +118,14 @@ class ZoomMCPServer(BaseMCPServer):
                 required=["user_id", "meeting_id"],
             ),
             create_tool_schema(
-                name="update_meeting_participants",
-                description="Add or remove participants from a scheduled meeting. NOTE: Zoom API has limited support for direct participant management. This tool provides guidance on how to invite participants (typically via email or meeting invitation). For adding participants, use send_email or send_message tools to send meeting invitations. REQUIRED: 'user_id', 'meeting_id', 'action' (add/remove), 'participants' (list of email addresses).",
+                name="add_meeting_participants",
+                description="Add participants (registrants) to a scheduled meeting. This tool adds participants as registrants to the meeting. If the meeting doesn't require registration, it will enable registration first, then add the participants. Participants will receive email invitations from Zoom. REQUIRED: 'user_id', 'meeting_id', 'participants' (list of email addresses). OPTIONAL: 'first_name' and 'last_name' for each participant (if not provided, extracted from email).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "meeting_id": {"type": "string", "description": "Meeting ID (meeting number or UUID). Get this from list_meetings or create_meeting results."},
-                    "action": {"type": "string", "enum": ["add", "remove"], "description": "Action to perform: 'add' to invite participants, 'remove' to remove participants"},
-                    "participants": {"type": "array", "items": {"type": "string"}, "description": "List of participant email addresses to add or remove"},
+                    "participants": {"type": "array", "items": {"type": "string"}, "description": "List of participant email addresses to add to the meeting. Each participant will be registered and receive an email invitation from Zoom."},
                 },
-                required=["user_id", "meeting_id", "action", "participants"],
+                required=["user_id", "meeting_id", "participants"],
             ),
         ]
 
@@ -142,7 +141,7 @@ class ZoomMCPServer(BaseMCPServer):
             "list_past_meetings": self._list_past_meetings,
             "get_meeting_attendance": self._get_meeting_attendance,
             "get_meeting_transcript": self._get_meeting_transcript,
-            "update_meeting_participants": self._update_meeting_participants,
+            "add_meeting_participants": self._add_meeting_participants,
         }
 
         handler = handlers.get(tool_name)
@@ -348,11 +347,15 @@ class ZoomMCPServer(BaseMCPServer):
                     
                     if days_diff < 0:
                         return {"error": "from_date must be before or equal to to_date"}
-                    # Zoom API allows up to 30 days, but be conservative and allow 29 to avoid edge cases
-                    if days_diff > 29:
+                    # Zoom API allows up to 30 calendar days (inclusive of both start and end dates)
+                    # Be very conservative: allow max 27 days difference (28 calendar days inclusive) to ensure we stay well within 30-day limit
+                    # This accounts for potential timezone differences and API edge cases
+                    if days_diff > 27:
+                        calendar_days = days_diff + 1  # +1 because both dates are inclusive
                         return {
-                            "error": f"Date range exceeds 1 month limit. Current range: {days_diff} days. Maximum allowed: 30 days (recommended: 29 days to avoid edge cases).",
-                            "suggestion": "Split the date range into multiple 1-month periods (max 29 days each) and make separate API calls."
+                            "error": f"Date range exceeds 1 month limit. Current range: {days_diff} days difference (spans {calendar_days} calendar days inclusive). Maximum allowed: 30 calendar days (27 days difference recommended).",
+                            "suggestion": "Split the date range into multiple 1-month periods (max 27 days difference each, which equals 28 calendar days) and make separate API calls.",
+                            "provided_dates": {"from_date": from_date, "to_date": to_date, "days_difference": days_diff, "calendar_days": calendar_days}
                         }
                 except ValueError as e:
                     return {"error": f"Invalid date format. Use YYYY-MM-DD format. Error: {str(e)}"}
@@ -394,14 +397,14 @@ class ZoomMCPServer(BaseMCPServer):
                 error_lower = error_message.lower()
                 if any(keyword in error_lower for keyword in ["date", "range", "month", "30", "invalid"]):
                     return {
-                        "error": f"Invalid date range or date format. Zoom API requires date range to be maximum 1 month (30 days).",
-                        "suggestion": "Split the date range into multiple 1-month periods (max 30 days each) and make separate API calls. Ensure dates are in YYYY-MM-DD format.",
+                        "error": f"Invalid date range or date format. Zoom API requires date range to be maximum 1 month (30 calendar days inclusive).",
+                        "suggestion": "Split the date range into multiple 1-month periods (max 27 days difference = 28 calendar days inclusive each) and make separate API calls. Ensure dates are in YYYY-MM-DD format.",
                         "details": error_message,
                         "provided_dates": {"from_date": from_date, "to_date": to_date}
                     }
                 return {
                     "error": f"Bad request: {error_message}",
-                    "suggestion": "Check that date format is YYYY-MM-DD and date range does not exceed 30 days. If only one date is provided, ensure it's valid.",
+                    "suggestion": "Check that date format is YYYY-MM-DD and date range difference does not exceed 27 days (28 calendar days inclusive). If only one date is provided, ensure it's valid.",
                     "provided_dates": {"from_date": from_date, "to_date": to_date}
                 }
             logger.exception(f"Error listing recordings: {e}")
@@ -609,39 +612,141 @@ class ZoomMCPServer(BaseMCPServer):
             logger.exception(f"Error getting meeting transcript: {e}")
             return {"error": str(e)}
 
-    async def _update_meeting_participants(
-        self, user_id: str, meeting_id: str, action: str, participants: list[str]
+    async def _add_meeting_participants(
+        self, user_id: str, meeting_id: str, participants: list[str]
     ) -> dict[str, Any]:
-        """Add or remove participants from a scheduled meeting."""
+        """Add participants (registrants) to a scheduled meeting."""
         try:
             token = await self._get_token(user_id)
             if not token:
                 return {"error": "No Zoom connection found for user"}
 
-            if action == "add":
-                # Add participants by updating meeting settings
-                # Note: Zoom API doesn't have a direct "add participants" endpoint
-                # We need to get current meeting, update registrants, or use alternative approach
-                # For now, return structured response indicating this needs to be done via email/Slack
+            # First, get meeting details to check if registration is enabled
+            meeting_result = await self._get_meeting(user_id, meeting_id)
+            if "error" in meeting_result:
+                return meeting_result
+
+            # Check if meeting requires registration
+            # We need to get full meeting details including settings
+            try:
+                full_meeting = await self._zoom_api(token, "GET", f"meetings/{meeting_id}")
+                registration_required = full_meeting.get("settings", {}).get("approval_type") == 0 and full_meeting.get("settings", {}).get("registration_type") in [1, 2, 3]
+            except Exception:
+                # If we can't get full details, assume registration is not enabled
+                registration_required = False
+
+            # If registration is not enabled, enable it first
+            if not registration_required:
+                try:
+                    # Enable registration for the meeting
+                    update_data = {
+                        "settings": {
+                            "approval_type": 0,  # Automatically approve
+                            "registration_type": 1,  # Register once and attend any occurrence
+                        }
+                    }
+                    await self._zoom_api(token, "PATCH", f"meetings/{meeting_id}", data=update_data)
+                    logger.info(f"Enabled registration for meeting {meeting_id}")
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code == 400:
+                        # Some meeting types may not support registration
+                        return {
+                            "error": "This meeting type does not support registration. Participants must be invited via email or calendar invitation.",
+                            "suggestion": "Use send_email or send_message tools to send meeting invitations to participants.",
+                            "meeting_id": meeting_id,
+                            "participants": participants
+                        }
+                    raise
+
+            # Add registrants
+            added_registrants = []
+            failed_registrants = []
+
+            for email in participants:
+                try:
+                    # Extract first and last name from email if possible
+                    email_parts = email.split("@")[0].split(".")
+                    first_name = email_parts[0].capitalize() if email_parts else "Participant"
+                    last_name = email_parts[1].capitalize() if len(email_parts) > 1 else ""
+
+                    registrant_data = {
+                        "email": email,
+                        "first_name": first_name,
+                        "last_name": last_name,
+                    }
+
+                    result = await self._zoom_api(
+                        token, "POST", f"meetings/{meeting_id}/registrants",
+                        data=registrant_data
+                    )
+
+                    added_registrants.append({
+                        "email": email,
+                        "registrant_id": result.get("registrant_id"),
+                        "join_url": result.get("join_url"),
+                    })
+
+                except httpx.HTTPStatusError as e:
+                    if e.response.status_code == 400:
+                        try:
+                            error_data = e.response.json()
+                            error_message = error_data.get("message", "") or error_data.get("error", "") or e.response.text
+                        except Exception:
+                            error_message = e.response.text
+                        
+                        failed_registrants.append({
+                            "email": email,
+                            "error": error_message
+                        })
+                    else:
+                        failed_registrants.append({
+                            "email": email,
+                            "error": f"HTTP {e.response.status_code}: {e.response.text[:200]}"
+                        })
+                except Exception as e:
+                    failed_registrants.append({
+                        "email": email,
+                        "error": str(e)
+                    })
+
+            response = {
+                "success": len(added_registrants) > 0,
+                "meeting_id": meeting_id,
+                "added_count": len(added_registrants),
+                "failed_count": len(failed_registrants),
+                "added_registrants": added_registrants,
+            }
+
+            if failed_registrants:
+                response["failed_registrants"] = failed_registrants
+
+            if len(added_registrants) > 0:
+                response["message"] = f"Successfully added {len(added_registrants)} participant(s) as registrants. They will receive email invitations from Zoom."
+                if not registration_required:
+                    response["note"] = "Registration was enabled for this meeting to allow adding participants."
+
+            if len(failed_registrants) > 0:
+                response["warning"] = f"Failed to add {len(failed_registrants)} participant(s). Check the failed_registrants list for details."
+
+            return response
+
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                return {"error": f"Meeting {meeting_id} not found. Verify the meeting ID is correct."}
+            elif e.response.status_code == 403:
                 return {
-                    "success": True,
-                    "message": f"Participants should be invited via email or meeting invitation. Zoom API doesn't support direct participant addition.",
-                    "participants": participants,
-                    "suggestion": "Use send_email or send_message tools to send meeting invitations to participants."
-                }
-            elif action == "remove":
-                # Remove participants - similar limitation
-                return {
-                    "success": True,
-                    "message": f"Participant removal should be done via Zoom web interface. Zoom API has limited support for participant management.",
-                    "participants": participants,
-                    "suggestion": "Use Zoom web interface to remove participants from meetings."
+                    "error": "Insufficient permissions to add participants to this meeting.",
+                    "suggestion": "Ensure you have host or co-host permissions for this meeting."
                 }
             else:
-                return {"error": f"Invalid action: {action}. Must be 'add' or 'remove'"}
-
+                try:
+                    error_data = e.response.json()
+                    error_message = error_data.get("message", "") or error_data.get("error", "") or e.response.text
+                except Exception:
+                    error_message = e.response.text
+                return {"error": f"Failed to add participants: {error_message}"}
         except Exception as e:
-            logger.exception(f"Error updating meeting participants: {e}")
+            logger.exception(f"Error adding meeting participants: {e}")
             return {"error": str(e)}
 
 

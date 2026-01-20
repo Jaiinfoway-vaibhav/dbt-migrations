@@ -335,12 +335,14 @@ const Sidebar: FC<SidebarProps> = ({
                 {/* Render content based on mode */}
                 {mode === "create-agent" ? (
                     <div className="flex-1 flex overflow-hidden">
-                        {/* Explorer - 0% width when no tools, 35% when tools are present */}
+                        {/* Explorer - 0% width when no tools/subagents, 35% when tools/subagents are present */}
                         {(() => {
                             const hasTools = (selectedTools && selectedTools.length > 0) || (suggestedTools && suggestedTools.length > 0);
+                            const hasSubagents = selectedSubagents && selectedSubagents.length > 0;
+                            const hasContent = hasTools || hasSubagents;
                             return (
                                 <div className={`transition-all duration-300 ease-in-out flex flex-col overflow-hidden ${
-                                    hasTools ? 'w-[35%] border-r border-gray-200' : 'w-3 opacity-0 border-r-0'
+                                    hasContent ? 'w-[35%] border-r border-gray-200' : 'w-3 opacity-0 border-r-0'
                                 }`}>
                                     <AgentBuilderExplorer
                                         selectedTools={selectedTools}

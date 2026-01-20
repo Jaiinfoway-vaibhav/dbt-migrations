@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Callable
 import logging
 import re
 import asyncio
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 
 try:
     from langchain.agents.factory import AgentMiddleware
@@ -102,6 +103,7 @@ class ComplianceMiddleware(AgentMiddleware):
         self.enable_audit_logging = enable_audit_logging
         self.custom_policies = custom_policies or []
         self.violation_count = 0
+        self.compliance_timeout_seconds = compliance_timeout_seconds
         
         # Initialize LLM-based checker
         self.use_llm_checker = use_llm_checker
@@ -320,29 +322,44 @@ If you are unsure about compliance, err on the side of caution and provide discl
         return self._check_with_regex(content)
     
     def _check_with_llm_sync(self, content: str) -> Optional[List[Dict[str, Any]]]:
-        """Synchronously call async LLM checker."""
+        """Synchronously call async LLM checker using thread pool executor."""
         try:
             # Check if event loop is running
             try:
                 loop = asyncio.get_event_loop()
                 if loop.is_running():
-                    # If loop is running, we need to use a different approach
-                    # For now, create a new thread/process or use run_until_complete
-                    # This is a limitation - ideally after_model would be async
-                    logger.warning("Event loop is running, cannot use sync LLM check. Using regex fallback.")
-                    return None
+                    # Use thread pool executor to run async check in separate thread
+                    # This allows async operations even when main event loop is running
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        future = executor.submit(self._run_async_check_in_thread, content)
+                        try:
+                            return future.result(timeout=self.compliance_timeout_seconds + 2.0)
+                        except FutureTimeoutError:
+                            logger.warning("Compliance check timed out, using regex fallback")
+                            return None
+                else:
+                    # No loop running, can use run_until_complete directly
+                    return loop.run_until_complete(self._check_with_llm_async(content))
             except RuntimeError:
+                # No event loop exists, create a new one
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
-            
-            # Run async check
-            result = loop.run_until_complete(
-                self._check_with_llm_async(content)
-            )
-            return result
+                try:
+                    return loop.run_until_complete(self._check_with_llm_async(content))
+                finally:
+                    loop.close()
         except Exception as e:
             logger.error(f"Error in sync LLM check: {e}")
             return None
+    
+    def _run_async_check_in_thread(self, content: str) -> Optional[List[Dict[str, Any]]]:
+        """Run async check in a new thread with its own event loop."""
+        new_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(new_loop)
+        try:
+            return new_loop.run_until_complete(self._check_with_llm_async(content))
+        finally:
+            new_loop.close()
     
     async def _check_with_llm_async(self, content: str) -> List[Dict[str, Any]]:
         """Check compliance using LLM (async)."""

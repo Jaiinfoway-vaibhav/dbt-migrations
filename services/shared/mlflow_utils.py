@@ -164,6 +164,21 @@ def log_agent_config(
                     except Exception:
                         pass
 
+            # Extract tool description diagnostics if available
+            tool_description_diagnostics = agent_config.get("_tool_description_diagnostics", {})
+            tool_descriptions_before = tool_description_diagnostics.get("before_agent_creation", [])
+            tool_descriptions_after = tool_description_diagnostics.get("after_agent_creation", [])
+            
+            # Build tool description summary for description payload
+            tool_description_summary = []
+            for tool_info in tool_descriptions_before:
+                tool_description_summary.append({
+                    "name": tool_info.get("name", "unknown"),
+                    "type": tool_info.get("type", "unknown"),
+                    "has_description": bool(tool_info.get("description")),
+                    "description_preview": (tool_info.get("description") or tool_info.get("__doc__") or "")[:100] if tool_info.get("description") or tool_info.get("__doc__") else None,
+                })
+            
             description_payload = {
                 "type": "agent_config",
                 "agent_id": agent_id,
@@ -173,6 +188,7 @@ def log_agent_config(
                 "system_prompt": agent_config.get("system_prompt", ""),
                 "tools_count": len(tools_config),
                 "tool_names": tool_names,
+                "tool_description_summary": tool_description_summary,
                 "subagents_count": len(sub_agents_config),
                 "hil_enabled": hil_config.get("enable_hil", False) if hil_config else False,
             }
@@ -239,6 +255,17 @@ def log_agent_config(
                     logger.warning(f"📊 [MLflow] ⚠️ Failed to upload tools_config.json")
                 else:
                     logger.info(f"📊 [MLflow] ✅ tools_config.json uploaded")
+            
+            # Store tool description diagnostics if available
+            if tool_description_diagnostics:
+                logger.info(f"📊 [MLflow] Uploading tool_description_diagnostics.json artifact...")
+                # Clean diagnostics before converting to JSON
+                cleaned_diagnostics = clean_dict_for_mlflow(tool_description_diagnostics)
+                diagnostics_json = json.dumps(cleaned_diagnostics, indent=2, default=str)
+                if not safe_log_text(mlflow, diagnostics_json, "tool_description_diagnostics.json"):
+                    logger.warning(f"📊 [MLflow] ⚠️ Failed to upload tool_description_diagnostics.json")
+                else:
+                    logger.info(f"📊 [MLflow] ✅ tool_description_diagnostics.json uploaded")
 
             # Store sub-agents configuration
             if sub_agents_config:

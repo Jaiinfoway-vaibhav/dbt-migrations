@@ -132,7 +132,7 @@ def test_missing_tools():
         "add_meeting_participants": {
             "description": "Add participants to meetings",
             "priority": "MEDIUM",
-            "status": "add_meeting_participants" in source or "add.*participant" in source.lower()
+            "status": '"name": "add_meeting_participants"' in source or "add_meeting_participants" in source
         },
         "date_range_filtering": {
             "description": "Date range filtering for list_meetings",
@@ -274,9 +274,9 @@ async def test_list_recordings_recent():
     logger.info("DEMO TEST 3: List recent recordings")
     logger.info("=" * 80)
     
-    # Calculate date range (last 29 days to avoid Zoom API 30-day edge case)
+    # Calculate date range (last 27 days difference = 28 calendar days inclusive to avoid Zoom API 30-day limit)
     to_date = datetime.now().strftime("%Y-%m-%d")
-    from_date = (datetime.now() - timedelta(days=29)).strftime("%Y-%m-%d")
+    from_date = (datetime.now() - timedelta(days=27)).strftime("%Y-%m-%d")
     
     logger.info(f"\n📋 Test parameters:")
     logger.info(f"   - User ID: {TEST_USER_ID}")

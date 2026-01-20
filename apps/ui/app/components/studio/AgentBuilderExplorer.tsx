@@ -76,6 +76,16 @@ export default function AgentBuilderExplorer({
   const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
   const [showSubagentModal, setShowSubagentModal] = useState(false);
   const browserTargetFolderRef = useRef<"tools" | "subagents" | null>(null);
+  const prevSubagentsCountRef = useRef(selectedSubagents.length);
+  
+  // Auto-expand subagents folder when a new subagent is added
+  useEffect(() => {
+    if (selectedSubagents.length > prevSubagentsCountRef.current) {
+      // New subagent was added - expand the subagents folder
+      setExpandedFolders(prev => new Set([...prev, "subagents"]));
+    }
+    prevSubagentsCountRef.current = selectedSubagents.length;
+  }, [selectedSubagents.length]);
   
   useEffect(() => {
     browserTargetFolderRef.current = browserTargetFolder;
@@ -199,36 +209,38 @@ export default function AgentBuilderExplorer({
 
     items.push(toolsFolder);
 
-    // Subagents folder - show selected subagents
-    const subagentsFolder: ExplorerItem = {
-      id: "subagents",
-      type: "folder",
-      label: "Subagents",
-      expanded: expandedFolders.has("subagents"),
-      children: [],
-      level: 0,
-    };
+    // Subagents folder - show selected subagents (only add if there are subagents)
+    if (selectedSubagents.length > 0) {
+      const subagentsFolder: ExplorerItem = {
+        id: "subagents",
+        type: "folder",
+        label: "Subagents",
+        expanded: expandedFolders.has("subagents"),
+        children: [],
+        level: 0,
+      };
 
-    // Add subagents as children
-    selectedSubagents.forEach((subagent) => {
-      subagentsFolder.children!.push({
-        id: `subagent-${subagent.id}`,
-        type: "subagent",
-        label: subagent.name,
-        expanded: expandedFolders.has(`subagent-${subagent.id}`),
-        data: subagent,
-        level: 1,
-        children: subagent.tools.map((tool) => ({
-          id: `subagent-${subagent.id}-tool-${tool.server}-${tool.toolName}`,
-          type: "tool",
-          label: tool.toolName,
-          data: tool,
-          level: 2,
-        })),
+      // Add subagents as children
+      selectedSubagents.forEach((subagent) => {
+        subagentsFolder.children!.push({
+          id: `subagent-${subagent.id}`,
+          type: "subagent",
+          label: subagent.name,
+          expanded: expandedFolders.has(`subagent-${subagent.id}`),
+          data: subagent,
+          level: 1,
+          children: subagent.tools.map((tool) => ({
+            id: `subagent-${subagent.id}-tool-${tool.server}-${tool.toolName}`,
+            type: "tool",
+            label: tool.toolName,
+            data: tool,
+            level: 2,
+          })),
+        });
       });
-    });
 
-    items.push(subagentsFolder);
+      items.push(subagentsFolder);
+    }
 
     // Filter by search query if provided
     if (searchQuery) {
@@ -672,7 +684,7 @@ export default function AgentBuilderExplorer({
 
       {/* Explorer content */}
       <div className="flex-1 overflow-y-auto p-2 min-h-0">
-        {allToolsToShow.length === 0 && suggestedTools.length === 0 && !serversLoading && !toolsLoading ? (
+        {allToolsToShow.length === 0 && suggestedTools.length === 0 && selectedSubagents.length === 0 && !serversLoading && !toolsLoading ? (
           <div className="flex flex-col items-center justify-center py-8 text-center px-4">
             <Bot size={32} className="text-gray-300 mb-2" />
             <p className="text-sm text-gray-500 mb-1">No tools added yet</p>
@@ -803,6 +815,8 @@ export default function AgentBuilderExplorer({
             } else {
               // Add new subagent
               onSubagentsChange([...selectedSubagents, updatedSubagent]);
+              // Auto-expand subagents folder when adding a new subagent
+              setExpandedFolders(prev => new Set([...prev, "subagents"]));
             }
             setEditingSubagent(null);
             setShowSubagentModal(false);

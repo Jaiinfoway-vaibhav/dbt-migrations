@@ -237,11 +237,15 @@ TOOL_PARAMETER_DOCS: Dict[str, Dict[str, Any]] = {
     },
     # Knowledge/RAG tools
     "knowledge_search": {
-        "description": "Search the knowledge base using semantic search (RAG)",
+        "description": "Search the knowledge base using semantic search (RAG). Isolation boundaries (session_id, document_id, user_id, agent_id) are automatically injected from execution context - you don't need to pass them unless overriding defaults.",
         "parameters": {
             "query": {"type": "string", "required": True, "description": "Search query in natural language"},
             "top_k": {"type": "integer", "required": False, "description": "Number of results to return (default: 5)"},
-            "filters": {"type": "object", "required": False, "description": "Optional metadata filters"},
+            "filters": {
+                "type": "object", 
+                "required": False, 
+                "description": "Optional metadata filters. Isolation boundaries (session_id, document_id, user_id, agent_id) are automatically injected from execution context. Only pass filters if you need to override these defaults or add additional filters."
+            },
         },
         "example": 'knowledge_search(query="What is the refund policy?", top_k=3)',
     },

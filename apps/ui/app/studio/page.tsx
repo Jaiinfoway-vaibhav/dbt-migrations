@@ -1191,7 +1191,7 @@ function KnowledgePageContent({
                                     onToolSelect={setSelectedTool}
                                     suggestedTools={suggestedTools}
                                     selectedSubagents={selectedSubagents}
-                                    onSubagentsChange={setSelectedSubagents}
+                                    onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
                                     chatMessages={sidebarMode === "create-agent" ? agentBuilderMessages : chatMessages}
                                     onSendChatMessage={async (message: string) => {
                                         const isAgentBuilder = sidebarMode === "create-agent";
@@ -1687,7 +1687,7 @@ function KnowledgePageContent({
                             selectedTool={selectedTool}
                             selectedTools={selectedTools}
                             selectedSubagents={selectedSubagents}
-                            onSubagentsChange={setSelectedSubagents}
+                            onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
                             onToolSelect={setSelectedTool}
                             suggestedAgentConfig={suggestedAgentConfig}
                             onAgentCreated={(agentId) => {
