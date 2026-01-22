@@ -884,11 +884,12 @@ async def _extract_citations_with_llm(
             logger.warning(f"[CitationExtraction] No messages found in agent result")
             return []
         
-        logger.info(f"[CitationExtraction] Analyzing {len(messages)} messages for citations")
+        logger.info(f"[CitationExtraction] Found {len(messages)} total messages, extracting only the latest response")
         
-        # Format messages for LLM analysis
-        formatted_messages = []
-        for i, msg in enumerate(messages):
+        # Extract only the latest assistant response (not the full history)
+        # Find the last message with content or tool calls (should be the final assistant response)
+        latest_message = None
+        for msg in reversed(messages):  # Start from the end
             msg_dict = {}
             
             # Handle both dict and LangChain message objects
@@ -921,18 +922,25 @@ async def _extract_citations_with_llm(
                         "name": getattr(msg, "name", None),
                     }
                 except Exception as e:
-                    logger.warning(f"[CitationExtraction] Error processing message {i}: {e}")
+                    logger.warning(f"[CitationExtraction] Error processing message: {e}")
                     continue
             
-            # Only include relevant messages (skip empty content and no tool calls)
+            # Use the latest message with content or tool calls (prefer assistant messages)
             if msg_dict.get("content") or msg_dict.get("tool_calls"):
-                formatted_messages.append(msg_dict)
+                if msg_dict.get("role") == "assistant" or latest_message is None:
+                    latest_message = msg_dict
+                    # Prefer assistant messages, but if we found one with content/tool_calls, use it
+                    if msg_dict.get("role") == "assistant":
+                        break
         
-        if not formatted_messages:
-            logger.warning(f"[CitationExtraction] No formatted messages to analyze")
+        if not latest_message:
+            logger.warning(f"[CitationExtraction] No latest response message found to analyze")
             return []
         
-        # Create prompt for LLM with detailed tool call information
+        logger.info(f"[CitationExtraction] Using latest {latest_message.get('role', 'unknown')} message for citation extraction")
+        
+        # Create prompt for LLM with only the latest response
+        formatted_messages = [latest_message]
         messages_text_parts = []
         for i, msg in enumerate(formatted_messages):
             msg_text = f"Message {i+1} ({msg.get('role', 'unknown')}):\n"
@@ -963,9 +971,11 @@ async def _extract_citations_with_llm(
         
         messages_text = "\n\n".join(messages_text_parts)
         
-        prompt = f"""Analyze these agent execution messages and extract all citations, tool calls, reasoning steps, and knowledge sources.
+        prompt = f"""Analyze the latest agent response and extract all citations, tool calls, reasoning steps, and knowledge sources.
 
-Agent Messages:
+IMPORTANT: This is the LATEST RESPONSE ONLY - do not reference previous conversation history. Focus only on what is in this response.
+
+Latest Agent Response:
 {messages_text}
 
 Extract:

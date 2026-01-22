@@ -536,13 +536,31 @@ function KnowledgePageContent({
                         timestamp = new Date().toISOString();
                     }
                     
+                    // Extract sources from msg.sources or msg.metadata?.sources (similar to WebSocket handling)
+                    const sources = Array.isArray(msg.sources)
+                        ? msg.sources
+                        : (msg.metadata && Array.isArray(msg.metadata.sources)
+                            ? msg.metadata.sources
+                            : []);
+                    
                     return {
                         id: msg.message_id,
                         role: msg.role as "user" | "assistant",
                         content: msg.content,
                         timestamp,
                         // Include sources if available
-                        ...(msg.sources && { sources: msg.sources }),
+                        ...(sources.length > 0 && { sources }),
+                        // Include metadata (especially citations, suggested_followups) for display
+                        metadata: {
+                            ...(msg.metadata || {}),
+                            // Preserve user attribution for shared sessions
+                            ...(msg.user_id ? { user_id: msg.user_id } : {}),
+                            ...(msg.metadata?.requesting_user_id ? { requesting_user_id: msg.metadata.requesting_user_id } : {}),
+                            // Include other message fields in metadata for consistency
+                            ...(msg.intent && { intent: msg.intent }),
+                            ...(msg.rag_used !== undefined && { rag_used: msg.rag_used }),
+                            ...(msg.processing_time_ms && { processing_time_ms: msg.processing_time_ms }),
+                        },
                     };
                 });
                 
