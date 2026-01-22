@@ -299,7 +299,7 @@ class MCPRegistry:
                 "name": "zoho-mail-mcp",
                 "version": "1.0.0",
                 "description": "Zoho Mail integration MCP server via Nango OAuth",
-                "endpoint": os.getenv("ZOHO_MAIL_MCP_URL", "http://localhost:8021"),
+                "endpoint": os.getenv("ZOHO_MAIL_MCP_URL", "http://localhost:8781"),
                 "transport": "http",
                 "tools": [
                     {"name": "list_messages", "description": "List Zoho Mail messages from inbox or folder"},

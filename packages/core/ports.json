@@ -33,6 +33,7 @@
     "notion-mcp": 8777,
     "jira-mcp": 8778,
     "drive-mcp": 8779,
-    "azure-devops-mcp": 8780
+    "azure-devops-mcp": 8780,
+    "zoho-mail-mcp": 8781
   }
 }

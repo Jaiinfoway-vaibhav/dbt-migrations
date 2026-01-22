@@ -752,4 +752,4 @@ async def handle_mcp(request: MCPRequest) -> MCPResponse:
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", 8021)))
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", 8781)))
