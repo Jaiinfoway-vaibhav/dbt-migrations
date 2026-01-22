@@ -51,11 +51,14 @@ session_repo = None
 kg_repo = None
 extraction_repo = None
 query_repo = None
+history_store = None
+history_integration = None
 
 
 async def init_database():
     """Initialize database connection and repositories."""
     global db_pool, document_repo, session_repo, kg_repo, extraction_repo, query_repo
+    global history_store, history_integration
 
     try:
         from intellibooks_db.database import (
@@ -76,6 +79,21 @@ async def init_database():
             kg_repo = KnowledgeGraphRepository(db_pool)
             extraction_repo = EntityExtractionRepository(db_pool)
             query_repo = RAGQueryRepository(db_pool)
+            
+            # Initialize history tracking
+            try:
+                from ..history.history_store import HistoryStore
+                from ..history.history_integration import HistoryIntegration
+                from .history_routes import set_history_integration
+                
+                history_store = HistoryStore(db_pool)
+                await history_store.initialize()
+                history_integration = HistoryIntegration(history_store)
+                set_history_integration(history_integration)
+                logger.info("✅ History tracking enabled")
+            except Exception as hist_err:
+                logger.warning(f"⚠️ History tracking not available: {hist_err}")
+            
             logger.info("✅ PostgreSQL persistence enabled with history tracking")
         else:
             logger.warning("⚠️ Running without PostgreSQL persistence")
@@ -161,6 +179,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Include history routes
+try:
+    from .history_routes import router as history_router
+    app.include_router(history_router)
+    logger.info("✅ History routes registered")
+except ImportError as e:
+    logger.warning(f"⚠️ History routes not available: {e}")
+
 
 # ============ Request/Response Models ============
 
@@ -172,6 +198,8 @@ class QueryRequest(BaseModel):
     filters: Optional[Dict[str, Any]] = None
     skip_llm: Optional[bool] = False  # Skip LLM synthesis, return raw sources only
     agent_id: Optional[str] = None  # Agent ID for isolated RAG collection
+    use_hybrid: Optional[bool] = True  # Use hybrid search (vector + BM25 keyword)
+    use_reranking: Optional[bool] = True  # Apply cross-encoder reranking for better accuracy
 
 
 class ChatRequest(BaseModel):
@@ -246,6 +274,7 @@ async def upload_document(
     session_id: Optional[str] = Form(None),
     agent_id: Optional[str] = Form(None),
     user_id: Optional[str] = Form(None),
+    chunking_strategy: Optional[str] = Form(None),  # "semantic", "recursive", "paragraph", "structure", "sentence"
 ):
     """Upload and process a document into the knowledge base.
 
@@ -255,6 +284,7 @@ async def upload_document(
         session_id: Session/notebook to associate this document with
         agent_id: Optional agent ID for agent-specific knowledge base isolation
         user_id: User ID for session creation (required for persistence)
+        chunking_strategy: Chunking strategy to use (semantic, recursive, paragraph, structure, sentence)
     """
     if pipeline is None:
         raise HTTPException(status_code=503, detail="RAG service not initialized")
@@ -276,7 +306,7 @@ async def upload_document(
                 session_user_id = user_id if user_id else "anonymous"
                 session_result = await session_repo.get_or_create(
                     session_id,
-                    title="New Notebook",
+                    title="New Chat",
                     user_id=session_user_id
                 )
                 logger.info(f"✅ Session created/retrieved: {session_result}")
@@ -330,6 +360,16 @@ async def upload_document(
             metadata["agent_id"] = agent_id
         if user_id:
             metadata["user_id"] = user_id
+        if chunking_strategy:
+            metadata["chunking_strategy"] = chunking_strategy
+        
+        # Update pipeline config if custom chunking strategy provided
+        if chunking_strategy and chunking_strategy in ["semantic", "recursive", "paragraph", "structure", "sentence"]:
+            pipeline.config.chunking_strategy = chunking_strategy
+            # Re-initialize processor with new chunking strategy
+            from ..rag_pipeline import DocumentProcessor
+            pipeline.processor = DocumentProcessor(pipeline.config)
+            logger.info(f"📦 Using chunking strategy: {chunking_strategy}")
         
         # Use agent-specific collection if agent_id is provided
         result = await pipeline.ingest_document(
@@ -363,6 +403,8 @@ async def upload_document(
             "processing_time_ms": result.processing_time_ms,
             "session_id": session_id,
             "persisted": doc_persisted,
+            "chunking_strategy": chunking_strategy or pipeline.config.chunking_strategy,
+            "parser_used": result.metadata.get("parser_used", "unknown") if result.metadata else "unknown",
             "error": result.error,
         }
 
@@ -613,6 +655,9 @@ async def query_knowledge_base(request: QueryRequest):
     error = None
 
     try:
+        # Log retrieval options
+        logger.info(f"   Retrieval options: use_hybrid={request.use_hybrid}, use_reranking={request.use_reranking}")
+        
         response = await pipeline.query(
             query=request.query,
             session_id=request.session_id,  # Still pass session_id for context
@@ -620,6 +665,8 @@ async def query_knowledge_base(request: QueryRequest):
             filters=query_filters,  # Use enhanced filters with document_id priority
             skip_llm=request.skip_llm or False,
             agent_id=request.agent_id,  # Pass agent_id for collection isolation
+            use_hybrid=request.use_hybrid if request.use_hybrid is not None else True,
+            use_reranking=request.use_reranking if request.use_reranking is not None else True,
         )
         
         # Log retrieval results with isolation info
@@ -638,6 +685,9 @@ async def query_knowledge_base(request: QueryRequest):
             "processing_time_ms": response.processing_time_ms,
             "confidence": response.confidence,
             "retrieval_stats": response.retrieval_stats,
+            "retrieval_method": response.retrieval_stats.get("retrieval_method", "vector") if response.retrieval_stats else "vector",
+            "use_hybrid": request.use_hybrid,
+            "use_reranking": request.use_reranking,
         }
         
         # Log the RAG call
@@ -756,6 +806,204 @@ async def search_documents(request: QueryRequest):
         )
         
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============ Evaluation Endpoints ============
+
+class EvaluationRequest(BaseModel):
+    """Request for RAG evaluation."""
+    questions: List[str]  # Test questions to evaluate
+    session_id: Optional[str] = None
+    document_id: Optional[str] = None
+    agent_id: Optional[str] = None
+    include_ground_truth: bool = False
+
+
+class SingleEvalRequest(BaseModel):
+    """Request for evaluating a single query response."""
+    question: str
+    answer: str
+    contexts: List[str]
+    ground_truth: Optional[str] = None
+
+
+@app.post("/api/rag/evaluate")
+async def evaluate_rag_quality(request: EvaluationRequest):
+    """Evaluate RAG quality on a set of test questions.
+    
+    Returns metrics like faithfulness, answer relevancy, context precision.
+    """
+    if pipeline is None:
+        raise HTTPException(status_code=503, detail="RAG service not initialized")
+    
+    try:
+        from ..evaluation import RAGEvaluator, EvaluationConfig, EvaluationSample, EvaluationDataset
+        
+        # Configure evaluator
+        eval_config = EvaluationConfig(
+            compute_faithfulness=True,
+            compute_relevancy=True,
+            compute_precision=True,
+        )
+        evaluator = RAGEvaluator(eval_config)
+        
+        # Generate answers for each question
+        samples = []
+        for question in request.questions:
+            try:
+                # Build filters
+                filters = {}
+                if request.document_id:
+                    filters["document_id"] = request.document_id
+                if request.session_id:
+                    filters["session_id"] = request.session_id
+                
+                # Query the pipeline
+                response = await pipeline.query(
+                    query=question,
+                    session_id=request.session_id,
+                    filters=filters if filters else None,
+                    agent_id=request.agent_id,
+                )
+                
+                samples.append(EvaluationSample(
+                    question=question,
+                    answer=response.answer,
+                    contexts=[s.get("content_preview", "") for s in response.sources],
+                    metadata={
+                        "response_time_ms": response.processing_time_ms,
+                        "confidence": response.confidence,
+                        "retrieval_stats": response.retrieval_stats,
+                    },
+                ))
+            except Exception as e:
+                logger.warning(f"Query failed for evaluation question '{question}': {e}")
+        
+        if not samples:
+            return {
+                "success": False,
+                "error": "No successful queries to evaluate",
+                "metrics": {},
+            }
+        
+        # Create dataset and evaluate
+        dataset = EvaluationDataset(samples=samples, name="api_evaluation")
+        results = await evaluator.evaluate_dataset(dataset)
+        
+        return {
+            "success": True,
+            "sample_count": results.get("sample_count", 0),
+            "successful_evaluations": results.get("successful_evaluations", 0),
+            "aggregate_metrics": results.get("aggregate_metrics", {}),
+            "total_time_seconds": results.get("total_time_seconds", 0),
+            "individual_results": results.get("individual_results", []),
+        }
+        
+    except ImportError as e:
+        logger.warning(f"Evaluation module not available: {e}")
+        return {
+            "success": False,
+            "error": "Evaluation module not installed. Install with: pip install ragas",
+            "metrics": {},
+        }
+    except Exception as e:
+        logger.exception(f"Evaluation failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/rag/evaluate/single")
+async def evaluate_single_response(request: SingleEvalRequest):
+    """Evaluate a single RAG response against provided metrics.
+    
+    Useful for real-time quality monitoring.
+    """
+    try:
+        from ..evaluation import RAGEvaluator, EvaluationConfig, EvaluationSample
+        
+        evaluator = RAGEvaluator(EvaluationConfig())
+        
+        sample = EvaluationSample(
+            question=request.question,
+            answer=request.answer,
+            contexts=request.contexts,
+            ground_truth=request.ground_truth,
+        )
+        
+        result = await evaluator.evaluate_sample(sample)
+        
+        return {
+            "success": result.success,
+            "metrics": result.metrics.to_dict(),
+            "avg_score": result.metrics.avg_score,
+            "error": result.error,
+        }
+        
+    except ImportError:
+        # Provide basic metrics without RAGAs
+        return {
+            "success": True,
+            "metrics": {
+                "faithfulness": None,
+                "answer_relevancy": None,
+                "context_precision": None,
+                "note": "Install ragas for full metrics",
+            },
+            "avg_score": 0,
+        }
+    except Exception as e:
+        logger.exception(f"Single evaluation failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/rag/evaluation/metrics")
+async def get_available_metrics():
+    """Get information about available evaluation metrics."""
+    try:
+        from ..evaluation import RAGEvaluator
+        
+        return {
+            "success": True,
+            "available_metrics": [
+                {
+                    "name": "faithfulness",
+                    "description": "Measures if the answer is grounded in the retrieved context",
+                    "range": "0-1 (higher is better)",
+                },
+                {
+                    "name": "answer_relevancy",
+                    "description": "Measures how relevant the answer is to the question",
+                    "range": "0-1 (higher is better)",
+                },
+                {
+                    "name": "context_precision",
+                    "description": "Measures if retrieved chunks are relevant to the query",
+                    "range": "0-1 (higher is better)",
+                },
+                {
+                    "name": "context_recall",
+                    "description": "Measures if context contains all needed information",
+                    "range": "0-1 (higher is better)",
+                    "note": "Requires ground_truth",
+                },
+                {
+                    "name": "context_utilization",
+                    "description": "Measures how much of the context was used in the answer",
+                    "range": "0-1 (higher is better)",
+                },
+            ],
+            "ragas_available": True,
+        }
+    except ImportError:
+        return {
+            "success": True,
+            "available_metrics": [
+                {"name": "context_utilization", "description": "Built-in metric"},
+                {"name": "faithfulness", "description": "Built-in basic metric"},
+                {"name": "answer_relevancy", "description": "Built-in basic metric"},
+            ],
+            "ragas_available": False,
+            "note": "Install ragas for full metrics: pip install ragas",
+        }
 
 
 # ============ Management Endpoints ============

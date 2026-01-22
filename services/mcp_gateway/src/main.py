@@ -18,6 +18,13 @@ from pydantic import BaseModel, Field
 
 from .registry import MCPRegistry
 from .router import MCPRouter
+from .connections import connection_manager
+from .open_source_servers import (
+    list_available_open_source_servers,
+    get_server_config,
+    ALL_OPEN_SOURCE_SERVERS,
+)
+from .process_manager import process_manager
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -404,6 +411,400 @@ async def mcp_websocket(websocket: WebSocket):
         await websocket.close(code=1011)
 
 
+# ==================== USER CONNECTION MANAGEMENT ====================
+
+class ConnectionCreate(BaseModel):
+    """Create a new MCP connection."""
+    server_name: str
+    provider_key: str
+    nango_connection_id: str
+    workspace_id: str | None = None
+    enabled_tools: list[str] | None = None
+    settings: dict[str, Any] | None = None
+
+
+class ConnectionUpdate(BaseModel):
+    """Update connection settings."""
+    enabled_tools: list[str] | None = None
+    settings: dict[str, Any] | None = None
+
+
+class CustomServerCreate(BaseModel):
+    """Create a custom MCP server."""
+    name: str
+    display_name: str
+    transport: str  # http, stdio, sse, websocket
+    endpoint: str | None = None
+    command: str | None = None
+    description: str | None = None
+    auth_type: str = "none"
+    tools: list[dict[str, Any]] | None = None
+    workspace_id: str | None = None
+
+
+@app.get("/api/mcp/connections")
+async def list_user_connections(user_id: str, workspace_id: str | None = None):
+    """
+    List all MCP connections for a user.
+    
+    SECURITY: Each user can only see their own connections.
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    connections = await connection_manager.get_user_connections(user_id, workspace_id)
+    return {"connections": connections, "count": len(connections)}
+
+
+@app.get("/api/mcp/connections/{server_name}")
+async def get_user_connection(server_name: str, user_id: str, workspace_id: str | None = None):
+    """
+    Get a specific connection for a user.
+    
+    SECURITY: Validates user ownership.
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    connection = await connection_manager.get_connection(user_id, server_name, workspace_id)
+    if not connection:
+        raise HTTPException(status_code=404, detail=f"No connection found for {server_name}")
+    
+    return connection
+
+
+@app.post("/api/mcp/connections")
+async def create_user_connection(user_id: str, connection: ConnectionCreate):
+    """
+    Create or update an MCP connection for a user.
+    
+    This links the user to a Nango OAuth connection for a specific MCP server.
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    try:
+        result = await connection_manager.create_connection(
+            user_id=user_id,
+            server_name=connection.server_name,
+            provider_key=connection.provider_key,
+            nango_connection_id=connection.nango_connection_id,
+            workspace_id=connection.workspace_id,
+            enabled_tools=connection.enabled_tools,
+            settings=connection.settings,
+        )
+        logger.info(f"✅ Created connection for user {user_id}, server {connection.server_name}")
+        return {"success": True, "connection": result}
+    except Exception as e:
+        logger.error(f"Failed to create connection: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.put("/api/mcp/connections/{server_name}")
+async def update_user_connection(
+    server_name: str, user_id: str, update: ConnectionUpdate
+):
+    """Update connection settings (enabled tools, etc.)."""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    if update.enabled_tools is not None:
+        success = await connection_manager.update_enabled_tools(
+            user_id, server_name, update.enabled_tools
+        )
+        if not success:
+            raise HTTPException(status_code=404, detail="Connection not found")
+    
+    return {"success": True}
+
+
+@app.delete("/api/mcp/connections/{server_name}")
+async def delete_user_connection(server_name: str, user_id: str):
+    """Delete a user's connection to an MCP server."""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    success = await connection_manager.delete_connection(user_id, server_name)
+    if not success:
+        raise HTTPException(status_code=404, detail="Connection not found")
+    
+    logger.info(f"🗑️ Deleted connection for user {user_id}, server {server_name}")
+    return {"success": True}
+
+
+# ==================== CUSTOM MCP SERVERS ====================
+
+@app.get("/api/mcp/custom-servers")
+async def list_custom_servers(user_id: str, workspace_id: str | None = None):
+    """List custom MCP servers for a user."""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    servers = await connection_manager.get_custom_servers(user_id, workspace_id)
+    return {"servers": servers, "count": len(servers)}
+
+
+@app.post("/api/mcp/custom-servers")
+async def create_custom_server(user_id: str, server: CustomServerCreate):
+    """Create a custom MCP server."""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    try:
+        result = await connection_manager.create_custom_server(
+            owner_id=user_id,
+            name=server.name,
+            display_name=server.display_name,
+            transport=server.transport,
+            endpoint=server.endpoint,
+            command=server.command,
+            description=server.description,
+            auth_type=server.auth_type,
+            tools=server.tools,
+            workspace_id=server.workspace_id,
+        )
+        logger.info(f"✅ Created custom server '{server.name}' for user {user_id}")
+        return {"success": True, "server": result}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Failed to create custom server: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.delete("/api/mcp/custom-servers/{server_id}")
+async def delete_custom_server(server_id: str, user_id: str):
+    """Delete a custom MCP server."""
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    success = await connection_manager.delete_custom_server(user_id, server_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Server not found or not owned by user")
+    
+    return {"success": True}
+
+
+# ==================== AVAILABLE SERVERS (for drag-and-drop UI) ====================
+
+@app.get("/api/mcp/available-servers")
+async def list_available_servers(user_id: str | None = None, workspace_id: str | None = None):
+    """
+    List all available MCP servers with user's connection status.
+    
+    Returns servers organized by tier with connection status for drag-and-drop UI.
+    """
+    servers_list = await registry.list_servers()
+    user_connections = {}
+    
+    if user_id:
+        connections = await connection_manager.get_user_connections(user_id, workspace_id)
+        user_connections = {c["server_name"]: c for c in connections}
+    
+    # Organize servers by tier
+    tier1 = []
+    tier2 = []
+    demo = []
+    
+    for server in servers_list:
+        server_info = {
+            "name": server["name"],
+            "description": server["description"],
+            "tools_count": len(server.get("tools", [])),
+            "requires_auth": server.get("metadata", {}).get("requires_auth", False),
+            "oauth_provider": server.get("metadata", {}).get("oauth_provider"),
+            "is_demo": server.get("metadata", {}).get("hardcoded", False),
+            "tier": server.get("metadata", {}).get("tier", "demo"),
+            # User's connection status
+            "is_connected": server["name"] in user_connections,
+            "connection": user_connections.get(server["name"]),
+        }
+        
+        tier = server.get("metadata", {}).get("tier")
+        if tier == 1:
+            tier1.append(server_info)
+        elif tier == 2:
+            tier2.append(server_info)
+        else:
+            demo.append(server_info)
+    
+    return {
+        "tier1": tier1,
+        "tier2": tier2,
+        "demo": demo,
+        "total": len(servers_list),
+    }
+
+
+# ==================== OPEN-SOURCE MCP SERVERS ====================
+
+class OpenSourceServerConnect(BaseModel):
+    """Connect to an open-source MCP server."""
+    server_name: str
+    env_vars: dict[str, str] | None = None  # For connection strings, API keys
+    extra_args: list[str] | None = None  # For filesystem paths, etc.
+
+
+class OpenSourceToolCall(BaseModel):
+    """Call a tool on an open-source MCP server."""
+    server_name: str
+    tool_name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    env_vars: dict[str, str] | None = None
+    extra_args: list[str] | None = None
+    timeout: float = 30.0
+
+
+@app.get("/api/mcp/open-source")
+async def list_open_source_servers():
+    """
+    List all available open-source MCP servers.
+    
+    These are official/community servers that can be spawned on-demand.
+    """
+    servers = list_available_open_source_servers()
+    return {
+        "servers": servers,
+        "total": len(servers),
+        "official_count": sum(1 for s in servers if s["is_official"]),
+    }
+
+
+@app.get("/api/mcp/open-source/{server_name}")
+async def get_open_source_server(server_name: str):
+    """Get details of an open-source MCP server."""
+    config = get_server_config(server_name)
+    if not config:
+        raise HTTPException(status_code=404, detail=f"Server {server_name} not found")
+    return config
+
+
+@app.post("/api/mcp/open-source/connect")
+async def connect_open_source_server(user_id: str, request: OpenSourceServerConnect):
+    """
+    Connect to an open-source MCP server.
+    
+    This spawns a dedicated process for the user if not already running.
+    The process is isolated per user for security.
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    config = get_server_config(request.server_name)
+    if not config:
+        raise HTTPException(status_code=404, detail=f"Server {request.server_name} not found")
+    
+    # Validate required auth
+    if config.get("requires_auth"):
+        auth_type = config.get("auth_type")
+        
+        if auth_type == "connection_string" and not request.env_vars:
+            raise HTTPException(
+                status_code=400,
+                detail="This server requires a connection string. Provide 'env_vars' with the connection details."
+            )
+        
+        if auth_type == "api_key" and not request.env_vars:
+            raise HTTPException(
+                status_code=400,
+                detail="This server requires an API key. Provide 'env_vars' with the API key."
+            )
+    
+    # Spawn process for user
+    proc = await process_manager.get_or_spawn(
+        user_id=user_id,
+        server_name=request.server_name,
+        env_vars=request.env_vars,
+        extra_args=request.extra_args,
+    )
+    
+    if not proc:
+        raise HTTPException(status_code=500, detail="Failed to start MCP server process")
+    
+    # List available tools
+    tools = await process_manager.list_tools(
+        user_id=user_id,
+        server_name=request.server_name,
+        env_vars=request.env_vars,
+        extra_args=request.extra_args,
+    )
+    
+    return {
+        "success": True,
+        "server_name": request.server_name,
+        "process_id": proc.id,
+        "pid": proc.process.pid,
+        "tools": tools,
+    }
+
+
+@app.post("/api/mcp/open-source/call")
+async def call_open_source_tool(user_id: str, request: OpenSourceToolCall):
+    """
+    Call a tool on an open-source MCP server.
+    
+    The server process is spawned on-demand if not running.
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    config = get_server_config(request.server_name)
+    if not config:
+        raise HTTPException(status_code=404, detail=f"Server {request.server_name} not found")
+    
+    start_time = datetime.utcnow()
+    
+    result = await process_manager.call_tool(
+        user_id=user_id,
+        server_name=request.server_name,
+        tool_name=request.tool_name,
+        arguments=request.arguments,
+        env_vars=request.env_vars,
+        extra_args=request.extra_args,
+        timeout=request.timeout,
+    )
+    
+    execution_time = (datetime.utcnow() - start_time).total_seconds() * 1000
+    
+    if "error" in result:
+        return MCPResponse(
+            id=str(uuid4()),
+            success=False,
+            error=result["error"],
+            server=request.server_name,
+            execution_time_ms=execution_time,
+        )
+    
+    return MCPResponse(
+        id=str(uuid4()),
+        success=True,
+        result=result,
+        server=request.server_name,
+        execution_time_ms=execution_time,
+    )
+
+
+@app.delete("/api/mcp/open-source/{server_name}/disconnect")
+async def disconnect_open_source_server(server_name: str, user_id: str):
+    """
+    Disconnect from an open-source MCP server.
+    
+    This stops the user's server process.
+    """
+    if not user_id:
+        raise HTTPException(status_code=400, detail="user_id is required")
+    
+    success = await process_manager.stop_process(user_id, server_name)
+    return {"success": success}
+
+
+@app.get("/api/mcp/open-source/processes")
+async def list_running_processes(user_id: str | None = None):
+    """List running MCP server processes."""
+    processes = process_manager.get_running_processes(user_id)
+    return {"processes": processes, "count": len(processes)}
+
+
 # Startup event
 @app.on_event("startup")
 async def startup():
@@ -412,6 +813,9 @@ async def startup():
 
     # Register default servers from environment
     await registry.load_default_servers()
+    
+    # Start process manager cleanup loop
+    await process_manager.start_cleanup_loop()
 
     logger.info(f"MCP Gateway ready with {len(registry.servers)} servers")
 
@@ -422,6 +826,7 @@ async def shutdown():
     """Cleanup on shutdown."""
     logger.info("MCP Gateway shutting down...")
     await router.close()
+    await process_manager.stop_all()
 
 
 if __name__ == "__main__":

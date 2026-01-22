@@ -99,6 +99,7 @@ import { UnifiedSidebar } from "@/components/studio/UnifiedSidebar";
 import ChatPanel from "@/components/studio/ChatPanel";
 import StudioPanel from "@/components/studio/StudioPanel";
 import Header from "@/components/studio/Header";
+import { SessionManagementPanel } from "@/components/studio/chat/SessionManagementPanel";
 import ResizeHandle from "@/components/studio/ResizeHandle";
 import ModalsContainer from "@/components/studio/ModalsContainer";
 import DocumentHistoryPanel from "@/components/studio/DocumentHistoryPanel";
@@ -199,6 +200,9 @@ function KnowledgePageContent({
     // Studio action state - controls which view is shown
     // Start with empty string - user must explicitly select an action
     const [selectedStudioAction, setSelectedStudioAction] = useState<string>("");
+
+    // Session panel state - for viewing chat history from header
+    const [isSessionPanelOpen, setIsSessionPanelOpen] = useState(false);
 
     // AI context state - for AI feature integration with chat
     const [aiContext, setAIContext] = useState<import("@/lib/ai-features/types").AIContext | null>(null);
@@ -435,7 +439,7 @@ function KnowledgePageContent({
         
         try {
             // Backend creates new session and generates session_id
-            const newSession = await createNewSession(userId, "New Notebook");
+            const newSession = await createNewSession(userId, "New Chat");
             const newSessionId = newSession.session_id;
             
             console.log(`[Studio] ✅ Created new session: ${newSessionId}`);
@@ -1021,8 +1025,10 @@ function KnowledgePageContent({
         status: doc.status,
     }));
 
+    // handleCreateNotebook is deprecated - use handleNewChat instead
+    // Kept for backward compatibility but now calls handleNewChat
     const handleCreateNotebook = () => {
-        dispatch(openModal('showUploadModal'));
+        handleNewChat();
     };
 
     // Handle agent file upload
@@ -1088,6 +1094,9 @@ function KnowledgePageContent({
                 onMobileStudioToggle={() => dispatch(setMobileStudio(!showMobileStudio))}
                 showMobileSidebar={showMobileSidebar}
                 showMobileStudio={showMobileStudio}
+                onNewChat={handleNewChat}
+                onViewChatHistory={() => setIsSessionPanelOpen(true)}
+                currentSessionTitle={notebookTitle || "New Chat"}
                 onConversationSelect={async (conversationId) => {
                     console.log(`[Studio] Conversation selected from notification: ${conversationId}`);
                     // Verify access before switching
@@ -1122,6 +1131,25 @@ function KnowledgePageContent({
                     }
                 }}
             />
+
+            {/* Session Management Panel - accessible from Header */}
+            {userId && (
+                <SessionManagementPanel
+                    isOpen={isSessionPanelOpen}
+                    onClose={() => setIsSessionPanelOpen(false)}
+                    userId={userId}
+                    currentSessionId={currentSessionId}
+                    onSessionSelect={(sessionId) => {
+                        handleSessionSwitch(sessionId);
+                        setIsSessionPanelOpen(false);
+                    }}
+                    onNewSession={async () => {
+                        await handleNewChat();
+                        setIsSessionPanelOpen(false);
+                    }}
+                    onSessionDelete={handleSessionDelete}
+                />
+            )}
 
             <main className="flex-1 flex flex-col md:flex-row overflow-hidden p-2 md:p-4 gap-2 relative">
                 {/* Mobile overlay for sidebar */}
@@ -1177,12 +1205,14 @@ function KnowledgePageContent({
                                         dispatch(setSidebarMode(x)
                                     )}}
                                     userId={userId || "user-123"}
-                                    onAgentCreated={(agentId) => {
-                                        alert(`Agent created: ${agentId}`);
-                                        console.log("Agent created:", agentId);
-                                        // Keep in create-agent mode so user can configure knowledge base
-                                        // User can manually switch to agents mode when done
-                                        // setSidebarMode("agents");
+                                    onAgentCreated={async (agentId) => {
+                                        console.log("Agent created successfully:", agentId);
+                                        // Select the newly created agent
+                                        await handleAgentSelect(agentId);
+                                        // Switch to sources mode (main view)
+                                        dispatch(setSidebarMode("sources"));
+                                        // Reset studio action to show main grid
+                                        setSelectedStudioAction("");
                                     }}
                                     onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
@@ -1525,11 +1555,14 @@ function KnowledgePageContent({
                                         dispatch(setSidebarMode(x)
                                     )}}
                                     userId={userId || "user-123"}
-                                    onAgentCreated={(agentId) => {
-                                        alert(`Agent created: ${agentId}`);
-                                        console.log("Agent created:", agentId);
-                                        // Optionally switch back to sources mode or show agent details
-                                        // setSidebarMode("sources");
+                                    onAgentCreated={async (agentId) => {
+                                        console.log("Agent created successfully:", agentId);
+                                        // Select the newly created agent
+                                        await handleAgentSelect(agentId);
+                                        // Switch to sources mode (main view)
+                                        dispatch(setSidebarMode("sources"));
+                                        // Reset studio action to show main grid
+                                        setSelectedStudioAction("");
                                     }}
                                     onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
@@ -1545,6 +1578,7 @@ function KnowledgePageContent({
                                     selectedAction={selectedStudioAction as any}
                                     onActionSelect={handleActionSelect}
                                     onOpenInChat={handleOpenInChat}
+                                    onBackToMain={() => setSelectedStudioAction("")}
                                 />
                             </div>
                         </motion.div>
@@ -1690,11 +1724,14 @@ function KnowledgePageContent({
                             onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
                             onToolSelect={setSelectedTool}
                             suggestedAgentConfig={suggestedAgentConfig}
-                            onAgentCreated={(agentId) => {
-                                console.log("Agent created:", agentId);
-                                // Keep in create-agent mode so user can configure knowledge base
-                                // User can manually switch to agents mode when done
-                                // setSidebarMode("agents");
+                            onAgentCreated={async (agentId) => {
+                                console.log("Agent created successfully:", agentId);
+                                // Select the newly created agent
+                                await handleAgentSelect(agentId);
+                                // Switch to sources mode (main view)
+                                dispatch(setSidebarMode("sources"));
+                                // Reset studio action to show main grid
+                                setSelectedStudioAction("");
                             }}
                             selectedAgentId={selectedAgentId}
                             onAgentSelect={handleAgentSelect}

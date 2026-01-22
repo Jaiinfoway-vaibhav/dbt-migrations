@@ -239,6 +239,11 @@ class GitHubMCPServer(BaseMCPServer):
 
     async def handle_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Route tool calls to appropriate handlers."""
+        # Extract _connection_id from _meta for user isolation
+        _connection_id = None
+        if "_meta" in arguments:
+            _connection_id = arguments.pop("_meta", {}).get("connection_id")
+        
         handlers = {
             "list_repos": self._list_repos,
             "list_issues": self._list_issues,
@@ -260,13 +265,20 @@ class GitHubMCPServer(BaseMCPServer):
 
         handler = handlers.get(tool_name)
         if handler:
-            return await handler(**arguments)
+            # Inject _connection_id for user isolation
+            return await handler(**arguments, _connection_id=_connection_id)
         return {"error": f"Unknown tool: {tool_name}"}
 
-    async def _get_token(self, user_id: str) -> str | None:
-        """Get GitHub access token for user."""
-        credentials = await get_connection_credentials("github", user_id)
+    async def _get_token(self, user_id: str, connection_id: str | None = None) -> str | None:
+        """
+        Get GitHub access token for user.
+        
+        SECURITY: When connection_id is provided, it ensures user isolation by
+        fetching credentials for that specific connection only.
+        """
+        credentials = await get_connection_credentials("github", user_id, connection_id=connection_id)
         if not credentials:
+            logger.warning(f"🔒 [Security] No GitHub credentials found for user {user_id}, connection {connection_id}")
             return None
         return credentials.get("access_token")
 
@@ -320,13 +332,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"text": response.text}
 
     async def _list_repos(
-        self, user_id: str, type: str = "all", sort: str = "updated", per_page: int = 30
+        self, user_id: str, type: str = "all", sort: str = "updated", per_page: int = 30,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List user's repositories."""
+        """List user's repositories with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             result = await self._github_api(
                 token, "GET", "user/repos",
@@ -354,13 +367,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _list_issues(
-        self, user_id: str, owner: str, repo: str, state: str = "open", per_page: int = 30
+        self, user_id: str, owner: str, repo: str, state: str = "open", per_page: int = 30,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List repository issues."""
+        """List repository issues with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             result = await self._github_api(
                 token, "GET", f"repos/{owner}/{repo}/issues",
@@ -389,13 +403,14 @@ class GitHubMCPServer(BaseMCPServer):
 
     async def _create_issue(
         self, user_id: str, owner: str, repo: str, title: str,
-        body: str | None = None, labels: list[str] | None = None, assignees: list[str] | None = None
+        body: str | None = None, labels: list[str] | None = None, assignees: list[str] | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new issue."""
+        """Create a new issue with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             data = {"title": title}
             if body:
@@ -422,13 +437,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _list_pull_requests(
-        self, user_id: str, owner: str, repo: str, state: str = "open", per_page: int = 30
+        self, user_id: str, owner: str, repo: str, state: str = "open", per_page: int = 30,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List pull requests."""
+        """List pull requests with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             result = await self._github_api(
                 token, "GET", f"repos/{owner}/{repo}/pulls",
@@ -456,12 +472,14 @@ class GitHubMCPServer(BaseMCPServer):
             logger.exception(f"Error listing PRs: {e}")
             return {"error": str(e)}
 
-    async def _search_code(self, user_id: str, query: str, per_page: int = 30) -> dict[str, Any]:
-        """Search code."""
+    async def _search_code(
+        self, user_id: str, query: str, per_page: int = 30, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Search code with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             result = await self._github_api(
                 token, "GET", "search/code",
@@ -483,12 +501,14 @@ class GitHubMCPServer(BaseMCPServer):
             logger.exception(f"Error searching code: {e}")
             return {"error": str(e)}
 
-    async def _get_repo(self, user_id: str, owner: str, repo: str) -> dict[str, Any]:
-        """Get repository details."""
+    async def _get_repo(
+        self, user_id: str, owner: str, repo: str, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Get repository details with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             result = await self._github_api(token, "GET", f"repos/{owner}/{repo}")
 
@@ -512,12 +532,12 @@ class GitHubMCPServer(BaseMCPServer):
             logger.exception(f"Error getting repo: {e}")
             return {"error": str(e)}
 
-    async def _get_user(self, user_id: str) -> dict[str, Any]:
-        """Get authenticated user profile."""
+    async def _get_user(self, user_id: str, _connection_id: str | None = None) -> dict[str, Any]:
+        """Get authenticated user profile with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             result = await self._github_api(token, "GET", "user")
 
@@ -538,13 +558,13 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _list_notifications(
-        self, user_id: str, all: bool = False, per_page: int = 30
+        self, user_id: str, all: bool = False, per_page: int = 30, _connection_id: str | None = None
     ) -> dict[str, Any]:
-        """List notifications."""
+        """List notifications with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             result = await self._github_api(
                 token, "GET", "notifications",
@@ -572,13 +592,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _get_pull_request(
-        self, user_id: str, owner: str, repo: str, pull_number: int | str
+        self, user_id: str, owner: str, repo: str, pull_number: int | str,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get full pull request details."""
+        """Get full pull request details with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             # Extract PR number in case agent passed full description like "PR #29"
             extracted_pr_number = extract_pr_number(pull_number)
@@ -618,13 +639,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _get_pr_files(
-        self, user_id: str, owner: str, repo: str, pull_number: int | str
+        self, user_id: str, owner: str, repo: str, pull_number: int | str,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get files changed in a pull request."""
+        """Get files changed in a pull request with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             # Extract PR number in case agent passed full description
             extracted_pr_number = extract_pr_number(pull_number)
@@ -651,13 +673,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _get_pr_diff(
-        self, user_id: str, owner: str, repo: str, pull_number: int | str
+        self, user_id: str, owner: str, repo: str, pull_number: int | str,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get the diff for a pull request."""
+        """Get the diff for a pull request with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             # Extract PR number in case agent passed full description
             extracted_pr_number = extract_pr_number(pull_number)
@@ -687,13 +710,13 @@ class GitHubMCPServer(BaseMCPServer):
 
     async def _comment_on_pr(
         self, user_id: str, owner: str, repo: str, pull_number: int | str, body: str,
-        path: str | None = None, line: int | None = None
+        path: str | None = None, line: int | None = None, _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Post a comment on a pull request."""
+        """Post a comment on a pull request with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             # Extract PR number in case agent passed full description
             extracted_pr_number = extract_pr_number(pull_number)
@@ -739,13 +762,13 @@ class GitHubMCPServer(BaseMCPServer):
 
     async def _review_pr(
         self, user_id: str, owner: str, repo: str, pull_number: int | str, event: str,
-        body: str | None = None
+        body: str | None = None, _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Submit a PR review."""
+        """Submit a PR review with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             # Extract PR number in case agent passed full description
             extracted_pr_number = extract_pr_number(pull_number)
@@ -805,13 +828,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _get_pr_reviews(
-        self, user_id: str, owner: str, repo: str, pull_number: int | str
+        self, user_id: str, owner: str, repo: str, pull_number: int | str,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get all reviews for a pull request."""
+        """Get all reviews for a pull request with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             # Extract PR number in case agent passed full description
             extracted_pr_number = extract_pr_number(pull_number)
@@ -839,13 +863,14 @@ class GitHubMCPServer(BaseMCPServer):
 
     async def _get_commits(
         self, user_id: str, owner: str, repo: str, sha: str | None = None,
-        since: str | None = None, until: str | None = None, per_page: int = 30
+        since: str | None = None, until: str | None = None, per_page: int = 30,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get commit history for a repository."""
+        """Get commit history for a repository with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             params = {"per_page": per_page}
             if sha:
@@ -886,13 +911,14 @@ class GitHubMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _add_collaborator(
-        self, user_id: str, owner: str, repo: str, username: str, permission: str = "push"
+        self, user_id: str, owner: str, repo: str, username: str, permission: str = "push",
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Add a collaborator to a repository."""
+        """Add a collaborator to a repository with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No GitHub connection found for user"}
+                return {"error": "No GitHub connection found for user. Please connect your GitHub account."}
 
             # GitHub API uses PUT for adding collaborators, returns 204 on success
             result = await self._github_api(

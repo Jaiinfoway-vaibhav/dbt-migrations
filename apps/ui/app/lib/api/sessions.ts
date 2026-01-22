@@ -100,7 +100,7 @@ export async function listSessions(userId?: string): Promise<SessionsResponse> {
  * Create a new session (notebook)
  */
 export async function createSession(
-    title: string = "New Notebook",
+    title: string = "New Chat",
     sessionId?: string,
     userId?: string
 ): Promise<Session> {
@@ -265,7 +265,7 @@ export async function getGlobalChatMessages(
  */
 export async function createNewSession(
     userId: string,
-    title: string = "New Notebook"
+    title: string = "New Chat"
 ): Promise<Session> {
     // Don't pass session_id - let backend generate it
     return createSession(title, undefined, userId);

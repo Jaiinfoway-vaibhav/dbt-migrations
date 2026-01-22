@@ -124,6 +124,11 @@ class ClickUpMCPServer(BaseMCPServer):
         logger.info(f"🔧 [handle_tool] Received tool call: {tool_name}")
         logger.info(f"   📋 Arguments: {arguments}")
         
+        # Extract _connection_id from _meta for user isolation
+        _connection_id = None
+        if "_meta" in arguments:
+            _connection_id = arguments.pop("_meta", {}).get("connection_id")
+        
         handlers = {
             "list_workspaces": self._list_workspaces,
             "list_spaces": self._list_spaces,
@@ -144,17 +149,21 @@ class ClickUpMCPServer(BaseMCPServer):
         
         logger.info(f"   ✅ Routing to handler: {handler.__name__}")
         
-        # Define valid parameters for each tool
+        # Inject _connection_id for user isolation
+        if _connection_id:
+            arguments["_connection_id"] = _connection_id
+        
+        # Define valid parameters for each tool (including _connection_id for user isolation)
         valid_params = {
-            "list_workspaces": ["user_id"],
-            "list_spaces": ["user_id", "team_id"],
-            "list_folders": ["user_id", "space_id"],
-            "list_lists": ["user_id", "folder_id", "space_id"],
-            "list_tasks": ["user_id", "list_id", "include_closed", "status", "archived"],
-            "get_task": ["user_id", "task_id"],
-            "create_task": ["user_id", "list_id", "name", "description", "priority", "due_date", "assignees"],
-            "update_task": ["user_id", "task_id", "name", "description", "status", "priority"],
-            "get_my_tasks": ["user_id", "team_id"],
+            "list_workspaces": ["user_id", "_connection_id"],
+            "list_spaces": ["user_id", "team_id", "_connection_id"],
+            "list_folders": ["user_id", "space_id", "_connection_id"],
+            "list_lists": ["user_id", "folder_id", "space_id", "_connection_id"],
+            "list_tasks": ["user_id", "list_id", "include_closed", "status", "archived", "_connection_id"],
+            "get_task": ["user_id", "task_id", "_connection_id"],
+            "create_task": ["user_id", "list_id", "name", "description", "priority", "due_date", "assignees", "_connection_id"],
+            "update_task": ["user_id", "task_id", "name", "description", "status", "priority", "_connection_id"],
+            "get_my_tasks": ["user_id", "team_id", "_connection_id"],
         }
         
         # Filter out invalid parameters
@@ -232,16 +241,26 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.error(f"   📋 Arguments provided: {filtered_args}")
             raise
 
-    async def _get_token(self, user_id: str) -> str | None:
-        """Get ClickUp access token for user."""
-        credentials = await get_connection_credentials("clickup", user_id)
+    async def _get_token(self, user_id: str, connection_id: str | None = None) -> str | None:
+        """
+        Get ClickUp access token for user.
+        
+        SECURITY: When connection_id is provided, it ensures user isolation by
+        fetching credentials for that specific connection only.
+        """
+        credentials = await get_connection_credentials("clickup", user_id, connection_id=connection_id)
         if not credentials:
+            logger.warning(f"🔒 [Security] No ClickUp credentials found for user {user_id}, connection {connection_id}")
             return None
         return credentials.get("access_token")
     
-    async def _get_connection_id(self, user_id: str) -> str | None:
-        """Get ClickUp connection ID for user."""
-        # We need to fetch connections and find the matching one
+    async def _get_connection_id(self, user_id: str, expected_connection_id: str | None = None) -> str | None:
+        """
+        Get ClickUp connection ID for user.
+        
+        SECURITY: When expected_connection_id is provided, validates that the connection
+        belongs to the user (user isolation enforcement).
+        """
         if not NANGO_SECRET_KEY:
             logger.error("NANGO_SECRET_KEY not configured")
             return None
@@ -259,11 +278,25 @@ class ClickUpMCPServer(BaseMCPServer):
                 for conn in all_connections:
                     end_user_id = conn.get("end_user", {}).get("id")
                     provider_key = conn.get("provider_config_key") or conn.get("provider")
+                    connection_id = conn.get("connection_id")
                     
-                    if end_user_id == user_id and provider_key == "clickup":
-                        connection_id = conn.get("connection_id")
-                        logger.info(f"✅ Found ClickUp connection_id: {connection_id} for user {user_id}")
-                        return connection_id
+                    # If expected_connection_id is provided, validate ownership
+                    if expected_connection_id:
+                        if connection_id == expected_connection_id and provider_key == "clickup":
+                            # Verify the user owns this connection
+                            if end_user_id != user_id:
+                                logger.warning(
+                                    f"🔒 [Security] User {user_id} attempted to access "
+                                    f"connection {expected_connection_id} owned by {end_user_id}"
+                                )
+                                return None
+                            logger.info(f"✅ Validated ClickUp connection_id: {connection_id} for user {user_id}")
+                            return connection_id
+                    else:
+                        # Default behavior: find connection by user_id
+                        if end_user_id == user_id and provider_key == "clickup":
+                            logger.info(f"✅ Found ClickUp connection_id: {connection_id} for user {user_id}")
+                            return connection_id
                 
                 logger.warning(f"❌ No ClickUp connection found for user {user_id}")
                 return None
@@ -271,15 +304,25 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.exception(f"Error getting connection_id: {e}")
             return None
     
-    async def _call_nango_proxy(self, user_id: str, endpoint: str, connection_id: str | None = None, params: dict | None = None) -> dict[str, Any] | None:
-        """Call ClickUp API via Nango proxy (like context aggregator does)."""
+    async def _call_nango_proxy(
+        self, user_id: str, endpoint: str, 
+        connection_id: str | None = None, 
+        params: dict | None = None,
+        expected_connection_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """
+        Call ClickUp API via Nango proxy with user isolation.
+        
+        SECURITY: When expected_connection_id is provided, validates that the connection
+        belongs to the user before making the API call.
+        """
         if not NANGO_SECRET_KEY:
             logger.error("NANGO_SECRET_KEY not configured")
             return None
         
         # Get connection_id if not provided
         if not connection_id:
-            connection_id = await self._get_connection_id(user_id)
+            connection_id = await self._get_connection_id(user_id, expected_connection_id=expected_connection_id)
             if not connection_id:
                 logger.warning(f"No ClickUp connection found for user {user_id}")
                 return None
@@ -365,13 +408,13 @@ class ClickUpMCPServer(BaseMCPServer):
             response.raise_for_status()
             return response.json()
 
-    async def _list_workspaces(self, user_id: str) -> dict[str, Any]:
-        """List workspaces/teams."""
+    async def _list_workspaces(self, user_id: str, _connection_id: str | None = None) -> dict[str, Any]:
+        """List workspaces/teams with user isolation."""
         try:
             logger.info(f"📋 [list_workspaces] Starting for user_id: {user_id}")
             
             # Use Nango proxy like context aggregator does (it works there)
-            result = await self._call_nango_proxy(user_id, "/api/v2/team")
+            result = await self._call_nango_proxy(user_id, "/api/v2/team", expected_connection_id=_connection_id)
             
             if not result:
                 return {"error": "Failed to fetch workspaces from ClickUp"}
@@ -401,15 +444,15 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.exception(f"Error listing workspaces: {e}")
             return {"error": str(e)}
 
-    async def _list_spaces(self, user_id: str, team_id: str) -> dict[str, Any]:
-        """List spaces in a workspace."""
+    async def _list_spaces(self, user_id: str, team_id: str, _connection_id: str | None = None) -> dict[str, Any]:
+        """List spaces in a workspace with user isolation."""
         try:
             logger.info(f"📋 [list_spaces] ===== STARTING list_spaces =====")
             logger.info(f"   👤 user_id: {user_id}")
             logger.info(f"   🏢 team_id: {team_id}")
             
             # Use Nango proxy like context aggregator does (it works there)
-            result = await self._call_nango_proxy(user_id, f"/api/v2/team/{team_id}/space?archived=false")
+            result = await self._call_nango_proxy(user_id, f"/api/v2/team/{team_id}/space?archived=false", expected_connection_id=_connection_id)
             
             if not result:
                 return {"error": f"Failed to fetch spaces for team {team_id}"}
@@ -439,12 +482,12 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.exception(f"Error listing spaces: {e}")
             return {"error": str(e)}
 
-    async def _list_folders(self, user_id: str, space_id: str) -> dict[str, Any]:
-        """List folders in a space."""
+    async def _list_folders(self, user_id: str, space_id: str, _connection_id: str | None = None) -> dict[str, Any]:
+        """List folders in a space with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No ClickUp connection found for user"}
+                return {"error": "No ClickUp connection found for user. Please connect your ClickUp account."}
 
             result = await self._clickup_api(token, "GET", f"space/{space_id}/folder")
 
@@ -463,21 +506,22 @@ class ClickUpMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _list_lists(
-        self, user_id: str, folder_id: str | None = None, space_id: str | None = None
+        self, user_id: str, folder_id: str | None = None, space_id: str | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List lists in a folder or space."""
+        """List lists in a folder or space with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No ClickUp connection found for user"}
+                return {"error": "No ClickUp connection found for user. Please connect your ClickUp account."}
 
             # Use Nango proxy like context aggregator does (it works there)
             if folder_id:
                 logger.info(f"📋 [list_lists] Starting for user_id: {user_id}, folder_id: {folder_id}")
-                result = await self._call_nango_proxy(user_id, f"/api/v2/folder/{folder_id}/list?archived=false")
+                result = await self._call_nango_proxy(user_id, f"/api/v2/folder/{folder_id}/list?archived=false", expected_connection_id=_connection_id)
             elif space_id:
                 logger.info(f"📋 [list_lists] Starting for user_id: {user_id}, space_id: {space_id}")
-                result = await self._call_nango_proxy(user_id, f"/api/v2/space/{space_id}/list?archived=false")
+                result = await self._call_nango_proxy(user_id, f"/api/v2/space/{space_id}/list?archived=false", expected_connection_id=_connection_id)
             else:
                 return {"error": "Either folder_id or space_id is required"}
             
@@ -511,9 +555,10 @@ class ClickUpMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _list_tasks(
-        self, user_id: str, list_id: str, include_closed: bool = False, status: str | None = None
+        self, user_id: str, list_id: str, include_closed: bool = False, status: str | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List tasks in a list."""
+        """List tasks in a list with user isolation."""
         try:
             logger.info(f"📋 [list_tasks] Starting for user_id: {user_id}, list_id: {list_id}")
             logger.info(f"   ⚙️  include_closed: {include_closed}, status: {status}")
@@ -533,7 +578,7 @@ class ClickUpMCPServer(BaseMCPServer):
             endpoint = f"/api/v2/list/{list_id}/task?{query_params}"
             logger.info(f"   🌐 Calling endpoint: {endpoint}")
             
-            result = await self._call_nango_proxy(user_id, endpoint)
+            result = await self._call_nango_proxy(user_id, endpoint, expected_connection_id=_connection_id)
             
             if not result:
                 return {"error": f"Failed to fetch tasks for list {list_id}"}
@@ -571,12 +616,12 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.exception(f"Error listing tasks: {e}")
             return {"error": str(e)}
 
-    async def _get_task(self, user_id: str, task_id: str) -> dict[str, Any]:
-        """Get task details."""
+    async def _get_task(self, user_id: str, task_id: str, _connection_id: str | None = None) -> dict[str, Any]:
+        """Get task details with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No ClickUp connection found for user"}
+                return {"error": "No ClickUp connection found for user. Please connect your ClickUp account."}
 
             task = await self._clickup_api(token, "GET", f"task/{task_id}")
 
@@ -610,13 +655,14 @@ class ClickUpMCPServer(BaseMCPServer):
     async def _create_task(
         self, user_id: str, list_id: str, name: str,
         description: str | None = None, priority: int | None = None,
-        due_date: int | None = None, assignees: list[int] | None = None
+        due_date: int | None = None, assignees: list[int] | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new task."""
+        """Create a new task with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No ClickUp connection found for user"}
+                return {"error": "No ClickUp connection found for user. Please connect your ClickUp account."}
 
             data = {"name": name}
             if description:
@@ -644,13 +690,14 @@ class ClickUpMCPServer(BaseMCPServer):
     async def _update_task(
         self, user_id: str, task_id: str,
         name: str | None = None, description: str | None = None,
-        status: str | None = None, priority: int | None = None
+        status: str | None = None, priority: int | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Update a task."""
+        """Update a task with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No ClickUp connection found for user"}
+                return {"error": "No ClickUp connection found for user. Please connect your ClickUp account."}
 
             data = {}
             if name:
@@ -675,8 +722,10 @@ class ClickUpMCPServer(BaseMCPServer):
             logger.exception(f"Error updating task: {e}")
             return {"error": str(e)}
 
-    async def _get_my_tasks(self, user_id: str, team_id: str | None = None) -> dict[str, Any]:
-        """Get tasks assigned to the user."""
+    async def _get_my_tasks(
+        self, user_id: str, team_id: str | None = None, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Get tasks assigned to the user with user isolation."""
         try:
             logger.info(f"📋 [get_my_tasks] ===== STARTING get_my_tasks =====")
             logger.info(f"   👤 user_id: {user_id}")
@@ -685,7 +734,7 @@ class ClickUpMCPServer(BaseMCPServer):
             # If team_id is not provided, fetch it automatically
             if not team_id:
                 logger.info(f"   ⚠️  team_id not provided, fetching from list_workspaces...")
-                workspaces_result = await self._list_workspaces(user_id)
+                workspaces_result = await self._list_workspaces(user_id, _connection_id=_connection_id)
                 if "error" in workspaces_result:
                     return {"error": f"Could not get team_id: {workspaces_result['error']}. Please call list_workspaces first to get team_id."}
                 
@@ -699,7 +748,7 @@ class ClickUpMCPServer(BaseMCPServer):
             
             # Use Nango proxy like context aggregator does
             logger.info(f"   🔍 Getting ClickUp user ID...")
-            user_result = await self._call_nango_proxy(user_id, "/api/v2/user")
+            user_result = await self._call_nango_proxy(user_id, "/api/v2/user", expected_connection_id=_connection_id)
             if not user_result:
                 return {"error": "Could not get ClickUp user information"}
             
@@ -721,7 +770,8 @@ class ClickUpMCPServer(BaseMCPServer):
             result = await self._call_nango_proxy(
                 user_id, 
                 f"/api/v2/team/{team_id}/task",
-                params=params
+                params=params,
+                expected_connection_id=_connection_id,
             )
 
             if not result:

@@ -22,7 +22,7 @@ class SessionRepository:
     async def create(
         self,
         session_id: str,
-        title: str = "New Notebook",
+        title: str = "New Chat",
         user_id: str = "anonymous",
     ) -> Optional[Dict[str, Any]]:
         """Create a new chat session (notebook)."""
@@ -208,7 +208,7 @@ class SessionRepository:
     async def get_or_create(
         self,
         session_id: str,
-        title: str = "New Notebook",
+        title: str = "New Chat",
         user_id: str = "anonymous",
     ) -> Optional[Dict[str, Any]]:
         """Get an existing session or create a new one."""

@@ -1,30 +1,29 @@
 """
-RAG Evaluation Module
+RAG Evaluation Module.
 
-Provides metrics and evaluation tools for measuring RAG pipeline quality:
-- Relevance scoring
-- Answer quality assessment
-- Retrieval metrics (precision, recall, MRR)
-- Latency tracking
+Provides comprehensive evaluation framework using RAGAs metrics:
+- Faithfulness: Are answers grounded in the retrieved context?
+- Answer Relevancy: Is the answer relevant to the question?
+- Context Precision: Are the retrieved chunks relevant?
+- Context Recall: Does the context contain all needed information?
 """
 
-from .metrics import (
-    RAGMetrics,
-    RelevanceScorer,
-    AnswerQualityScorer,
-    RetrievalMetrics,
-    LatencyTracker,
+from .rag_eval import (
+    RAGEvaluator,
+    EvaluationConfig,
     EvaluationResult,
+    EvaluationMetrics,
+    EvaluationDataset,
+    create_evaluation_dataset,
+    run_evaluation,
 )
 
-from .evaluator import RAGEvaluator
-
 __all__ = [
-    "RAGMetrics",
-    "RelevanceScorer",
-    "AnswerQualityScorer",
-    "RetrievalMetrics",
-    "LatencyTracker",
-    "EvaluationResult",
     "RAGEvaluator",
+    "EvaluationConfig",
+    "EvaluationResult",
+    "EvaluationMetrics",
+    "EvaluationDataset",
+    "create_evaluation_dataset",
+    "run_evaluation",
 ]

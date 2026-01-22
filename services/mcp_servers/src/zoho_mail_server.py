@@ -197,10 +197,16 @@ TOOLS = [
 ]
 
 
-async def get_connection_id(user_id: str) -> tuple[str | None, str | None]:
+async def get_connection_id(
+    user_id: str, 
+    expected_connection_id: str | None = None
+) -> tuple[str | None, str | None]:
     """
     Get connection ID for Zoho Mail.
     Returns (connection_id, None) if found, (None, error_message) if not.
+    
+    SECURITY: When expected_connection_id is provided, validates that the connection
+    belongs to the user (user isolation enforcement).
     """
     import httpx
     import os
@@ -216,12 +222,30 @@ async def get_connection_id(user_id: str) -> tuple[str | None, str | None]:
             )
             response.raise_for_status()
             connections = response.json().get("connections", [])
+            
             for conn in connections:
-                if (conn.get("end_user", {}).get("id") == user_id and 
-                    conn.get("provider_config_key") == "zoho-mail"):
-                    connection_id = conn.get("connection_id")
-                    if connection_id:
+                conn_user_id = conn.get("end_user", {}).get("id")
+                conn_provider = conn.get("provider_config_key")
+                connection_id = conn.get("connection_id")
+                
+                # If expected_connection_id is provided, validate ownership
+                if expected_connection_id:
+                    if (connection_id == expected_connection_id and 
+                        conn_provider == "zoho-mail"):
+                        # Verify the user owns this connection
+                        if conn_user_id != user_id:
+                            logger.warning(
+                                f"🔒 [Security] User {user_id} attempted to access "
+                                f"connection {expected_connection_id} owned by {conn_user_id}"
+                            )
+                            return None, "Access denied: Connection does not belong to this user."
                         return connection_id, None
+                else:
+                    # Default behavior: find connection by user_id
+                    if conn_user_id == user_id and conn_provider == "zoho-mail":
+                        if connection_id:
+                            return connection_id, None
+                            
     except Exception as e:
         logger.error(f"Error getting connection ID: {e}")
         return None, f"Failed to get Zoho Mail connection: {str(e)}"
@@ -331,9 +355,10 @@ async def list_messages(
     folder_id: str = "inbox",
     limit: int = 20,
     start: int = 0,
+    _connection_id: str | None = None,
 ) -> dict[str, Any]:
-    """List Zoho Mail messages."""
-    connection_id, error = await get_connection_id(user_id)
+    """List Zoho Mail messages with user isolation."""
+    connection_id, error = await get_connection_id(user_id, expected_connection_id=_connection_id)
     if error:
         return {"error": error}
 
@@ -405,9 +430,10 @@ async def get_message(
     user_id: str,
     message_id: str,
     folder_id: str,
+    _connection_id: str | None = None,
 ) -> dict[str, Any]:
-    """Get a specific Zoho Mail message."""
-    connection_id, error = await get_connection_id(user_id)
+    """Get a specific Zoho Mail message with user isolation."""
+    connection_id, error = await get_connection_id(user_id, expected_connection_id=_connection_id)
     if error:
         return {"error": error}
 
@@ -507,9 +533,10 @@ async def search_emails(
     user_id: str,
     search_key: str,
     limit: int = 20,
+    _connection_id: str | None = None,
 ) -> dict[str, Any]:
-    """Search emails in Zoho Mail."""
-    connection_id, error = await get_connection_id(user_id)
+    """Search emails in Zoho Mail with user isolation."""
+    connection_id, error = await get_connection_id(user_id, expected_connection_id=_connection_id)
     if error:
         return {"error": error}
 
@@ -573,9 +600,10 @@ async def send_email(
     content: str,
     cc_address: str | None = None,
     bcc_address: str | None = None,
+    _connection_id: str | None = None,
 ) -> dict[str, Any]:
-    """Send an email via Zoho Mail."""
-    connection_id, error = await get_connection_id(user_id)
+    """Send an email via Zoho Mail with user isolation."""
+    connection_id, error = await get_connection_id(user_id, expected_connection_id=_connection_id)
     if error:
         return {"error": error}
 
@@ -615,9 +643,9 @@ async def send_email(
         return {"error": str(e)}
 
 
-async def get_folders(user_id: str) -> dict[str, Any]:
-    """Get all Zoho Mail folders."""
-    connection_id, error = await get_connection_id(user_id)
+async def get_folders(user_id: str, _connection_id: str | None = None) -> dict[str, Any]:
+    """Get all Zoho Mail folders with user isolation."""
+    connection_id, error = await get_connection_id(user_id, expected_connection_id=_connection_id)
     if error:
         return {"error": error}
 
@@ -653,9 +681,9 @@ async def get_folders(user_id: str) -> dict[str, Any]:
         return {"error": str(e)}
 
 
-async def get_account_info(user_id: str) -> dict[str, Any]:
-    """Get Zoho Mail account information."""
-    connection_id, error = await get_connection_id(user_id)
+async def get_account_info(user_id: str, _connection_id: str | None = None) -> dict[str, Any]:
+    """Get Zoho Mail account information with user isolation."""
+    connection_id, error = await get_connection_id(user_id, expected_connection_id=_connection_id)
     if error:
         return {"error": error}
 
@@ -721,6 +749,15 @@ async def handle_mcp(request: MCPRequest) -> MCPResponse:
         elif request.method == "tools/call":
             tool_name = request.params.get("name")
             arguments = request.params.get("arguments", {})
+            
+            # Extract _connection_id from _meta for user isolation
+            _connection_id = None
+            if "_meta" in arguments:
+                _connection_id = arguments.pop("_meta", {}).get("connection_id")
+            
+            # Inject _connection_id for user isolation
+            if _connection_id:
+                arguments["_connection_id"] = _connection_id
 
             if tool_name not in TOOL_HANDLERS:
                 return MCPResponse(

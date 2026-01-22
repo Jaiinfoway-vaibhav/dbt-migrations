@@ -70,7 +70,7 @@ document_repo = None
 # Request/Response models
 class CreateSessionRequest(BaseModel):
     session_id: Optional[str] = None
-    title: str = "New Notebook"
+    title: str = "New Chat"
     user_id: Optional[str] = None
 
 

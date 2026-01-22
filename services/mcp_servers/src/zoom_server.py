@@ -131,6 +131,11 @@ class ZoomMCPServer(BaseMCPServer):
 
     async def handle_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Route tool calls to appropriate handlers."""
+        # Extract _connection_id from _meta for user isolation
+        _connection_id = None
+        if "_meta" in arguments:
+            _connection_id = arguments.pop("_meta", {}).get("connection_id")
+        
         handlers = {
             "list_meetings": self._list_meetings,
             "get_meeting": self._get_meeting,
@@ -146,13 +151,20 @@ class ZoomMCPServer(BaseMCPServer):
 
         handler = handlers.get(tool_name)
         if handler:
-            return await handler(**arguments)
+            # Inject _connection_id for user isolation
+            return await handler(**arguments, _connection_id=_connection_id)
         return {"error": f"Unknown tool: {tool_name}"}
 
-    async def _get_token(self, user_id: str) -> str | None:
-        """Get Zoom access token for user."""
-        credentials = await get_connection_credentials("zoom", user_id)
+    async def _get_token(self, user_id: str, connection_id: str | None = None) -> str | None:
+        """
+        Get Zoom access token for user.
+        
+        SECURITY: When connection_id is provided, it ensures user isolation by
+        fetching credentials for that specific connection only.
+        """
+        credentials = await get_connection_credentials("zoom", user_id, connection_id=connection_id)
         if not credentials:
+            logger.warning(f"🔒 [Security] No Zoom credentials found for user {user_id}, connection {connection_id}")
             return None
         return credentials.get("access_token")
 
@@ -194,13 +206,14 @@ class ZoomMCPServer(BaseMCPServer):
 
     async def _list_meetings(
         self, user_id: str, type: str = "scheduled", page_size: int = 30,
-        from_date: str | None = None, to_date: str | None = None
+        from_date: str | None = None, to_date: str | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List meetings with optional date range filtering."""
+        """List meetings with optional date range filtering and user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             params = {"type": type, "page_size": page_size}
             if from_date:
@@ -251,12 +264,14 @@ class ZoomMCPServer(BaseMCPServer):
             logger.exception(f"Error listing meetings: {e}")
             return {"error": str(e)}
 
-    async def _get_meeting(self, user_id: str, meeting_id: str) -> dict[str, Any]:
-        """Get meeting details."""
+    async def _get_meeting(
+        self, user_id: str, meeting_id: str, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Get meeting details with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             result = await self._zoom_api(token, "GET", f"meetings/{meeting_id}")
 
@@ -288,13 +303,14 @@ class ZoomMCPServer(BaseMCPServer):
     async def _create_meeting(
         self, user_id: str, topic: str, type: int = 2,
         start_time: str | None = None, duration: int | None = None,
-        timezone: str | None = None, agenda: str | None = None
+        timezone: str | None = None, agenda: str | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Create a meeting."""
+        """Create a meeting with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             data = {"topic": topic, "type": type}
             if start_time:
@@ -322,13 +338,14 @@ class ZoomMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _list_recordings(
-        self, user_id: str, from_date: str | None = None, to_date: str | None = None
+        self, user_id: str, from_date: str | None = None, to_date: str | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List cloud recordings."""
+        """List cloud recordings with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             # Validate date range (Zoom API requires max 1 month range)
             # Note: Zoom API is strict - maximum 30 days, and both dates must be provided together
@@ -413,12 +430,14 @@ class ZoomMCPServer(BaseMCPServer):
             logger.exception(f"Error listing recordings: {e}")
             return {"error": str(e)}
 
-    async def _get_recording(self, user_id: str, meeting_id: str) -> dict[str, Any]:
-        """Get recording for a meeting."""
+    async def _get_recording(
+        self, user_id: str, meeting_id: str, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Get recording for a meeting with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             result = await self._zoom_api(token, "GET", f"meetings/{meeting_id}/recordings")
 
@@ -447,12 +466,14 @@ class ZoomMCPServer(BaseMCPServer):
             logger.exception(f"Error getting recording: {e}")
             return {"error": str(e)}
 
-    async def _get_user_profile(self, user_id: str) -> dict[str, Any]:
-        """Get user profile."""
+    async def _get_user_profile(
+        self, user_id: str, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Get user profile with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             result = await self._zoom_api(token, "GET", "users/me")
 
@@ -475,13 +496,14 @@ class ZoomMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _list_past_meetings(
-        self, user_id: str, from_date: str | None = None, to_date: str | None = None, page_size: int = 30
+        self, user_id: str, from_date: str | None = None, to_date: str | None = None, page_size: int = 30,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List past meetings."""
+        """List past meetings with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             params = {"page_size": page_size}
             if from_date:
@@ -511,12 +533,14 @@ class ZoomMCPServer(BaseMCPServer):
             logger.exception(f"Error listing past meetings: {e}")
             return {"error": str(e)}
 
-    async def _get_meeting_attendance(self, user_id: str, meeting_id: str) -> dict[str, Any]:
-        """Get per-user attendance data for a past meeting."""
+    async def _get_meeting_attendance(
+        self, user_id: str, meeting_id: str, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Get per-user attendance data for a past meeting with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             # Use report API for attendance data
             # Note: This requires account-level permissions (report:read:admin scope)
@@ -554,12 +578,15 @@ class ZoomMCPServer(BaseMCPServer):
             logger.exception(f"Error getting meeting attendance: {e}")
             return {"error": str(e)}
 
-    async def _get_meeting_transcript(self, user_id: str, meeting_id: str, include_participant_labels: bool = False) -> dict[str, Any]:
-        """Get meeting transcript if available."""
+    async def _get_meeting_transcript(
+        self, user_id: str, meeting_id: str, include_participant_labels: bool = False,
+        _connection_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Get meeting transcript if available with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             # Get recordings which may include transcripts
             result = await self._zoom_api(token, "GET", f"meetings/{meeting_id}/recordings")
@@ -613,16 +640,17 @@ class ZoomMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _add_meeting_participants(
-        self, user_id: str, meeting_id: str, participants: list[str]
+        self, user_id: str, meeting_id: str, participants: list[str],
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Add participants (registrants) to a scheduled meeting."""
+        """Add participants (registrants) to a scheduled meeting with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Zoom connection found for user"}
+                return {"error": "No Zoom connection found for user. Please connect your Zoom account."}
 
             # First, get meeting details to check if registration is enabled
-            meeting_result = await self._get_meeting(user_id, meeting_id)
+            meeting_result = await self._get_meeting(user_id, meeting_id, _connection_id=_connection_id)
             if "error" in meeting_result:
                 return meeting_result
 

@@ -693,9 +693,14 @@ async def process_with_mcp_agent(message: ChatMessage) -> ChatResponse:
 
     # Create ResearchAgent with user_id for MCP integrations
     # Note: ResearchAgent will automatically restrict to MCP tools via mcp_only flag
-    import json
-    # {"type":"message","content":"Discuss what these sources say about Oauth, in the larger context of MCP-Complete-Guide.","session_id":"session-1768657808339-8c59deec","user_id":"user_37HwvNM0NAkza0T2RzJcPmX2Roy","message_id":"user-1768711211894-0.3431196729533642","metadata":{"document_id":"doc-1768659102948"}}
-    logger.info(f"🔌 Using MCP Agent (ONLY integration tools, NO document search)  {json.dumps(message)}")
+    # Log message details (ChatMessage object is not JSON serializable)
+    message_info = {
+        "session_id": message.session_id,
+        "user_id": getattr(message, 'user_id', None),
+        "content_preview": message.content[:100] if message.content else "",
+        "metadata": message.metadata if hasattr(message, 'metadata') else {}
+    }
+    logger.info(f"🔌 Using MCP Agent (ONLY integration tools, NO document search) - {message_info}")
     research_agent = ResearchAgent(
         session_id=message.session_id,
         user_id=message.user_id if hasattr(message, 'user_id') else None,
@@ -718,8 +723,42 @@ async def process_with_mcp_agent(message: ChatMessage) -> ChatResponse:
         )
         logger.info(f"✅ MCP agent completed successfully")
 
-        # Extract response content
-        response_content = agent_result.result if hasattr(agent_result, 'result') else str(agent_result)
+        # Extract response content - handle different result formats
+        response_content = ""
+        
+        if hasattr(agent_result, 'data') and agent_result.data:
+            # AgentResult with data dict containing 'response' or 'answer'
+            data = agent_result.data
+            if isinstance(data, dict):
+                response_content = data.get('response') or data.get('answer') or data.get('result') or ""
+            else:
+                response_content = str(data)
+        elif hasattr(agent_result, 'result'):
+            result = agent_result.result
+            if isinstance(result, dict):
+                response_content = result.get('response') or result.get('answer') or result.get('result') or str(result)
+            else:
+                response_content = str(result) if result else ""
+        else:
+            # Fallback: try to extract meaningful content from string representation
+            result_str = str(agent_result)
+            # Check if it looks like a raw AgentResult string and try to extract the response
+            if "data={'response':" in result_str or "data={'answer':" in result_str:
+                import re
+                # Try to extract the response/answer from the string
+                match = re.search(r"'(?:response|answer)':\s*['\"](.+?)['\"](?:,|\})", result_str, re.DOTALL)
+                if match:
+                    response_content = match.group(1)
+                else:
+                    response_content = result_str
+            else:
+                response_content = result_str
+        
+        # Clean up any escaped newlines
+        if isinstance(response_content, str):
+            response_content = response_content.replace('\\n', '\n')
+        
+        logger.info(f"📝 Extracted response content (length: {len(response_content) if response_content else 0})")
 
         # Get metadata
         metadata = agent_result.metadata if hasattr(agent_result, 'metadata') else {}
@@ -806,14 +845,14 @@ async def process_with_research_agent(message: ChatMessage) -> ChatResponse:
 
         agent_result = await asyncio.wait_for(
             research_agent.safe_execute(input_data),
-            timeout=90.0  # 90 second timeout
+            timeout=180.0  # 3 minute timeout (increased from 90s for complex docs)
         )
         logger.info(f"✅ Research agent completed successfully")
     except asyncio.TimeoutError:
-        logger.error(f"⏱️ Research agent timed out after 90 seconds for session {message.session_id}")
+        logger.error(f"⏱️ Research agent timed out after 180 seconds for session {message.session_id}")
         return ChatResponse(
             type="message",
-            content="⏱️ **Request Timeout**\n\nThe research took too long to complete (over 90 seconds). This might be due to:\n- Complex query requiring many knowledge base searches\n- LLM service being slow or unresponsive\n- Network issues\n\nPlease try:\n1. Simplifying your question\n2. Asking about a more specific topic\n3. Trying again in a moment",
+            content="⏱️ **Request Timeout**\n\nThe research took too long to complete (over 3 minutes). This might be due to:\n- Complex query requiring many knowledge base searches\n- LLM service being slow or unresponsive\n- Network issues\n- Background document processing still running\n\nPlease try:\n1. Waiting a moment for document indexing to complete\n2. Simplifying your question\n3. Asking about a more specific topic",
             role="assistant",
             session_id=message.session_id,
             message_id=str(uuid4()),
@@ -1034,7 +1073,7 @@ async def persist_message(
                         if session:
                             current_title = session.get("title", "")
                             # Only update if title is still default
-                            if current_title in [None, "", "New Notebook"]:
+                            if current_title in [None, "", "New Chat"]:
                                 # Extract first 60 characters from user message
                                 preview = content[:60].strip() if content else ""
                                 if preview:

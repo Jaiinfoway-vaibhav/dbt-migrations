@@ -39,6 +39,7 @@ class RAGConfig:
     # Chunking settings
     chunk_size: int = 1000
     chunk_overlap: int = 200
+    chunking_strategy: str = "semantic"  # "semantic", "recursive", "paragraph", "structure", "sentence"
 
     # Processing settings
     max_workers: int = 4
@@ -81,6 +82,7 @@ def load_config() -> RAGConfig:
         embedding_model=os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2"),
         chunk_size=int(os.getenv("RAG_CHUNK_SIZE", "1000")),
         chunk_overlap=int(os.getenv("RAG_CHUNK_OVERLAP", "200")),
+        chunking_strategy=os.getenv("RAG_CHUNKING_STRATEGY", "semantic"),
         max_workers=int(os.getenv("RAG_MAX_WORKERS", "4")),
         rabbitmq_host=os.getenv("RABBITMQ_HOST", "localhost"),
         rabbitmq_port=int(os.getenv("RABBITMQ_PORT", "5672")),
@@ -280,7 +282,12 @@ def get_vector_store(config: RAGConfig):
 # ============ Document Processing ============
 
 class DocumentProcessor:
-    """Process documents into chunks."""
+    """
+    Process documents into chunks.
+    
+    Uses Unstructured.io for production-grade document parsing when available,
+    with fallback to legacy parsing for backward compatibility.
+    """
 
     SUPPORTED_EXTENSIONS = {
         '.pdf': 'pdf',
@@ -292,13 +299,76 @@ class DocumentProcessor:
         '.htm': 'html',
         '.json': 'json',
         '.csv': 'csv',
+        '.xlsx': 'excel',
+        '.xls': 'excel',
+        '.pptx': 'powerpoint',
+        '.ppt': 'powerpoint',
+        '.png': 'image',
+        '.jpg': 'image',
+        '.jpeg': 'image',
     }
 
-    def __init__(self, config: RAGConfig):
+    def __init__(self, config: RAGConfig, use_unstructured: bool = True):
+        """
+        Initialize document processor.
+        
+        Args:
+            config: RAG configuration
+            use_unstructured: Whether to use Unstructured.io parser (default: True)
+        """
         self.config = config
+        self._unstructured_parser = None
+        self._use_unstructured = use_unstructured
+        self._text_chunker = None
+        
+        # Try to initialize Unstructured parser
+        if use_unstructured:
+            try:
+                from .document_parsing import UnstructuredDocumentParser, ParserConfig
+                # Use FAST settings for quick uploads
+                # - pdf_strategy="fast" avoids heavy ML inference
+                # - ocr_enabled=False skips slow OCR processing
+                # - extract_tables=False skips complex table detection
+                # Users can enable these features via RAG Settings if needed
+                parser_config = ParserConfig(
+                    ocr_enabled=False,  # Disabled for speed - enable for scanned docs
+                    extract_tables=False,  # Disabled for speed - enable for complex docs
+                    pdf_strategy="fast",  # Fast text extraction, no heavy ML
+                )
+                self._unstructured_parser = UnstructuredDocumentParser(parser_config)
+                logger.info("✅ Using Unstructured.io document parser (fast mode)")
+            except ImportError as e:
+                logger.warning(f"⚠️ Unstructured parser not available: {e}")
+                self._unstructured_parser = None
+        
+        # Initialize advanced text chunker
+        try:
+            from .chunking import TextChunker, ChunkerConfig, ChunkingStrategy
+            
+            # Map string strategy to enum
+            strategy_map = {
+                "semantic": ChunkingStrategy.SEMANTIC,
+                "recursive": ChunkingStrategy.RECURSIVE,
+                "paragraph": ChunkingStrategy.PARAGRAPH,
+                "structure": ChunkingStrategy.STRUCTURE,
+                "sentence": ChunkingStrategy.SENTENCE,
+            }
+            strategy = strategy_map.get(config.chunking_strategy, ChunkingStrategy.SEMANTIC)
+            
+            chunker_config = ChunkerConfig(
+                strategy=strategy,
+                chunk_size=config.chunk_size,
+                chunk_overlap=config.chunk_overlap,
+                embedding_model=config.embedding_model,
+            )
+            self._text_chunker = TextChunker(chunker_config)
+            logger.info(f"✅ Using {config.chunking_strategy} chunking strategy")
+        except ImportError as e:
+            logger.warning(f"⚠️ Advanced chunker not available: {e}, using legacy paragraph chunking")
+            self._text_chunker = None
 
     def extract_text(self, content: bytes, extension: str) -> str:
-        """Extract text from document."""
+        """Extract text from document using legacy method (for backward compatibility)."""
         ext = extension.lower()
 
         if ext == '.pdf':
@@ -311,112 +381,23 @@ class DocumentProcessor:
             return content.decode('utf-8', errors='ignore')
 
     def _extract_pdf(self, content: bytes) -> str:
-        """Extract text from PDF. Falls back to OCR for scanned PDFs."""
+        """Extract text from PDF using legacy pypdf method."""
         try:
             import pypdf
             reader = pypdf.PdfReader(io.BytesIO(content))
             text_parts = []
-            pages_without_text = []
 
-            logger.info(f"PDF has {len(reader.pages)} pages")
-
-            # First try standard text extraction
-            for i, page in enumerate(reader.pages):
+            for page in reader.pages:
                 try:
                     text = page.extract_text()
                     if text and text.strip():
                         text_parts.append(text.strip())
-                        logger.debug(f"Page {i+1}: extracted {len(text)} chars")
-                    else:
-                        pages_without_text.append(i)
-                except Exception as page_err:
-                    logger.warning(f"Page {i+1}: extraction error - {page_err}")
-                    pages_without_text.append(i)
+                except Exception:
+                    pass
 
-            # If most pages have no text, try OCR
-            if len(pages_without_text) > len(reader.pages) * 0.5:
-                logger.info(f"PDF appears to be scanned ({len(pages_without_text)}/{len(reader.pages)} pages without text). Attempting OCR...")
-                ocr_text = self._extract_pdf_ocr(content)
-                if ocr_text:
-                    return ocr_text
-                logger.warning("OCR extraction failed or returned no text")
-
-            result = "\n\n".join(text_parts)
-            logger.info(f"Total extracted: {len(result)} chars from {len(text_parts)} pages")
-            return result
+            return "\n\n".join(text_parts)
         except ImportError:
             raise ImportError("pypdf not installed. Run: pip install pypdf")
-        except Exception as e:
-            logger.error(f"PDF extraction failed: {e}")
-            raise
-
-    def _extract_pdf_ocr(self, content: bytes) -> str:
-        """Extract text from scanned PDF using OCR."""
-        try:
-            from pdf2image import convert_from_bytes
-            import pytesseract
-
-            # Configure Tesseract path for Windows
-            import platform
-            if platform.system() == "Windows":
-                tesseract_path = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-                if os.path.exists(tesseract_path):
-                    pytesseract.pytesseract.tesseract_cmd = tesseract_path
-
-            logger.info("Converting PDF to images for OCR...")
-
-            # Find poppler path for Windows
-            poppler_path = None
-            if platform.system() == "Windows":
-                # Check common installation paths
-                possible_paths = [
-                    r"C:\Users\JIPL\AppData\Local\Microsoft\WinGet\Packages\oschwartz10612.Poppler_Microsoft.Winget.Source_8wekyb3d8bbwe\poppler-25.07.0\Library\bin",
-                    r"C:\Program Files\poppler\Library\bin",
-                    r"C:\Program Files\poppler\bin",
-                ]
-                for path in possible_paths:
-                    if os.path.exists(path):
-                        poppler_path = path
-                        logger.info(f"Found poppler at: {path}")
-                        break
-
-            # Convert PDF pages to images
-            try:
-                if poppler_path:
-                    images = convert_from_bytes(content, dpi=200, poppler_path=poppler_path)
-                else:
-                    images = convert_from_bytes(content, dpi=200)
-            except Exception as e:
-                logger.warning(f"pdf2image failed (poppler may not be installed): {e}")
-                logger.info("Install poppler: winget install poppler (Windows) or brew install poppler (Mac)")
-                return ""
-
-            text_parts = []
-            for i, image in enumerate(images):
-                try:
-                    # Run OCR on each page
-                    text = pytesseract.image_to_string(image)
-                    if text and text.strip():
-                        text_parts.append(text.strip())
-                        logger.debug(f"OCR Page {i+1}: extracted {len(text)} chars")
-                    else:
-                        logger.debug(f"OCR Page {i+1}: no text found")
-                except Exception as ocr_err:
-                    logger.warning(f"OCR Page {i+1}: error - {ocr_err}")
-                    continue
-
-            result = "\n\n".join(text_parts)
-            logger.info(f"OCR extracted: {len(result)} chars from {len(text_parts)} pages")
-            return result
-
-        except ImportError as e:
-            logger.warning(f"OCR dependencies not installed: {e}")
-            logger.info("Install: pip install pytesseract pdf2image Pillow")
-            logger.info("Also install Tesseract OCR: winget install tesseract (Windows)")
-            return ""
-        except Exception as e:
-            logger.error(f"OCR extraction failed: {e}")
-            return ""
 
     def _extract_docx(self, content: bytes) -> str:
         """Extract text from DOCX."""
@@ -442,7 +423,34 @@ class DocumentProcessor:
             return re.sub(r'<[^>]+>', ' ', text)
 
     def chunk_text(self, text: str, document_id: str, metadata: Dict[str, Any]) -> List[Document]:
-        """Split text into chunks."""
+        """
+        Split text into chunks using configured chunking strategy.
+        
+        Uses advanced chunker (semantic, recursive, etc.) if available,
+        falls back to legacy paragraph-based chunking otherwise.
+        """
+        # Use advanced chunker if available
+        if self._text_chunker is not None:
+            try:
+                text_chunks = self._text_chunker.chunk(text, document_id, metadata)
+                
+                # Convert TextChunk to Document format
+                return [
+                    Document(
+                        id=chunk.id,
+                        content=chunk.content,
+                        metadata=chunk.metadata,
+                    )
+                    for chunk in text_chunks
+                ]
+            except Exception as e:
+                logger.warning(f"Advanced chunking failed: {e}, falling back to legacy")
+        
+        # Legacy paragraph-based chunking (fallback)
+        return self._legacy_chunk_text(text, document_id, metadata)
+    
+    def _legacy_chunk_text(self, text: str, document_id: str, metadata: Dict[str, Any]) -> List[Document]:
+        """Legacy paragraph-based chunking for backward compatibility."""
         chunks = []
         paragraphs = text.split('\n\n')
 
@@ -464,6 +472,7 @@ class DocumentProcessor:
                         **metadata,
                         "document_id": document_id,
                         "chunk_index": chunk_index,
+                        "chunking_strategy": "paragraph",
                     }
                 ))
                 chunk_index += 1
@@ -486,19 +495,24 @@ class DocumentProcessor:
                     **metadata,
                     "document_id": document_id,
                     "chunk_index": chunk_index,
+                    "chunking_strategy": "paragraph",
                 }
             ))
 
         return chunks
 
-    def process(
+    async def process_async(
         self,
         content: bytes,
         filename: str,
         document_id: Optional[str] = None,
         extra_metadata: Optional[Dict[str, Any]] = None,
     ) -> Tuple[List[Document], ProcessingResult]:
-        """Process a document into chunks."""
+        """
+        Process a document into chunks (async version using Unstructured if available).
+        
+        This method uses Unstructured.io for production-grade parsing when available.
+        """
         start_time = time.time()
 
         if document_id is None:
@@ -518,7 +532,100 @@ class DocumentProcessor:
             )
 
         try:
-            # Extract text
+            # Use Unstructured parser if available
+            if self._unstructured_parser is not None:
+                parsed_doc = await self._unstructured_parser.parse(
+                    content, filename, extra_metadata
+                )
+                text = parsed_doc.text
+                
+                # Include parsing metadata
+                metadata = {
+                    "filename": filename,
+                    "file_type": parsed_doc.file_type,
+                    "total_chars": len(text),
+                    "page_count": parsed_doc.page_count,
+                    "has_tables": parsed_doc.has_tables,
+                    "has_images": parsed_doc.has_images,
+                    "parser_used": parsed_doc.parser_used,
+                    **(extra_metadata or {}),
+                }
+            else:
+                # Fallback to legacy extraction
+                text = self.extract_text(content, ext)
+                metadata = {
+                    "filename": filename,
+                    "file_type": self.SUPPORTED_EXTENSIONS.get(ext, "unknown"),
+                    "total_chars": len(text),
+                    "parser_used": "legacy",
+                    **(extra_metadata or {}),
+                }
+
+            if not text.strip():
+                return [], ProcessingResult(
+                    success=False,
+                    document_id=document_id,
+                    filename=filename,
+                    chunks_created=0,
+                    processing_time_ms=(time.time() - start_time) * 1000,
+                    error="No text content extracted",
+                )
+
+            # Chunk text (using legacy chunking for now, Phase 2 will add semantic chunking)
+            chunks = self.chunk_text(text, document_id, metadata)
+
+            return chunks, ProcessingResult(
+                success=True,
+                document_id=document_id,
+                filename=filename,
+                chunks_created=len(chunks),
+                processing_time_ms=(time.time() - start_time) * 1000,
+                metadata=metadata,
+            )
+
+        except Exception as e:
+            logger.exception(f"Error processing {filename}")
+            return [], ProcessingResult(
+                success=False,
+                document_id=document_id,
+                filename=filename,
+                chunks_created=0,
+                processing_time_ms=(time.time() - start_time) * 1000,
+                error=str(e),
+            )
+
+    def process(
+        self,
+        content: bytes,
+        filename: str,
+        document_id: Optional[str] = None,
+        extra_metadata: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[List[Document], ProcessingResult]:
+        """
+        Process a document into chunks (sync version for backward compatibility).
+        
+        Note: This uses legacy parsing. Use process_async() for Unstructured.io parsing.
+        """
+        start_time = time.time()
+
+        if document_id is None:
+            content_hash = hashlib.md5(content).hexdigest()[:8]
+            document_id = f"doc_{content_hash}_{uuid4().hex[:8]}"
+
+        ext = Path(filename).suffix.lower()
+
+        if ext not in self.SUPPORTED_EXTENSIONS:
+            return [], ProcessingResult(
+                success=False,
+                document_id=document_id,
+                filename=filename,
+                chunks_created=0,
+                processing_time_ms=0,
+                error=f"Unsupported file type: {ext}",
+            )
+
+        try:
+            # Extract text using legacy method
             text = self.extract_text(content, ext)
 
             if not text.strip():
@@ -534,8 +641,9 @@ class DocumentProcessor:
             # Build metadata
             metadata = {
                 "filename": filename,
-                "file_type": self.SUPPORTED_EXTENSIONS[ext],
+                "file_type": self.SUPPORTED_EXTENSIONS.get(ext, "unknown"),
                 "total_chars": len(text),
+                "parser_used": "legacy",
                 **(extra_metadata or {}),
             }
 
@@ -568,7 +676,9 @@ class DocumentProcessor:
 def init_ray_if_available(config: RAGConfig) -> Tuple[bool, None]:
     """Initialize Ray connection if available and enabled.
 
-    Connects to Ray cluster using the ray Python package.
+    Supports two modes:
+    1. Local Ray (Windows/development) - no cluster needed
+    2. Remote Ray cluster (Docker/production)
 
     Returns:
         Tuple of (is_available, None)
@@ -580,23 +690,46 @@ def init_ray_if_available(config: RAGConfig) -> Tuple[bool, None]:
         import ray
         if not ray.is_initialized():
             try:
-                ray.init(address=config.ray_address, ignore_reinit_error=True)
-                logger.info(f"Connected to Ray cluster at {config.ray_address}")
+                # Try connecting to remote cluster first
+                if config.ray_address and not config.ray_address.startswith("auto"):
+                    try:
+                        ray.init(address=config.ray_address, ignore_reinit_error=True)
+                        logger.info(f"🚀 Connected to Ray cluster at {config.ray_address}")
+                    except Exception:
+                        # Fall back to local Ray if cluster connection fails
+                        logger.info("Ray cluster not available, starting local Ray...")
+                        ray.init(
+                            num_cpus=config.ray_num_cpus,
+                            ignore_reinit_error=True,
+                            include_dashboard=False,  # Disable dashboard on Windows
+                            _temp_dir=None,  # Use default temp dir
+                        )
+                        logger.info(f"🚀 Started local Ray with {config.ray_num_cpus} CPUs")
+                else:
+                    # Start local Ray
+                    ray.init(
+                        num_cpus=config.ray_num_cpus,
+                        ignore_reinit_error=True,
+                        include_dashboard=False,
+                    )
+                    logger.info(f"🚀 Started local Ray with {config.ray_num_cpus} CPUs")
+                
                 # Log cluster resources
                 resources = ray.available_resources()
-                logger.info(f"Ray cluster resources: {resources}")
+                logger.info(f"📊 Ray resources: {resources}")
                 return True, None
             except Exception as connect_err:
-                logger.warning(f"Failed to connect to Ray cluster: {connect_err}")
+                logger.warning(f"⚠️ Ray initialization failed: {connect_err}")
+                logger.info("Falling back to ThreadPoolExecutor for parallel processing")
                 return False, None
         else:
-            logger.info("Ray already initialized")
+            logger.info("✅ Ray already initialized")
             return True, None
     except ImportError:
-        logger.warning("Ray package not installed. Run: pip install ray[client]")
+        logger.warning("⚠️ Ray package not installed. Run: pip install ray[default]")
         return False, None
     except Exception as e:
-        logger.warning(f"Ray initialization failed: {e}")
+        logger.warning(f"⚠️ Ray initialization failed: {e}")
         return False, None
 
 
@@ -723,6 +856,10 @@ class IntelliBooksPipeline:
         
         # Cache for agent-specific vector stores (for isolation)
         self._agent_vector_stores: Dict[str, Any] = {}
+        
+        # Cache reranker and hybrid search instances (avoid reloading model each query)
+        self._reranker = None
+        self._hybrid_searcher = None
 
     @property
     def neo4j_store(self):
@@ -737,7 +874,7 @@ class IntelliBooksPipeline:
         self._neo4j_initialized = True
 
         try:
-            from .graph_store import Neo4jStore, EntityExtractor
+            from .graph_store import Neo4jStore, HybridEntityExtractor, ExtractorConfig
 
             # Initialize Neo4j store
             self._neo4j_store = Neo4jStore(
@@ -749,8 +886,15 @@ class IntelliBooksPipeline:
             connected = await self._neo4j_store.connect()
 
             if connected:
-                self._entity_extractor = EntityExtractor()
-                logger.info("✅ Knowledge graph (Neo4j + Entity Extraction) initialized")
+                # Use hybrid entity extractor for production-grade extraction
+                extractor_config = ExtractorConfig(
+                    use_spacy=True,
+                    use_gliner=True,
+                    use_llm_fallback=True,
+                    llm_for_relationships=True,
+                )
+                self._entity_extractor = HybridEntityExtractor(extractor_config)
+                logger.info("✅ Knowledge graph (Neo4j + Hybrid Entity Extraction) initialized")
             else:
                 logger.warning("⚠️ Neo4j unavailable, knowledge graph features disabled")
                 self._neo4j_store = None
@@ -903,11 +1047,11 @@ class IntelliBooksPipeline:
         """
         start_time = time.time()
 
-        # Initialize knowledge graph if enabled (lazy init)
-        await self._init_knowledge_graph()
+        # NOTE: Knowledge graph initialization is now FULLY DEFERRED to background task
+        # This makes uploads fast - entity extraction happens in background after response
 
-        # Process document
-        chunks, result = self.processor.process(content, filename, document_id, metadata)
+        # Process document using async method (uses Unstructured.io if available)
+        chunks, result = await self.processor.process_async(content, filename, document_id, metadata)
 
         if not result.success or not chunks:
             return result
@@ -924,13 +1068,29 @@ class IntelliBooksPipeline:
         # Add to vector store
         await vector_store.add_documents(chunks)
 
-        # Extract entities and build knowledge graph (async, non-blocking)
+        # Extract entities and build knowledge graph (FULLY ASYNC, non-blocking)
+        # Knowledge graph initialization + entity extraction happens in background
+        # This allows upload response to return immediately
         session_id = metadata.get("session_id") if metadata else None
-        asyncio.create_task(
-            self._extract_and_store_entities(
-                chunks, result.document_id, filename, session_id
-            )
-        )
+        
+        async def background_entity_extraction():
+            """Run knowledge graph init + entity extraction in background."""
+            try:
+                await asyncio.sleep(2.0)  # Brief delay to let response return first
+                
+                # Initialize knowledge graph ONLY when needed (lazy, in background)
+                await self._init_knowledge_graph()
+                
+                # Now extract entities
+                await self._extract_and_store_entities(
+                    chunks, result.document_id, filename, session_id
+                )
+                logger.info(f"✅ Background entity extraction completed for {filename}")
+            except Exception as e:
+                logger.warning(f"⚠️ Background entity extraction failed for {filename}: {e}")
+        
+        # Fire and forget - don't await
+        asyncio.create_task(background_entity_extraction())
 
         result.processing_time_ms = (time.time() - start_time) * 1000
         return result
@@ -1029,6 +1189,8 @@ class IntelliBooksPipeline:
         filters: Optional[Dict[str, Any]] = None,
         skip_llm: bool = False,
         agent_id: Optional[str] = None,
+        use_hybrid: bool = True,
+        use_reranking: bool = True,
     ) -> RAGResponse:
         """Query the knowledge base with RAG.
 
@@ -1041,6 +1203,8 @@ class IntelliBooksPipeline:
                      This is useful when the caller (e.g., Research agent) will use
                      their own LLM to synthesize the response.
             agent_id: Optional agent ID for isolated collection
+            use_hybrid: If True, use hybrid search (vector + BM25 keyword) for better recall
+            use_reranking: If True, apply cross-encoder reranking for better accuracy
         """
         start_time = time.time()
 
@@ -1070,10 +1234,16 @@ class IntelliBooksPipeline:
                     retrieval_stats={"chunks_found": 0, "error": "session_id required for session isolation"},
                 )
 
+        # Initialize retrieval enhancements if needed
+        retrieval_method = "vector"
+        
+        # Get initial search results (get more for reranking/hybrid)
+        initial_k = top_k * 4 if (use_hybrid or use_reranking) else top_k * 2
+        
         # Search for relevant documents with session filter applied
         # Note: When agent_id is provided, we use agent-specific collection (already isolated)
         # When agent_id is None, we use default collection with session_id filter
-        search_results = await vector_store.search(query, top_k, filters)
+        search_results = await vector_store.search(query, initial_k, filters)
 
         # When no agent_id is provided (main smart chat), filter out agent-specific documents
         # This ensures main smart chat only sees session-based documents, not agent-specific ones
@@ -1089,8 +1259,95 @@ class IntelliBooksPipeline:
                 sources=[],
                 query=query,
                 processing_time_ms=(time.time() - start_time) * 1000,
-                retrieval_stats={"chunks_found": 0},
+                retrieval_stats={"chunks_found": 0, "retrieval_method": "vector"},
             )
+        
+        # Apply hybrid search (vector + BM25 keyword) if requested
+        if use_hybrid:
+            try:
+                from .retrieval import HybridSearcher, HybridSearchConfig
+                
+                hybrid_config = HybridSearchConfig(
+                    vector_weight=0.7,
+                    keyword_weight=0.3,
+                    fusion_method="rrf",
+                )
+                hybrid_searcher = HybridSearcher(hybrid_config)
+                
+                # Index documents for BM25
+                doc_dicts = [
+                    {"id": r.id, "content": r.content, "metadata": r.metadata}
+                    for r in search_results
+                ]
+                hybrid_searcher.index_documents(doc_dicts)
+                
+                # Perform hybrid search
+                vector_dicts = [
+                    {"id": r.id, "content": r.content, "score": r.score, "metadata": r.metadata}
+                    for r in search_results
+                ]
+                hybrid_results = hybrid_searcher.hybrid_search(query, vector_dicts, top_k=top_k * 2)
+                
+                # Convert back to SearchResult format
+                search_results = [
+                    SearchResult(
+                        id=r.id,
+                        content=r.content,
+                        score=r.final_score,
+                        metadata={
+                            **r.metadata,
+                            "vector_score": r.vector_score,
+                            "keyword_score": r.keyword_score,
+                        },
+                    )
+                    for r in hybrid_results
+                ]
+                retrieval_method = "hybrid"
+                logger.info(f"🔀 Hybrid search: {len(search_results)} results")
+            except ImportError:
+                logger.debug("Hybrid search not available, using vector-only")
+            except Exception as e:
+                logger.warning(f"Hybrid search failed: {e}, using vector-only")
+        
+        # Apply cross-encoder reranking if requested
+        if use_reranking and search_results:
+            try:
+                from .retrieval import CrossEncoderReranker, RerankerConfig
+                
+                # Use cached reranker instance (avoid loading model each query)
+                if self._reranker is None:
+                    reranker_config = RerankerConfig(
+                        model_name="cross-encoder/ms-marco-MiniLM-L-6-v2",
+                        final_top_k=top_k,
+                    )
+                    self._reranker = CrossEncoderReranker(reranker_config)
+                
+                if self._reranker.is_available:
+                    result_dicts = [
+                        {"id": r.id, "content": r.content, "score": r.score, "metadata": r.metadata}
+                        for r in search_results
+                    ]
+                    reranked = self._reranker.rerank(query, result_dicts, top_k=top_k)
+                    
+                    # Convert back to SearchResult format
+                    search_results = [
+                        SearchResult(
+                            id=r.id,
+                            content=r.content,
+                            score=r.final_score,
+                            metadata={**r.metadata, "original_score": r.original_score},
+                        )
+                        for r in reranked
+                    ]
+                    retrieval_method = f"{retrieval_method}+reranked" if "hybrid" in retrieval_method else "reranked"
+                    logger.info(f"🔄 Reranked to {len(search_results)} results")
+            except ImportError:
+                logger.debug("Reranking not available")
+            except Exception as e:
+                logger.warning(f"Reranking failed: {e}")
+        
+        # Limit to top_k results
+        search_results = search_results[:top_k]
 
         # Build context
         context_parts = []
@@ -1129,6 +1386,9 @@ class IntelliBooksPipeline:
                 "avg_score": round(avg_score, 4),
                 "max_score": round(max(scores), 4) if scores else 0,
                 "min_score": round(min(scores), 4) if scores else 0,
+                "retrieval_method": retrieval_method,
+                "use_hybrid": use_hybrid,
+                "use_reranking": use_reranking,
             },
         )
 

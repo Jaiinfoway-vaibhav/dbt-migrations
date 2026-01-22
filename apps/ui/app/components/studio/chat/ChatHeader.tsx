@@ -1,5 +1,5 @@
 import { FC } from "react";
-import { Sparkles, Share2, History } from "lucide-react";
+import { Sparkles, Share2 } from "lucide-react";
 
 interface ChatHeaderProps {
     stats?: { total_chunks: number; status: string } | null;
@@ -7,8 +7,7 @@ interface ChatHeaderProps {
     onShareClick?: () => void;
     onDatabaseConfigClick?: () => void;
     readOnly?: boolean;
-    isStudio?: boolean; // Only show session button in studio mode
-    onSessionPanelOpen?: () => void; // Callback to open session management panel
+    isStudio?: boolean; // Studio mode indicator
     isShared?: boolean; // Whether this is a shared session
     userRole?: "owner" | "editor" | "viewer"; // User's role for this session
     onSharePanelOpen?: () => void; // Callback to open share panel (for shared sessions)
@@ -19,8 +18,6 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
     isConnected = false,
     onShareClick,
     readOnly = false,
-    isStudio = false,
-    onSessionPanelOpen,
     isShared = false,
     userRole,
     onSharePanelOpen,
@@ -32,11 +29,11 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
                     <Sparkles className="w-2.5 h-2.5 min-[375px]:w-3 min-[375px]:h-3 sm:w-3.5 sm:h-3.5 md:w-4 md:h-4 text-purple-500 shrink-0" />
                     <span className="font-semibold text-[10px] min-[375px]:text-xs sm:text-sm md:text-base text-gray-700 whitespace-nowrap">Smart Chat</span>
                 </div>
-                {stats && (
+                {/* {stats && (
                     <span className="text-[8px] min-[375px]:text-[9px] sm:text-[10px] md:text-xs text-gray-400 bg-gray-100 px-1 min-[375px]:px-1.5 sm:px-1.5 md:px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
                         {stats.total_chunks} chunks
                     </span>
-                )}
+                )} */}
                 {/* Shared Session Badge */}
                 {isShared && userRole && (
                     <span className={`text-[8px] min-[375px]:text-[9px] sm:text-[10px] md:text-xs px-1 min-[375px]:px-1.5 sm:px-1.5 md:px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 font-medium ${
@@ -56,17 +53,6 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
                 />
             </div>
             <div className="flex items-center gap-0.5 min-[375px]:gap-0.5 sm:gap-1 md:gap-2 shrink-0">
-                {/* Session Management Button - Only in Studio Mode */}
-                {isStudio && onSessionPanelOpen && (
-                    <button
-                        onClick={onSessionPanelOpen}
-                        className="p-0.5 min-[375px]:p-1 sm:p-1.5 text-gray-400 hover:text-purple-600 hover:bg-purple-50 rounded-md min-[375px]:rounded-lg transition-colors touch-manipulation shrink-0"
-                        title="View Chat Sessions"
-                        aria-label="View Chat Sessions"
-                    >
-                        <History size={12} className="min-[375px]:w-3.5 min-[375px]:h-3.5 sm:w-4 sm:h-4 md:w-[18px] md:h-[18px]" />
-                    </button>
-                )}
                 {/* Share Button - Show for non-readonly or shared sessions with owner/editor role */}
                 {((!readOnly && onShareClick) || (isShared && onSharePanelOpen && (userRole === "owner" || userRole === "editor"))) && (
                     <button

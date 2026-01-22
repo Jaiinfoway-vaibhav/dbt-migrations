@@ -2,7 +2,7 @@ import { FC, useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useWebSocketContext } from "@/lib/websocket";
 import { useAudioRecorder } from "@/lib/useAudioRecorder";
 import { transcribeAudio } from "@/lib/api";
-import { ChatHeader, EmptyState, MessageList, MessageInput, SessionManagementPanel, SharePanel } from "./chat";
+import { ChatHeader, EmptyState, MessageList, MessageInput, SharePanel } from "./chat";
 import DatabaseConfigModal from "./DatabaseConfigModal";
 import { AIContextCard } from "@/components/ai/AIContextCard";
 import type { AIContext } from "@/lib/ai-features/types";
@@ -138,7 +138,6 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     const [input, setInput] = useState("");
     const [isTranscribing, setIsTranscribing] = useState(false);
     const [isDatabaseConfigOpen, setIsDatabaseConfigOpen] = useState(false);
-    const [isSessionPanelOpen, setIsSessionPanelOpen] = useState(false);
     const [isSharePanelOpen, setIsSharePanelOpen] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -364,7 +363,6 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                 onDatabaseConfigClick={() => setIsDatabaseConfigOpen(true)}
                 readOnly={readOnly || (isShared && userRole === "viewer")}
                 isStudio={isStudio}
-                onSessionPanelOpen={() => setIsSessionPanelOpen(true)}
                 isShared={isShared}
                 userRole={userRole}
                 onSharePanelOpen={isShared && (userRole === "owner" || userRole === "editor") ? () => setIsSharePanelOpen(true) : undefined}
@@ -376,18 +374,6 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
                     onClose={() => setIsDatabaseConfigOpen(false)}
                     sessionId={effectiveSessionId}
                     onConfigSaved={() => setIsDatabaseConfigOpen(false)}
-                />
-            )}
-
-            {isStudio && userId && onSessionSelect && onNewSession && (
-                <SessionManagementPanel
-                    isOpen={isSessionPanelOpen}
-                    onClose={() => setIsSessionPanelOpen(false)}
-                    userId={userId}
-                    currentSessionId={effectiveSessionId || null}
-                    onSessionSelect={onSessionSelect}
-                    onNewSession={onNewSession}
-                    onSessionDelete={onSessionDelete}
                 />
             )}
 

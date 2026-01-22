@@ -19,14 +19,19 @@ import {
   Search,
   X,
   Trash2,
+  Settings2,
+  Plug,
 } from "lucide-react";
 import { setSidebarMode } from "@/lib/store/slices/studioLayoutSlice";
 import { useAppDispatch } from "@/lib/store/hooks";
 
 export type StudioAction =
   | "document-history"
+  | "upload-source"
   | "create-agent"
   | "my-agents"
+  | "rag-settings"
+  | "integrations"
   | "ai-day-planner"
   | "ai-meeting-assistant"
   | "ai-calendar-brain"
@@ -54,6 +59,14 @@ const actions: ActionItem[] = [
     category: "sources",
   },
   {
+    id: "rag-settings",
+    icon: Settings2,
+    label: "RAG Settings",
+    description: "Configure chunking, search & evaluation",
+    color: "indigo",
+    category: "sources",
+  },
+  {
     id: "create-agent",
     icon: Bot,
     label: "Create Agent",
@@ -67,6 +80,14 @@ const actions: ActionItem[] = [
     label: "My Agents",
     description: "Manage your AI agents",
     color: "slate",
+    category: "agents",
+  },
+  {
+    id: "integrations",
+    icon: Plug,
+    label: "Integrations",
+    description: "Connect MCP servers & OAuth services",
+    color: "emerald",
     category: "agents",
   },
   {

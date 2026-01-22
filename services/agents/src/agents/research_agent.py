@@ -6,6 +6,7 @@ import asyncio
 import logging
 import sys
 import os
+import time
 
 # Import Deep Agents
 try:
@@ -561,6 +562,102 @@ def list_gmail_messages(
             lines.append(f"   📝 {msg['snippet'][:100]}...")
 
     return "\n".join(lines)
+
+
+def send_gmail_message(
+    user_id: Optional[str] = None,
+    to: str = "",
+    subject: str = "",
+    body: str = "",
+    cc: Optional[str] = None,
+    bcc: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Send an email via Gmail using the connected user's account.
+
+    This tool uses the Nango OAuth connection to send emails through Gmail.
+    The user must have connected their Gmail account via the Integrations panel first.
+
+    Args:
+        user_id: Optional user ID (auto-provided by system)
+        to: Recipient email address (REQUIRED)
+        subject: Email subject line (REQUIRED)
+        body: Email body content (REQUIRED)
+        cc: Optional CC recipients (comma-separated)
+        bcc: Optional BCC recipients (comma-separated)
+
+    Returns:
+        Dictionary with success status and message details
+    """
+    logger.info(f"📤 Sending Gmail message for user: {user_id or 'default'} to: {to}")
+
+    if not to:
+        return {"error": "Recipient email address (to) is required", "success": False}
+    if not subject:
+        return {"error": "Email subject is required", "success": False}
+    if not body:
+        return {"error": "Email body is required", "success": False}
+
+    if not HTTPX_AVAILABLE:
+        logger.error("❌ httpx not available - cannot send Gmail message")
+        return {"error": "HTTP client not available", "success": False}
+
+    try:
+        import httpx
+
+        # Use the UI API proxy (same as list_gmail_messages) - works reliably
+        url = f"{UI_API_URL}/api/nango/gmail/send"
+        
+        payload = {
+            "userId": user_id,
+            "to": to,
+            "subject": subject,
+            "body": body,
+        }
+        
+        if cc:
+            payload["cc"] = cc
+        if bcc:
+            payload["bcc"] = bcc
+
+        with httpx.Client(timeout=30.0) as client:
+            response = client.post(url, json=payload)
+            
+            if response.status_code == 404:
+                return {
+                    "error": "No Gmail connection found. Please connect Gmail via Integrations first.",
+                    "success": False,
+                    "help": "Go to Studio → Integrations → Connect Gmail"
+                }
+            
+            result = response.json()
+            
+            if response.status_code >= 400:
+                error_msg = result.get("error", f"Gmail API error: {response.status_code}")
+                return {
+                    "error": error_msg,
+                    "success": False,
+                    "details": result.get("details", ""),
+                    "help": result.get("help", "")
+                }
+            
+            if result.get("success"):
+                return {
+                    "success": True,
+                    "message": f"✅ Email sent successfully to {to}",
+                    "messageId": result.get("messageId"),
+                    "threadId": result.get("threadId"),
+                }
+            else:
+                return {
+                    "success": False,
+                    "error": result.get("error", "Unknown error sending email"),
+                    "details": result.get("details", ""),
+                }
+
+    except Exception as e:
+        logger.error(f"❌ Failed to send Gmail message: {e}")
+        return {"error": str(e), "success": False}
 
 
 def get_zoho_messages(
@@ -1550,6 +1647,9 @@ User Query
 - `list_gmail_messages(max_results=10, query=None)`: List Gmail emails
   - Query examples: "from:boss@company.com", "subject:invoice", "is:unread"
 - `get_gmail_messages()`: Get raw Gmail data as dictionary
+- `send_gmail_message(to, subject, body, cc=None, bcc=None)`: Send email via Gmail
+  - REQUIRED: to (recipient), subject, body
+  - OPTIONAL: cc, bcc (comma-separated for multiple)
 - `list_zoho_messages(limit=10)`: List Zoho Mail messages
 - `get_zoho_messages()`: Get raw Zoho data as dictionary
 
@@ -1763,6 +1863,22 @@ Remember: You have access to powerful integrations. Use them intelligently to he
             """Get Gmail messages for the current user."""
             return get_gmail_messages(user_id=self.user_id, max_results=max_results, query=query)
 
+        def user_send_gmail_message(to: str, subject: str, body: str, cc: Optional[str] = None, bcc: Optional[str] = None) -> Dict[str, Any]:
+            """
+            Send an email via Gmail for the current user.
+            
+            Args:
+                to: Recipient email address (REQUIRED)
+                subject: Email subject line (REQUIRED)
+                body: Email body content (REQUIRED)
+                cc: Optional CC recipients (comma-separated)
+                bcc: Optional BCC recipients (comma-separated)
+            
+            Returns:
+                Dictionary with success status and message details
+            """
+            return send_gmail_message(user_id=self.user_id, to=to, subject=subject, body=body, cc=cc, bcc=bcc)
+
         def user_list_zoho_messages(limit: int = 10) -> str:
             """List Zoho Mail messages for the current user."""
             return list_zoho_messages(user_id=self.user_id, limit=limit)
@@ -1784,6 +1900,7 @@ Remember: You have access to powerful integrations. Use them intelligently to he
             # Email - Gmail (user-scoped)
             user_get_gmail_messages,
             user_list_gmail_messages,
+            user_send_gmail_message,  # NEW: Send emails via Gmail
             # Email - Zoho (user-scoped)
             user_get_zoho_messages,
             user_list_zoho_messages,
@@ -2207,7 +2324,7 @@ Focus on identifying patterns, connections, and key insights across sources.""",
             mcp_tools_used = []
             mcp_integration_tools = [
                 # Email
-                'list_gmail_messages', 'get_gmail_messages',
+                'list_gmail_messages', 'get_gmail_messages', 'send_gmail_message',
                 'list_zoho_messages', 'get_zoho_messages',
                 # GitHub
                 'list_github_repos', 'get_github_repos',

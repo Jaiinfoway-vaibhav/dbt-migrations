@@ -45,6 +45,18 @@ chromadb>=0.4.0
 # Qdrant Client (legacy support)
 qdrant-client>=1.7.0
 
+# ============================================
+# PyTorch (GPU Support)
+# ============================================
+# NOTE: For GPU acceleration, install CUDA-enabled PyTorch FIRST:
+#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
+# 
+# Or for CUDA 12.1:
+#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
+#
+# Skip this if you want CPU-only (sentence-transformers will install CPU torch automatically)
+# torch>=2.0.0  # Uncomment for explicit CPU version
+
 # Embeddings
 sentence-transformers>=5.2.0
 FlagEmbedding>=1.2.0  # Fallback embedding model (BAAI/bge-small-en-v1.5)
@@ -63,12 +75,60 @@ langchain-core>=0.3.15
 langchain-community>=0.3.7
 langsmith>=0.2.0
 
+# Advanced Chunking (Semantic Chunking)
+langchain-experimental>=0.3.0
+langchain-huggingface>=0.0.3
+nltk>=3.8.0
+
+# ============================================
+# Entity Extraction (Hybrid NER)
+# ============================================
+# spaCy for standard NER
+spacy>=3.7.0
+# Note: Download model with: python -m spacy download en_core_web_sm
+# For better accuracy use: python -m spacy download en_core_web_trf
+
+# GLiNER for zero-shot NER (domain-specific entities)
+gliner>=0.2.0
+
+# ============================================
+# Retrieval Enhancement (Reranking & Hybrid Search)
+# ============================================
+# BM25 for keyword search (hybrid retrieval)
+rank-bm25>=0.2.2
+
+# Cross-encoder reranking (already have sentence-transformers above)
+# The sentence-transformers package includes CrossEncoder support
+
+# ============================================
+# Workflow Orchestration (LangGraph)
+# ============================================
+langgraph>=0.2.0
+
+# ============================================
+# RAG Evaluation (RAGAs)
+# ============================================
+ragas>=0.1.0
+# For evaluation dashboards (optional)
+# promptfoo>=0.80.0
+
 # ============================================
 # Document Processing
 # ============================================
 python-docx>=0.8.11
 pypdf>=3.0.0
 python-pptx>=0.6.21
+openpyxl>=3.1.0
+
+# Production Document Parsing (Unstructured.io)
+# For full document support including OCR, tables, and images
+unstructured[all-docs]>=0.12.0
+# This includes: pdf2image, pytesseract, pdfminer, pikepdf, etc.
+
+# Additional OCR dependencies (Windows)
+python-magic-bin>=0.4.14; platform_system == "Windows"
+# Note: On Windows, also install Tesseract OCR: https://github.com/tesseract-ocr/tesseract
+# And add to PATH, or set TESSDATA_PREFIX environment variable
 
 # ============================================
 # Google APIs (for meeting-scheduler)
@@ -99,8 +159,13 @@ cryptography>=41.0.0
 # ============================================
 # Distributed Computing & Task Queues
 # ============================================
-# Ray (distributed computing) - Note: Linux/Mac only, use Docker on Windows
-ray[default]>=2.9.0; platform_system != "Windows"
+# Ray (distributed computing)
+# On Windows: Install via WSL2 or use Docker with Ray cluster
+# On Linux/Mac: Installs directly
+ray[default]>=2.9.0; # platform_system != "Windows"
+
+# Alternative for Windows: Use ThreadPoolExecutor (already built-in)
+# Or run Ray in Docker: docker run -p 10001:10001 rayproject/ray:latest
 
 # RabbitMQ client (message queue)
 pika>=1.3.0

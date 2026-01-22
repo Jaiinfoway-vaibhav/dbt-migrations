@@ -97,7 +97,7 @@ export const useStudioDocuments = (userId: string) => {
     if (!sessionId) {
       sessionId = generateSessionId();
       try {
-        await createSession("New Notebook", sessionId, userId);
+        await createSession("New Chat", sessionId, userId);
         console.log('[useStudioDocuments] Created new session for upload:', sessionId);
       } catch (e) {
         console.error("Failed to create session:", e);
@@ -188,7 +188,7 @@ export const useStudioDocuments = (userId: string) => {
     if (!sessionId) {
       sessionId = generateSessionId();
       try {
-        await createSession("New Notebook", sessionId, userId);
+        await createSession("New Chat", sessionId, userId);
         console.log('[useStudioDocuments] Created new session for text upload:', sessionId);
       } catch (e) {
         console.error("Failed to create session:", e);

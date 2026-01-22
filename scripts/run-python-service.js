@@ -93,7 +93,7 @@ const serviceDirMap = {
   'agents': 'services/agents',
   'rag': 'services/rag',
   'agent_factory': 'services/agent_factory',
-  'mcp-gateway': 'services/mcp-gateway',
+  'mcp-gateway': 'services/mcp_gateway',
   'context-aggregator': 'services/context-aggregator',
   'daily-briefing': 'services/daily-briefing',
   'intelligence-engine': 'services/intelligence-engine',

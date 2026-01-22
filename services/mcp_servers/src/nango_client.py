@@ -1,4 +1,9 @@
-"""Nango client for fetching OAuth tokens and making authenticated API calls."""
+"""
+Nango client for fetching OAuth tokens and making authenticated API calls.
+
+SECURITY: This module implements user isolation to prevent credential leakage.
+Every credential lookup validates that the requesting user owns the connection.
+"""
 
 import logging
 import os
@@ -19,6 +24,102 @@ logger = logging.getLogger(__name__)
 
 NANGO_SECRET_KEY = os.getenv("NANGO_SECRET_KEY")
 NANGO_API_URL = "https://api.nango.dev"
+
+
+async def validate_connection_ownership(
+    connection_id: str,
+    user_id: str,
+    provider: str,
+) -> bool:
+    """
+    SECURITY: Validate that a user owns a specific connection.
+    
+    This prevents User A from accessing User B's credentials by using
+    User B's connection_id.
+    
+    Args:
+        connection_id: The connection ID to validate
+        user_id: The user claiming ownership
+        provider: The provider config key
+        
+    Returns:
+        True if user owns the connection, False otherwise
+    """
+    if not NANGO_SECRET_KEY:
+        logger.error("NANGO_SECRET_KEY not configured")
+        return False
+    
+    if not user_id:
+        logger.error("🔒 [Security] user_id is required for connection validation")
+        return False
+        
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                f"{NANGO_API_URL}/connection/{connection_id}",
+                params={"provider_config_key": provider},
+                headers={"Authorization": f"Bearer {NANGO_SECRET_KEY}"},
+            )
+            
+            if response.status_code == 404:
+                logger.warning(f"🔒 [Security] Connection {connection_id} not found")
+                return False
+                
+            response.raise_for_status()
+            data = response.json()
+            
+            # Check if the end_user.id matches the requesting user
+            connection_owner = data.get("end_user", {}).get("id")
+            
+            if connection_owner != user_id:
+                logger.error(
+                    f"🔒 [Security] ACCESS DENIED: User {user_id} attempted to access "
+                    f"connection {connection_id} owned by {connection_owner}"
+                )
+                return False
+            
+            logger.info(f"🔒 [Security] Validated: User {user_id} owns connection {connection_id}")
+            return True
+            
+    except Exception as e:
+        logger.exception(f"🔒 [Security] Error validating connection ownership: {e}")
+        return False
+
+
+async def get_user_connections(user_id: str) -> list[dict[str, Any]]:
+    """
+    Get all connections for a specific user.
+    
+    Args:
+        user_id: The Clerk user ID
+        
+    Returns:
+        List of connections owned by this user
+    """
+    if not NANGO_SECRET_KEY or not user_id:
+        return []
+        
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                f"{NANGO_API_URL}/connections",
+                headers={"Authorization": f"Bearer {NANGO_SECRET_KEY}"},
+            )
+            response.raise_for_status()
+            all_connections = response.json().get("connections", [])
+            
+            # Filter to only this user's connections
+            user_connections = [
+                conn for conn in all_connections
+                if conn.get("end_user", {}).get("id") == user_id
+            ]
+            
+            logger.info(f"📋 Found {len(user_connections)} connections for user {user_id}")
+            return user_connections
+            
+    except Exception as e:
+        logger.exception(f"Error fetching user connections: {e}")
+        return []
 
 
 async def get_connection_credentials(
@@ -44,12 +145,23 @@ async def get_connection_credentials(
         logger.error("NANGO_SECRET_KEY not configured")
         return None
 
+    # SECURITY: Require user_id for all credential lookups
+    if not user_id:
+        logger.error("🔒 [Security] user_id is REQUIRED for credential lookup - denying access")
+        return None
+    
     try:
         # Use longer timeout for Nango API calls (30 seconds)
         async with httpx.AsyncClient(timeout=30.0) as client:
-            # If connection_id is provided, use it directly (for agent isolation)
+            # If connection_id is provided, VALIDATE OWNERSHIP first
             if connection_id:
-                logger.info(f"Fetching credentials for connection_id={connection_id}, provider={provider}")
+                logger.info(f"🔒 Fetching credentials for connection_id={connection_id}, provider={provider}, user={user_id}")
+                
+                # SECURITY: Validate user owns this connection before returning credentials
+                if not await validate_connection_ownership(connection_id, user_id, provider):
+                    logger.error(f"🔒 [Security] DENIED: User {user_id} cannot access connection {connection_id}")
+                    return None
+                
                 cred_response = await client.get(
                     f"{NANGO_API_URL}/connection/{connection_id}",
                     params={"provider_config_key": provider},
@@ -63,6 +175,7 @@ async def get_connection_credentials(
                 cred_response.raise_for_status()
                 data = cred_response.json()
 
+                logger.info(f"✅ [Security] Credentials retrieved for user {user_id}, connection {connection_id}")
                 return {
                     "access_token": data.get("credentials", {}).get("access_token"),
                     "refresh_token": data.get("credentials", {}).get("refresh_token"),
@@ -70,6 +183,8 @@ async def get_connection_credentials(
                     "raw_credentials": data.get("credentials", {}),
                     "connection_config": data.get("connection_config", {}),
                     "metadata": data.get("metadata", {}),
+                    "connection_id": connection_id,  # Include for audit trail
+                    "user_id": user_id,  # Include for audit trail
                 }
 
             # Backward compatible: search for connection by user_id and provider

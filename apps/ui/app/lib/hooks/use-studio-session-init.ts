@@ -154,7 +154,7 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
           }
         } else {
           // No sessions exist - create new one (backend generates session_id)
-          const newSession = await createNewSession(userId, "New Notebook");
+          const newSession = await createNewSession(userId, "New Chat");
           const newSessionId = newSession.session_id;
           dispatch(setCurrentSessionId(newSessionId));
           dispatch(setActiveSessionId(newSessionId));
@@ -165,7 +165,7 @@ export const useStudioSessionInit = (userId: string | null, isLoaded: boolean, i
         console.error("Failed to initialize session:", error);
         // Fallback: create new session (backend generates session_id)
         try {
-          const newSession = await createNewSession(userId || "anonymous", "New Notebook");
+          const newSession = await createNewSession(userId || "anonymous", "New Chat");
           const newSessionId = newSession.session_id;
           dispatch(setCurrentSessionId(newSessionId));
           dispatch(setActiveSessionId(newSessionId));

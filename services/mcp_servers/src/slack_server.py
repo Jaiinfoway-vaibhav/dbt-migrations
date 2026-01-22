@@ -151,6 +151,11 @@ class SlackMCPServer(BaseMCPServer):
 
     async def handle_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Route tool calls to appropriate handlers."""
+        # Extract _connection_id from _meta for user isolation
+        _connection_id = None
+        if "_meta" in arguments:
+            _connection_id = arguments.pop("_meta", {}).get("connection_id")
+        
         handlers = {
             "list_channels": self._list_channels,
             "get_channel_history": self._get_channel_history,
@@ -163,13 +168,20 @@ class SlackMCPServer(BaseMCPServer):
 
         handler = handlers.get(tool_name)
         if handler:
-            return await handler(**arguments)
+            # Inject _connection_id for user isolation
+            return await handler(**arguments, _connection_id=_connection_id)
         return {"error": f"Unknown tool: {tool_name}"}
 
-    async def _get_token(self, user_id: str) -> str | None:
-        """Get Slack access token for user."""
-        credentials = await get_connection_credentials("slack", user_id)
+    async def _get_token(self, user_id: str, connection_id: str | None = None) -> str | None:
+        """
+        Get Slack access token for user.
+        
+        SECURITY: When connection_id is provided, it ensures user isolation by
+        fetching credentials for that specific connection only.
+        """
+        credentials = await get_connection_credentials("slack", user_id, connection_id=connection_id)
         if not credentials:
+            logger.warning(f"🔒 [Security] No Slack credentials found for user {user_id}, connection {connection_id}")
             return None
         return credentials.get("access_token")
 
@@ -197,13 +209,14 @@ class SlackMCPServer(BaseMCPServer):
             return response.json()
 
     async def _list_channels(
-        self, user_id: str, exclude_archived: bool = True, limit: int = 100
+        self, user_id: str, exclude_archived: bool = True, limit: int = 100,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """List Slack channels."""
+        """List Slack channels with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Slack connection found for user"}
+                return {"error": "No Slack connection found for user. Please connect your Slack account."}
 
             result = await self._slack_api(
                 token, "GET", "conversations.list",
@@ -231,13 +244,14 @@ class SlackMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _get_channel_history(
-        self, user_id: str, channel: str, limit: int = 20
+        self, user_id: str, channel: str, limit: int = 20,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Get channel message history."""
+        """Get channel message history with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Slack connection found for user"}
+                return {"error": "No Slack connection found for user. Please connect your Slack account."}
 
             # Extract channel ID in case agent passed full description
             channel_id = extract_slack_channel_id(channel)
@@ -267,13 +281,14 @@ class SlackMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _send_message(
-        self, user_id: str, channel: str, text: str, thread_ts: str | None = None
+        self, user_id: str, channel: str, text: str, thread_ts: str | None = None,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Send a message to a channel."""
+        """Send a message to a channel with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Slack connection found for user"}
+                return {"error": "No Slack connection found for user. Please connect your Slack account."}
 
             # Extract channel ID in case agent passed full description
             channel_id = extract_slack_channel_id(channel)
@@ -298,13 +313,14 @@ class SlackMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _search_messages(
-        self, user_id: str, query: str, count: int = 20
+        self, user_id: str, query: str, count: int = 20,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Search for messages."""
+        """Search for messages with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Slack connection found for user"}
+                return {"error": "No Slack connection found for user. Please connect your Slack account."}
 
             result = await self._slack_api(
                 token, "GET", "search.messages",
@@ -331,12 +347,14 @@ class SlackMCPServer(BaseMCPServer):
             logger.exception(f"Error searching messages: {e}")
             return {"error": str(e)}
 
-    async def _get_user_info(self, user_id: str, slack_user_id: str) -> dict[str, Any]:
-        """Get user information."""
+    async def _get_user_info(
+        self, user_id: str, slack_user_id: str, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """Get user information with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Slack connection found for user"}
+                return {"error": "No Slack connection found for user. Please connect your Slack account."}
 
             # Extract user ID in case agent passed full description
             extracted_user_id = extract_slack_user_id(slack_user_id)
@@ -364,12 +382,14 @@ class SlackMCPServer(BaseMCPServer):
             logger.exception(f"Error getting user info: {e}")
             return {"error": str(e)}
 
-    async def _list_users(self, user_id: str, limit: int = 100) -> dict[str, Any]:
-        """List workspace users."""
+    async def _list_users(
+        self, user_id: str, limit: int = 100, _connection_id: str | None = None
+    ) -> dict[str, Any]:
+        """List workspace users with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Slack connection found for user"}
+                return {"error": "No Slack connection found for user. Please connect your Slack account."}
 
             result = await self._slack_api(
                 token, "GET", "users.list",
@@ -398,13 +418,14 @@ class SlackMCPServer(BaseMCPServer):
             return {"error": str(e)}
 
     async def _invite_user_to_channel(
-        self, user_id: str, channel: str, slack_user_id: str
+        self, user_id: str, channel: str, slack_user_id: str,
+        _connection_id: str | None = None,
     ) -> dict[str, Any]:
-        """Invite a user to a Slack channel."""
+        """Invite a user to a Slack channel with user isolation."""
         try:
-            token = await self._get_token(user_id)
+            token = await self._get_token(user_id, connection_id=_connection_id)
             if not token:
-                return {"error": "No Slack connection found for user"}
+                return {"error": "No Slack connection found for user. Please connect your Slack account."}
 
             # Extract IDs in case agent passed full descriptions
             channel_id = extract_slack_channel_id(channel)

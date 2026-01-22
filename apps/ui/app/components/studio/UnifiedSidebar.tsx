@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StudioActions, StudioAction } from "./StudioActions";
 import { ActionPanel } from "./ActionPanel";
+import { ChunkingStrategy } from "@/lib/api/rag";
 
 interface UnifiedSidebarProps {
   isCollapsed: boolean;
@@ -37,6 +38,17 @@ interface UnifiedSidebarProps {
   // Action selection
   selectedAction?: StudioAction;
   onActionSelect?: (action: StudioAction) => void;
+  // Navigation callback - called when user navigates back to main grid
+  onBackToMain?: () => void;
+  // RAG settings props
+  ragChunkingStrategy?: ChunkingStrategy;
+  ragUseHybridSearch?: boolean;
+  ragUseReranking?: boolean;
+  onRagChunkingStrategyChange?: (strategy: ChunkingStrategy) => void;
+  onRagHybridSearchChange?: (enabled: boolean) => void;
+  onRagRerankingChange?: (enabled: boolean) => void;
+  activeSessionId?: string;
+  activeDocumentId?: string | null;
   // AI context integration
   onOpenInChat?: (feature: import("@/lib/ai-features/types").AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
   className?: string;
@@ -70,7 +82,16 @@ export function UnifiedSidebar({
   onAgentDelete,
   selectedAction: controlledSelectedAction,
   onActionSelect: controlledOnActionSelect,
+  ragChunkingStrategy,
+  ragUseHybridSearch,
+  ragUseReranking,
+  onRagChunkingStrategyChange,
+  onRagHybridSearchChange,
+  onRagRerankingChange,
+  activeSessionId,
+  activeDocumentId,
   onOpenInChat,
+  onBackToMain,
   className = "",
 }: UnifiedSidebarProps) {
   // Track whether we're showing the action grid or a specific action panel
@@ -79,6 +100,25 @@ export function UnifiedSidebar({
   // Use controlled state if provided, otherwise use internal state
   const [internalSelectedAction, setInternalSelectedAction] = useState<StudioAction | null>(null);
   const selectedAction = controlledSelectedAction ?? internalSelectedAction;
+
+  // Get human-readable action title
+  const getActionTitle = (action: StudioAction | null): string => {
+    const titles: Record<StudioAction, string> = {
+      "document-history": "Documents",
+      "upload-source": "Upload Source",
+      "create-agent": "Create Agent",
+      "my-agents": "My Agents",
+      "rag-settings": "RAG Settings",
+      "ai-day-planner": "AI Day Planner",
+      "ai-meeting-assistant": "AI Meeting Assistant",
+      "ai-calendar-brain": "AI Calendar Brain",
+      "ai-email-concierge": "AI Email Concierge",
+      "ai-task-commander": "AI Task Commander",
+      "ai-knowledge-navigator": "AI Knowledge Navigator",
+      "intelligence": "Intelligence",
+    };
+    return action ? titles[action] || "Actions" : "Actions";
+  };
 
   const setSelectedAction = (action: StudioAction) => {
     console.log("[UnifiedSidebar] Action selected:", action);
@@ -104,6 +144,10 @@ export function UnifiedSidebar({
   const handleBackToGrid = () => {
     console.log("[UnifiedSidebar] Navigating back to action grid");
     setShowActionGrid(true);
+    // Reset the internal action state
+    setInternalSelectedAction(null);
+    // Notify parent to reset action state
+    onBackToMain?.();
   };
 
   if (isCollapsed) {
@@ -123,19 +167,24 @@ export function UnifiedSidebar({
     <div className={`h-full w-full bg-white rounded-2xl shadow-sm border border-gray-200 flex flex-col overflow-hidden ${className}`}>
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 shrink-0">
-        <div className="flex items-center gap-2">
-          {!showActionGrid && (
-            <button
-              onClick={handleBackToGrid}
-              className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors"
-              title="Back to actions"
-            >
-              <ChevronLeft className="text-gray-600" size={20} />
-            </button>
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          {!showActionGrid ? (
+            <>
+              <button
+                onClick={handleBackToGrid}
+                className="flex items-center gap-1 px-2 py-1.5 text-sm font-medium text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
+                title="Back to all actions"
+              >
+                <ChevronLeft size={18} />
+                <span className="hidden sm:inline">Back</span>
+              </button>
+              <div className="h-5 w-px bg-gray-200 mx-1" />
+              <h2 className="text-base font-semibold text-gray-900 truncate">{getActionTitle(selectedAction)}</h2>
+            </>
+          ) : (
+            <h2 className="text-lg font-bold text-gray-900">Actions</h2>
           )}
-          <h2 className="text-lg font-bold text-gray-900">Actions</h2>
         </div>
-        
       </div>
 
       {/* Content Area */}
@@ -176,6 +225,14 @@ export function UnifiedSidebar({
                 onAgentSelect={onAgentSelect}
                 onAgentEdit={onAgentEdit}
                 onAgentDelete={onAgentDelete}
+                ragChunkingStrategy={ragChunkingStrategy}
+                ragUseHybridSearch={ragUseHybridSearch}
+                ragUseReranking={ragUseReranking}
+                onRagChunkingStrategyChange={onRagChunkingStrategyChange}
+                onRagHybridSearchChange={onRagHybridSearchChange}
+                onRagRerankingChange={onRagRerankingChange}
+                activeSessionId={activeSessionId}
+                activeDocumentId={activeDocumentId}
                 onOpenInChat={onOpenInChat}
               />
             )}

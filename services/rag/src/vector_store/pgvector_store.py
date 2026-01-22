@@ -47,6 +47,15 @@ def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
         try:
             from sentence_transformers import SentenceTransformer
             import os
+            import torch
+
+            # Log GPU availability
+            if torch.cuda.is_available():
+                gpu_name = torch.cuda.get_device_name(0)
+                logger.info(f"🚀 GPU detected: {gpu_name} - Will use CUDA acceleration")
+            else:
+                logger.warning("⚠️ No GPU detected - Running on CPU (10-50x slower)")
+                logger.warning("   To enable GPU: pip install torch --index-url https://download.pytorch.org/whl/cu118")
 
             # Set cache directory to avoid re-downloading
             cache_dir = os.getenv("TRANSFORMERS_CACHE", os.path.expanduser("~/.cache/huggingface"))
@@ -56,12 +65,12 @@ def get_embedding_model(model_name: str = "all-MiniLM-L6-v2"):
             # Use local_files_only if model is already cached to avoid HuggingFace timeouts
             try:
                 _sentence_transformer = SentenceTransformer(model_name, cache_folder=cache_dir)
-                logger.info(f"Loaded embedding model from cache: {model_name}")
+                logger.info(f"✅ Loaded embedding model: {model_name} on device: {_sentence_transformer.device}")
             except Exception as e:
                 # If not in cache, download with increased timeout
                 logger.info(f"Model not in cache, downloading (this may take a while): {e}")
                 _sentence_transformer = SentenceTransformer(model_name, cache_folder=cache_dir)
-                logger.info(f"Downloaded and loaded embedding model: {model_name}")
+                logger.info(f"✅ Downloaded and loaded embedding model: {model_name}")
         except ImportError:
             logger.warning("SentenceTransformer not available, trying FlagEmbedding fallback...")
             try:

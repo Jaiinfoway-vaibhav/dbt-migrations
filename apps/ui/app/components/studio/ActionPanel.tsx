@@ -9,6 +9,8 @@ import { ActionableMyDay } from "../intelligence/ActionableMyDay";
 import AgentBuilderExplorer from "./AgentBuilderExplorer";
 import AgentListPanel from "./AgentListPanel";
 import DocumentHistoryPanel from "./DocumentHistoryPanel";
+import { RAGSettings, RAGMetricsDisplay } from "./RAGSettings";
+import { ChunkingStrategy } from "@/lib/api/rag";
 import { motion } from "framer-motion";
 import {
   Calendar,
@@ -30,7 +32,10 @@ import {
   MessageSquare,
   XCircle,
   Eye,
+  Settings2,
+  Plug,
 } from "lucide-react";
+import MCPConnectionManager from "./MCPConnectionManager";
 import { useAIOrchestrator } from "@/lib/ai-features/useAIOrchestrator";
 import type { AIFeatureType } from "@/lib/ai-features/types";
 import { useUser } from '@clerk/nextjs';
@@ -63,6 +68,14 @@ interface ActionPanelProps {
   onAgentSelect?: (agentId: string) => void;
   onAgentEdit?: (agentId: string) => void;
   onAgentDelete?: (agentId: string) => void;
+  // RAG settings props
+  ragChunkingStrategy?: ChunkingStrategy;
+  ragUseHybridSearch?: boolean;
+  ragUseReranking?: boolean;
+  onRagChunkingStrategyChange?: (strategy: ChunkingStrategy) => void;
+  onRagHybridSearchChange?: (enabled: boolean) => void;
+  onRagRerankingChange?: (enabled: boolean) => void;
+  activeSessionId?: string;
   // AI context integration
   onOpenInChat?: (feature: AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
   className?: string;
@@ -515,6 +528,14 @@ export function ActionPanel({
   onDeleteSource,
   onClearAll,
   onClearKnowledgeBase,
+  ragChunkingStrategy = "semantic",
+  ragUseHybridSearch = true,
+  ragUseReranking = true,
+  onRagChunkingStrategyChange,
+  onRagHybridSearchChange,
+  onRagRerankingChange,
+  activeSessionId,
+  activeDocumentId,
   onOpenInChat,
   className = "",
 }: ActionPanelProps) {
@@ -534,6 +555,29 @@ export function ActionPanel({
             // activeDocumentId={activeDocumentId}
             // onDocumentSelect={onDocumentSelect}
           />
+        );
+
+      case "rag-settings":
+        return (
+          <div className="space-y-4 h-full bg-gradient-to-b from-indigo-50/50 to-white p-4 rounded-lg">
+            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
+              <Settings2 className="w-5 h-5 text-indigo-600" />
+              <h3 className="text-base font-bold text-gray-900">RAG Settings</h3>
+            </div>
+            <p className="text-sm text-gray-600">
+              Configure how documents are processed, how search works, and evaluate quality.
+            </p>
+            <RAGSettings
+              chunkingStrategy={ragChunkingStrategy}
+              useHybridSearch={ragUseHybridSearch}
+              useReranking={ragUseReranking}
+              onChunkingStrategyChange={onRagChunkingStrategyChange || (() => {})}
+              onHybridSearchChange={onRagHybridSearchChange || (() => {})}
+              onRerankingChange={onRagRerankingChange || (() => {})}
+              sessionId={activeSessionId}
+              documentId={activeDocumentId || undefined}
+            />
+          </div>
         );
 
       case "upload-source":
@@ -688,6 +732,27 @@ export function ActionPanel({
               <p className="text-sm">No agents created yet</p>
               <p className="text-xs mt-1">Create your first agent to get started</p>
             </div>
+          </div>
+        );
+
+      case "integrations":
+        return (
+          <div className="space-y-3 h-full bg-gradient-to-b from-emerald-50/50 to-white p-4 rounded-lg overflow-auto">
+            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
+              <Plug className="w-5 h-5 text-emerald-600" />
+              <h3 className="text-base font-bold text-gray-900">Integrations</h3>
+            </div>
+            <p className="text-sm text-gray-600">
+              Connect MCP servers, OAuth services, and drag tools into your agents.
+            </p>
+            <MCPConnectionManager
+              onToolsChange={onToolsChange}
+              selectedTools={selectedTools?.map(t => ({
+                name: t.name || t.id,
+                description: t.description || "",
+                server: t.server || "custom",
+              }))}
+            />
           </div>
         );
 
