@@ -309,7 +309,6 @@ class MCPRegistry:
                 "tools": [
                     {"name": "list_messages", "description": "List Zoho Mail messages from inbox or folder"},
                     {"name": "get_message", "description": "Get a specific Zoho Mail message by ID"},
-                    {"name": "send_email", "description": "Send an email via Zoho Mail"},
                     {"name": "search_emails", "description": "Search emails in Zoho Mail"},
                     {"name": "get_folders", "description": "Get all Zoho Mail folders"},
                     {"name": "get_account_info", "description": "Get Zoho Mail account information"},

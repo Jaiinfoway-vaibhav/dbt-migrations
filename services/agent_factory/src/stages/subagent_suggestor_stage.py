@@ -120,7 +120,7 @@ Respond ONLY with JSON:
 CRITICAL: Ensure tools in each subagent match the subagent's domain. For example:
 - Gmail subagent should have gmail-mcp tools (list_gmail_messages, send_email from gmail-mcp)
 - GitHub subagent should have github-mcp tools (list_repo, get_repo, create_issue from github-mcp)
-- Zoho subagent should have zoho-mail-mcp tools (list_zoho_messages, send_email from zoho-mail-mcp)
+- Zoho subagent should have zoho-mail-mcp tools (list_messages, get_message, search_emails, get_folders, get_account_info from zoho-mail-mcp)
 
 If no sub-agents are needed, return {{"suggested_subagents": []}}
 """

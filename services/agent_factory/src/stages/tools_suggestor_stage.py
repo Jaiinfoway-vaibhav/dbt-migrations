@@ -16,6 +16,53 @@ from ..tool_dependency_resolver import (
 logger = logging.getLogger(__name__)
 
 
+def detect_mcp_domains_from_description(description: str, operations: List[str]) -> List[str]:
+    """
+    Detect which MCP servers are needed based on agent description and operations.
+    Returns list of MCP server names that should have ALL their tools included.
+    """
+    text = f"{description} {' '.join(operations)}".lower()
+    
+    detected_mcps = []
+    
+    # MCP domain detection patterns
+    mcp_patterns = {
+        "zoom-mcp": ["zoom", "meeting", "video call", "video conference", "webinar", "zoom meeting"],
+        "gmail-mcp": ["gmail", "google mail", "email conflict", "email calendar"],
+        "slack-mcp": ["slack", "slack message", "slack notification", "notify via slack", "slack channel"],
+        "github-mcp": ["github", "repository", "repo", "pull request", "pr", "issue", "commit", "code review"],
+        "clickup-mcp": ["clickup", "task management", "workspace", "task list"],
+        "jira-mcp": ["jira", "sprint", "jira issue", "jira ticket", "agile"],
+        "notion-mcp": ["notion", "notion page", "notion database", "wiki"],
+        "google-calendar-mcp": ["google calendar", "calendar event", "schedule meeting", "calendar availability"],
+        "outlook-calendar-mcp": ["outlook calendar", "outlook event", "microsoft calendar"],
+        "teams-mcp": ["microsoft teams", "teams message", "teams channel"],
+        "drive-mcp": ["google drive", "drive file", "drive folder"],
+        "zoho-mail-mcp": ["zoho mail", "zoho email"],
+        "salesforce-mcp": ["salesforce", "crm lead", "opportunity", "sales pipeline"],
+        "hubspot-mcp": ["hubspot", "hubspot crm", "marketing automation"],
+        "zendesk-mcp": ["zendesk", "support ticket", "customer support"],
+        "trello-mcp": ["trello", "trello board", "trello card"],
+        "asana-mcp": ["asana", "asana task", "asana project"],
+        "airtable-mcp": ["airtable", "airtable base", "airtable record"],
+        "confluence-mcp": ["confluence", "confluence page", "wiki page"],
+        "calendly-mcp": ["calendly", "scheduling link", "booking"],
+        "docusign-mcp": ["docusign", "e-signature", "digital signature", "sign document"],
+        "twilio-mcp": ["twilio", "sms", "whatsapp", "text message"],
+        "stripe-mcp": ["stripe", "payment", "subscription", "invoice"],
+        "shopify-mcp": ["shopify", "e-commerce", "product catalog", "orders"],
+    }
+    
+    for mcp_server, patterns in mcp_patterns.items():
+        for pattern in patterns:
+            if pattern in text:
+                if mcp_server not in detected_mcps:
+                    detected_mcps.append(mcp_server)
+                break
+    
+    return detected_mcps
+
+
 def build_tools_suggestion_prompt(
     planning_output: Dict[str, Any],
     available_tools: List[Dict[str, Any]],
@@ -39,6 +86,24 @@ def build_tools_suggestion_prompt(
             tools_by_type["filesystem"].append(tool)
         else:
             tools_by_type["custom"].append(tool)
+    
+    # Detect MCPs from agent description and operations
+    agent_description = planning_output.get('agent_description', '')
+    operations = planning_output.get('primary_operations', [])
+    detected_mcps = detect_mcp_domains_from_description(agent_description, operations)
+    
+    # Build list of tools that MUST be included (all tools from detected MCPs)
+    mandatory_tools = []
+    if detected_mcps:
+        for mcp_server in detected_mcps:
+            if mcp_server in tools_by_server:
+                for tool in tools_by_server[mcp_server]:
+                    mandatory_tools.append({
+                        "name": tool.get("name"),
+                        "server": mcp_server,
+                        "type": "mcp",
+                        "description": tool.get("description", "")
+                    })
 
     # Format tools with detailed information including schemas
     def format_tool(tool: Dict[str, Any]) -> str:
@@ -160,7 +225,7 @@ Previous Conversation Context:
     examples = []
     if domain == "email" or any("email" in op.lower() for op in operations):
         examples.append("  - Operation: 'list emails' → Tool: list_gmail_messages (server: gmail-mcp) OR list_zoho_messages (server: zoho-mail-mcp)")
-        examples.append("  - Operation: 'send email' → Tool: send_email (server: gmail-mcp or zoho-mail-mcp)")
+        examples.append("  - Operation: 'send email' → Tool: send_email (server: gmail-mcp)")
         examples.append("  - CRITICAL: Gmail operations need gmail-mcp tools, Zoho operations need zoho-mail-mcp tools")
     if domain == "github" or any("repo" in op.lower() or "github" in op.lower() for op in operations):
         examples.append("  - Operation: 'list repositories' → Tool: list_repo (server: github-mcp)")
@@ -177,23 +242,53 @@ Previous Conversation Context:
     
     examples_text = "\n".join(examples) if examples else "  - Match each operation to the most appropriate tool based on tool description and parameters"
 
+    # Build mandatory tools section if MCPs were detected
+    mandatory_tools_section = ""
+    if detected_mcps and mandatory_tools:
+        mandatory_tools_list = "\n".join([
+            f"  - {t['name']} (server: {t['server']}): {t['description'][:100]}..."
+            for t in mandatory_tools
+        ])
+        mandatory_tools_section = f"""
+**MANDATORY TOOLS - MUST INCLUDE ALL OF THESE:**
+The following MCP servers were detected from the agent description: {', '.join(detected_mcps)}
+
+When an MCP domain is identified, you MUST include ALL available tools from that MCP server.
+This ensures the agent has complete capabilities for the identified domains.
+
+Mandatory tools to include:
+{mandatory_tools_list}
+
+"""
+
     prompt = f"""Based on the planning output and conversation context, suggest tools that match the required operations.
 
 Planning Output:
 - Domain: {planning_output.get('domain')}
 - Operations: {planning_output.get('primary_operations')}
 - Workflow: {planning_output.get('workflow_steps')}
+- Agent Description: {planning_output.get('agent_description', 'N/A')}
 
-{conversation_context}Available Tools:
+{mandatory_tools_section}{conversation_context}Available Tools:
 {tools_list}
 
 CRITICAL RULES:
 1. ONLY suggest tools from the available list above
-2. Match tools to SPECIFIC operations from the planning output (not just domain keywords)
-3. For MCP tools, include the EXACT server name as shown (e.g., "gmail-mcp", "github-mcp", "zoho-mail-mcp", "clickup-mcp")
-4. CRITICAL: Match tools to the CORRECT server. Gmail operations need gmail-mcp tools, NOT zoho-mail-mcp tools. GitHub operations need github-mcp tools. ClickUp operations need clickup-mcp tools.
-5. Review tool parameters to ensure the tool can perform the required operation
-6. Provide clear justification linking each tool to a specific operation
+2. **DOMAIN AUTO-INCLUSION**: When an MCP domain is detected (e.g., Zoom, Gmail, Slack, GitHub), AUTOMATICALLY include ALL available tools from that MCP server. Do NOT ask the user what they want - include the complete toolset.
+3. Match tools to SPECIFIC operations from the planning output (not just domain keywords)
+4. For MCP tools, include the EXACT server name as shown (e.g., "gmail-mcp", "github-mcp", "zoho-mail-mcp", "clickup-mcp")
+5. CRITICAL: Match tools to the CORRECT server. Gmail operations need gmail-mcp tools, NOT zoho-mail-mcp tools. GitHub operations need github-mcp tools. ClickUp operations need clickup-mcp tools.
+6. Review tool parameters to ensure the tool can perform the required operation
+7. Provide clear justification linking each tool to a specific operation
+
+**IMPORTANT - Full MCP Integration Rule:**
+When the agent description mentions a service like "Meeting Scheduler: Checks Zoom availability, scans Gmail for conflicts, books slots, and notifies via Slack":
+- Detect: zoom-mcp, gmail-mcp, slack-mcp
+- Action: Include ALL tools from zoom-mcp (list_meetings, get_meeting, create_meeting, etc.)
+- Action: Include ALL tools from gmail-mcp (list_messages, get_message, search_emails, etc.)
+- Action: Include ALL tools from slack-mcp (send_message, list_channels, etc.)
+
+This ensures the agent has comprehensive capabilities without needing to ask the user which specific features they need.
 
 Operation-to-Tool Matching Examples:
 {examples_text}

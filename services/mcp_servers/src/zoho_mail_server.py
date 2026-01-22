@@ -157,22 +157,6 @@ TOOLS = [
         },
     },
     {
-        "name": "send_email",
-        "description": "Send an email via Zoho Mail. REQUIRED: 'to_address' (recipient email address), 'subject' (email subject line), 'content' (email body in plain text or HTML). OPTIONAL: 'cc_address', 'bcc_address' (comma-separated email addresses). Note: 'user_id' is automatically provided by the system.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
-                "to_address": {"type": "string", "description": "REQUIRED: Recipient email address"},
-                "subject": {"type": "string", "description": "REQUIRED: Email subject line"},
-                "content": {"type": "string", "description": "REQUIRED: Email body content (plain text or HTML)"},
-                "cc_address": {"type": "string", "description": "OPTIONAL: CC recipients (comma-separated email addresses)"},
-                "bcc_address": {"type": "string", "description": "OPTIONAL: BCC recipients (comma-separated email addresses)"},
-            },
-            "required": ["user_id", "to_address", "subject", "content"],
-        },
-    },
-    {
         "name": "get_folders",
         "description": "Get all Zoho Mail folders. Returns folder 'id' field which is REQUIRED for operations like list_messages (to specify a folder other than inbox) or get_message (which requires a folder_id). Use this tool to discover folder IDs needed for folder-specific operations. Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
@@ -566,53 +550,6 @@ async def search_emails(
         return {"error": str(e)}
 
 
-async def send_email(
-    user_id: str,
-    to_address: str,
-    subject: str,
-    content: str,
-    cc_address: str | None = None,
-    bcc_address: str | None = None,
-) -> dict[str, Any]:
-    """Send an email via Zoho Mail."""
-    connection_id, error = await get_connection_id(user_id)
-    if error:
-        return {"error": error}
-
-    try:
-        account_id = await get_account_id(user_id, connection_id)
-        if not account_id:
-            return {"error": "Could not get Zoho Mail account ID"}
-
-        payload = {
-            "toAddress": to_address,
-            "subject": subject,
-            "content": content,
-        }
-        if cc_address:
-            payload["ccAddress"] = cc_address
-        if bcc_address:
-            payload["bccAddress"] = bcc_address
-
-        data = await proxy_request(
-            provider="zoho-mail",
-            connection_id=connection_id,
-            method="POST",
-            endpoint=f"api/accounts/{account_id}/messages",
-            json_data=payload,
-        )
-        
-        if not data:
-            return {"error": "Failed to send email via Zoho Mail API"}
-
-        return {
-            "success": True,
-            "messageId": data.get("data", {}).get("messageId"),
-        }
-
-    except Exception as e:
-        logger.exception("Error sending Zoho Mail")
-        return {"error": str(e)}
 
 
 async def get_folders(user_id: str) -> dict[str, Any]:
@@ -692,7 +629,6 @@ TOOL_HANDLERS = {
     "list_messages": list_messages,
     "get_message": get_message,
     "search_emails": search_emails,
-    "send_email": send_email,
     "get_folders": get_folders,
     "get_account_info": get_account_info,
 }
