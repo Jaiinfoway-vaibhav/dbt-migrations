@@ -43,7 +43,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # Test user ID
-TEST_USER_ID = os.getenv("TEST_USER_ID", "user_37HwvNM0NAkza0T2RzJcPmX2Roy")
+TEST_USER_ID = os.getenv("TEST_USER_ID", "user_389l3qKHLWu2QyUByhIu3OjiB75")
 
 # These will be discovered automatically
 MEETING_ID = None
