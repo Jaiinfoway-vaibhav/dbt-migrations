@@ -1058,9 +1058,13 @@ async def suggest_tools(
         for sub_agent in sub_agents:
             sub_agent_name = sub_agent.get("name", "unnamed")
             sub_agent_tools = sub_agent.get("tools", [])
+            sub_agent_desc = sub_agent.get("description", "").lower()
+            sub_agent_domain = sub_agent.get("domain", "").lower()
             
             # Convert sub-agent tools to SuggestedTool format
             subagent_suggested_tools = []
+            tool_server_mismatches = []
+            
             for tool_name in sub_agent_tools:
                 if not isinstance(tool_name, str):
                     continue
@@ -1072,7 +1076,33 @@ async def suggest_tools(
                 )
                 
                 if matching_tool:
-                    server = matching_tool.get("server")
+                    server = matching_tool.get("server", "")
+                    
+                    # Validate tool-server alignment with subagent domain
+                    if server:
+                        server_lower = server.lower()
+                        # Check for mismatches
+                        is_mismatch = False
+                        mismatch_reason = ""
+                        
+                        # Gmail domain checks
+                        if ("gmail" in sub_agent_desc or "gmail" in sub_agent_domain) and "gmail" not in server_lower and "zoho" in server_lower:
+                            is_mismatch = True
+                            mismatch_reason = f"Gmail subagent has Zoho tool ({tool_name} from {server})"
+                        elif ("zoho" in sub_agent_desc or "zoho" in sub_agent_domain) and "zoho" not in server_lower and "gmail" in server_lower:
+                            is_mismatch = True
+                            mismatch_reason = f"Zoho subagent has Gmail tool ({tool_name} from {server})"
+                        elif ("github" in sub_agent_desc or "github" in sub_agent_domain) and "github" not in server_lower:
+                            is_mismatch = True
+                            mismatch_reason = f"GitHub subagent has non-GitHub tool ({tool_name} from {server})"
+                        
+                        if is_mismatch:
+                            tool_server_mismatches.append({
+                                "tool": tool_name,
+                                "server": server,
+                                "reason": mismatch_reason
+                            })
+                            logger.warning(f"⚠️ [ToolValidation] {mismatch_reason} in subagent '{sub_agent_name}'")
                     
                     # Check OAuth requirements for MCP tools
                     requires_oauth = False
@@ -1097,6 +1127,14 @@ async def suggest_tools(
                         connected=not server or False,  # System tools are connected, MCP tools need OAuth check
                         justification=f"Tool for {sub_agent_name}",
                     ))
+            
+            # Log validation results
+            if tool_server_mismatches:
+                logger.warning(f"⚠️ [ToolValidation] Subagent '{sub_agent_name}' has {len(tool_server_mismatches)} tool-server mismatches:")
+                for mismatch in tool_server_mismatches:
+                    logger.warning(f"   - {mismatch['reason']}")
+            else:
+                logger.info(f"✅ [ToolValidation] Subagent '{sub_agent_name}' has all tools correctly matched to servers")
             
             if subagent_suggested_tools:  # Only add sub-agent if it has valid tools
                 suggested_subagents.append(SuggestedSubagent(

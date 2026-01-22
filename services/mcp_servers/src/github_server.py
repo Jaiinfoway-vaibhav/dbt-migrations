@@ -53,7 +53,7 @@ class GitHubMCPServer(BaseMCPServer):
         return [
             create_tool_schema(
                 name="list_repos",
-                description="List repositories for the authenticated user",
+                description="List repositories for the authenticated user. Use this tool to discover repository 'owner' and 'repo' information needed for other operations like get_repo, list_pull_requests, or get_pull_request. Returns repository 'full_name' (format: 'owner/repo'), 'name', and 'owner' information which can be extracted to provide 'owner' and 'repo' parameters required by other tools.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "type": {"type": "string", "enum": ["all", "owner", "public", "private", "member"], "default": "all"},
@@ -64,7 +64,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="list_issues",
-                description="List issues for a repository",
+                description="List issues for a repository. REQUIRED: 'owner' and 'repo' (obtain from list_repos tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -76,7 +76,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="create_issue",
-                description="Create a new issue in a repository",
+                description="Create a new issue in a repository. REQUIRED: 'owner' and 'repo' (obtain from list_repos tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -90,7 +90,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="list_pull_requests",
-                description="List pull requests for a repository",
+                description="List pull requests for a repository. Returns pull request 'number' field which is required for operations like get_pull_request. REQUIRED: 'owner' and 'repo' (obtain from list_repos tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -112,7 +112,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_repo",
-                description="Get repository details",
+                description="Get repository details for a specific repository. REQUIRED: 'owner' and 'repo' (obtain from list_repos tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -140,7 +140,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_pull_request",
-                description="Get full details of a pull request including files changed, diff, reviews, and comments",
+                description="Get full details of a pull request including files changed, diff, reviews, and comments. REQUIRED: 'owner', 'repo' (obtain from list_repos tool), and 'pull_number' (obtain from list_pull_requests tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -151,7 +151,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_pr_files",
-                description="Get list of files changed in a pull request",
+                description="Get list of files changed in a pull request. REQUIRED: 'owner', 'repo' (obtain from list_repos tool), and 'pull_number' (obtain from list_pull_requests tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -162,7 +162,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_pr_diff",
-                description="Get the diff/patch for a pull request",
+                description="Get the diff/patch for a pull request. REQUIRED: 'owner', 'repo' (obtain from list_repos tool), and 'pull_number' (obtain from list_pull_requests tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -173,7 +173,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="comment_on_pr",
-                description="Post a review comment on a pull request",
+                description="Post a review comment on a pull request. REQUIRED: 'owner', 'repo' (obtain from list_repos tool), and 'pull_number' (obtain from list_pull_requests tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -187,7 +187,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="review_pr",
-                description="Submit a PR review (approve, request changes, or comment)",
+                description="Submit a PR review (approve, request changes, or comment). REQUIRED: 'owner', 'repo' (obtain from list_repos tool), and 'pull_number' (obtain from list_pull_requests tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -200,7 +200,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_pr_reviews",
-                description="Get all reviews for a pull request",
+                description="Get all reviews for a pull request. REQUIRED: 'owner', 'repo' (obtain from list_repos tool), and 'pull_number' (obtain from list_pull_requests tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -211,7 +211,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_commits",
-                description="Get commit history for a repository with optional date filtering",
+                description="Get commit history for a repository with optional date filtering. REQUIRED: 'owner' and 'repo' (obtain from list_repos tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},
@@ -225,7 +225,7 @@ class GitHubMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="add_collaborator",
-                description="Add a collaborator to a repository",
+                description="Add a collaborator to a repository. REQUIRED: 'owner' and 'repo' (obtain from list_repos tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "owner": {"type": "string", "description": "Repository owner"},

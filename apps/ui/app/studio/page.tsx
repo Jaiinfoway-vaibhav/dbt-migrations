@@ -1180,9 +1180,8 @@ function KnowledgePageContent({
                                     onAgentCreated={(agentId) => {
                                         alert(`Agent created: ${agentId}`);
                                         console.log("Agent created:", agentId);
-                                        // Keep in create-agent mode so user can configure knowledge base
-                                        // User can manually switch to agents mode when done
-                                        // setSidebarMode("agents");
+                                        // Redirect to sources panel after successful agent creation
+                                        dispatch(setSidebarMode("sources"));
                                     }}
                                     onAgentSelect={handleAgentSelect}
                                     selectedTools={selectedTools}
@@ -1694,7 +1693,7 @@ function KnowledgePageContent({
                                 console.log("Agent created:", agentId);
                                 // Keep in create-agent mode so user can configure knowledge base
                                 // User can manually switch to agents mode when done
-                                // setSidebarMode("agents");
+                                dispatch(setSidebarMode("sources"));
                             }}
                             selectedAgentId={selectedAgentId}
                             onAgentSelect={handleAgentSelect}

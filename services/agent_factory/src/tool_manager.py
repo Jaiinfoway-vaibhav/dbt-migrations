@@ -69,7 +69,8 @@ class ToolManager:
                 "gmail-mcp", 
                 "zoho-mail-mcp",
                 "slack-mcp",
-                "zoom-mcp"
+                "zoom-mcp",
+                "clickup-mcp"
             }
             
             # Add type field to MCP tools and ensure server field is present

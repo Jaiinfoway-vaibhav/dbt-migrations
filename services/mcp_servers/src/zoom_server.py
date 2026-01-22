@@ -27,7 +27,7 @@ class ZoomMCPServer(BaseMCPServer):
         return [
             create_tool_schema(
                 name="list_meetings",
-                description="List scheduled and upcoming meetings. Supports date range filtering for conflict checking. Use from_date and to_date parameters (YYYY-MM-DD format) to filter meetings within a specific date range. Both from_date and to_date must be provided together if using date filtering. REQUIRED: 'user_id'. OPTIONAL: 'type' (scheduled/live/upcoming, default: scheduled), 'from_date' (start date for filtering), 'to_date' (end date for filtering), 'page_size' (default: 30, max: 300).",
+                description="List scheduled and upcoming meetings. Returns meeting 'id' and 'uuid' fields which are REQUIRED for operations like get_meeting, get_recording, get_meeting_attendance, get_meeting_transcript, or add_meeting_participants. Supports date range filtering for conflict checking. Use from_date and to_date parameters (YYYY-MM-DD format) to filter meetings within a specific date range. Both from_date and to_date must be provided together if using date filtering. REQUIRED: 'user_id'. OPTIONAL: 'type' (scheduled/live/upcoming, default: scheduled), 'from_date' (start date for filtering), 'to_date' (end date for filtering), 'page_size' (default: 30, max: 300).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "type": {"type": "string", "enum": ["scheduled", "live", "upcoming"], "description": "Meeting type filter: 'scheduled' for future scheduled meetings, 'live' for currently ongoing meetings, 'upcoming' for meetings starting soon. Default: scheduled", "default": "scheduled"},
@@ -48,7 +48,7 @@ class ZoomMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="create_meeting",
-                description="Create a new Zoom meeting. Returns meeting ID, topic, start time, join URL, and password. REQUIRED: 'user_id', 'topic'. OPTIONAL: 'type' (1=instant, 2=scheduled, 3=recurring no fixed time, 8=recurring fixed time, default: 2), 'start_time' (ISO 8601 format like '2026-01-21T10:00:00Z' for scheduled meetings), 'duration' (minutes), 'timezone' (e.g., 'America/New_York', 'Asia/Calcutta'), 'agenda' (meeting description).",
+                description="Create a new Zoom meeting. Returns meeting 'id' field which is REQUIRED for operations like get_meeting, get_recording, get_meeting_attendance, get_meeting_transcript, or add_meeting_participants. Also returns topic, start time, join URL, and password. REQUIRED: 'user_id', 'topic'. OPTIONAL: 'type' (1=instant, 2=scheduled, 3=recurring no fixed time, 8=recurring fixed time, default: 2), 'start_time' (ISO 8601 format like '2026-01-21T10:00:00Z' for scheduled meetings), 'duration' (minutes), 'timezone' (e.g., 'America/New_York', 'Asia/Calcutta'), 'agenda' (meeting description).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "topic": {"type": "string", "description": "REQUIRED: Meeting topic/subject"},
@@ -62,7 +62,7 @@ class ZoomMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="list_recordings",
-                description="List cloud recordings for the authenticated user. IMPORTANT: Date range between from_date and to_date must not exceed 1 month (30 calendar days inclusive). The difference between dates should be maximum 27 days (which equals 28 calendar days inclusive) to ensure we stay well within the 30-day limit. If you need recordings for a longer period, make multiple calls with 1-month date ranges. REQUIRED: 'user_id'. OPTIONAL: 'from_date' (YYYY-MM-DD format, start date), 'to_date' (YYYY-MM-DD format, end date). If dates are not provided, returns recent recordings. Note: Requires Pro or higher Zoom plan with Cloud Recording enabled.",
+                description="List cloud recordings for the authenticated user. Returns 'meeting_id' field which is REQUIRED for operations like get_recording. IMPORTANT: Date range between from_date and to_date must not exceed 1 month (30 calendar days inclusive). The difference between dates should be maximum 27 days (which equals 28 calendar days inclusive) to ensure we stay well within the 30-day limit. If you need recordings for a longer period, make multiple calls with 1-month date ranges. REQUIRED: 'user_id'. OPTIONAL: 'from_date' (YYYY-MM-DD format, start date), 'to_date' (YYYY-MM-DD format, end date). If dates are not provided, returns recent recordings. Note: Requires Pro or higher Zoom plan with Cloud Recording enabled.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "from_date": {"type": "string", "description": "Start date in YYYY-MM-DD format. Date range difference (to_date - from_date) must be maximum 27 days (28 calendar days inclusive) to stay within Zoom's 30 calendar day limit."},
@@ -89,7 +89,7 @@ class ZoomMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="list_past_meetings",
-                description="List past/previous meetings that have already occurred. Returns meeting ID, topic, start time, duration, and participant count. Use this to get meeting IDs for getting recordings or attendance data. REQUIRED: 'user_id'. OPTIONAL: 'from_date' (YYYY-MM-DD format), 'to_date' (YYYY-MM-DD format), 'page_size' (default: 30, max: 300).",
+                description="List past/previous meetings that have already occurred. Returns meeting 'id' and 'uuid' fields which are REQUIRED for operations like get_meeting, get_recording, get_meeting_attendance, or get_meeting_transcript. Also returns topic, start time, duration, and participant count. REQUIRED: 'user_id'. OPTIONAL: 'from_date' (YYYY-MM-DD format), 'to_date' (YYYY-MM-DD format), 'page_size' (default: 30, max: 300).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "from_date": {"type": "string", "description": "Start date in YYYY-MM-DD format for filtering past meetings"},
@@ -109,7 +109,7 @@ class ZoomMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_meeting_transcript",
-                description="Get meeting transcript if available. Transcripts are only available for meetings that were recorded to the cloud with audio transcription enabled. Returns transcript text and optionally participant-labeled transcripts. REQUIRED: 'user_id', 'meeting_id'. OPTIONAL: 'include_participant_labels' (default: false) to get transcripts labeled by speaker.",
+                description="Get meeting transcript if available. Transcripts are only available for meetings that were recorded to the cloud with audio transcription enabled. Returns transcript text and optionally participant-labeled transcripts. REQUIRED: 'user_id', 'meeting_id' (obtain from list_meetings, list_past_meetings, or create_meeting tool). OPTIONAL: 'include_participant_labels' (default: false) to get transcripts labeled by speaker.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "meeting_id": {"type": "string", "description": "Meeting ID"},

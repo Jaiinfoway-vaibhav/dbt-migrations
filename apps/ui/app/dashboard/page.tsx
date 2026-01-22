@@ -7,15 +7,12 @@ import { ActivityTimeline } from '@/components/dashboard/ActivityTimeline';
 import { SourceBreakdown } from '@/components/dashboard/SourceBreakdown';
 import { TaskBoard } from '@/components/dashboard/TaskBoard';
 import { PeopleHeatmap } from '@/components/dashboard/PeopleHeatmap';
-import { IntelligentMyDay } from '@/components/intelligence/IntelligentMyDay';
-import { ActivityDashboard } from '@/components/intelligence/ActivityDashboard';
 import { ActionableMyDay } from '@/components/intelligence/ActionableMyDay';
 import {
   LayoutDashboard,
   Bot,
   Workflow,
   FileText,
-  MessageSquare,
   BookOpen,
   BarChart3,
   Brain,
@@ -24,8 +21,6 @@ import {
   Settings,
   Calendar,
   Sparkles,
-  ChevronLeft,
-  ChevronRight,
 } from "lucide-react";
 
 export default function DashboardPage() {
@@ -34,7 +29,6 @@ export default function DashboardPage() {
   const [activeNav, setActiveNav] = useState("dashboard");
   const [timeRange, setTimeRange] = useState<'7' | '30'>('7');
   const [showMobileSidebar, setShowMobileSidebar] = useState(false);
-  const [showMyDay, setShowMyDay] = useState(false);
   const [activeView, setActiveView] = useState<'analytics' | 'myday'>('analytics');
 
   // Get user email for API calls
@@ -229,7 +223,6 @@ function Sidebar({
     { id: "agents", label: "Agents", icon: Bot },
     { id: "workflows", label: "Workflows", icon: Workflow },
     { id: "audio", label: "Audio Processing", icon: FileText },
-    { id: "chat", label: "Chat", icon: MessageSquare },
     { id: "studio", label: "Studio", icon: BookOpen },
     { id: "analytics", label: "Analytics", icon: BarChart3 },
   ];

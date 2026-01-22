@@ -55,8 +55,8 @@ const SubagentConfigurationModal: FC<SubagentConfigurationModalProps> = ({
       newErrors.name = "Name must be at least 3 characters";
     } else if (name.trim().length > 50) {
       newErrors.name = "Name must be at most 50 characters";
-    } else if (!/^[a-zA-Z0-9_-]+$/.test(name.trim())) {
-      newErrors.name = "Name can only contain letters, numbers, hyphens, and underscores";
+    } else if (!/^[a-zA-Z0-9_\s-]+$/.test(name.trim())) {
+      newErrors.name = "Name can only contain letters, numbers, spaces, hyphens, and underscores";
     } else {
       // Check uniqueness (exclude current subagent if editing)
       const otherSubagents = isEditing
@@ -76,7 +76,8 @@ const SubagentConfigurationModal: FC<SubagentConfigurationModalProps> = ({
       newErrors.systemPrompt = "System prompt must be at most 2000 characters";
     }
 
-    // Tools validation
+    // Tools validation - only check if tools array is empty
+    // Don't check for duplicates - tools can exist in both regular tools and subagents
     if (selectedTools.length === 0) {
       newErrors.tools = "At least one tool is required";
     }
@@ -91,7 +92,15 @@ const SubagentConfigurationModal: FC<SubagentConfigurationModalProps> = ({
   };
 
   const handleSave = () => {
+    console.log("[SubagentModal] Attempting to save:", {
+      name,
+      systemPrompt: systemPrompt.length,
+      selectedToolsCount: selectedTools.length,
+      selectedTools: selectedTools.map(t => `${t.server}:${t.toolName}`),
+    });
+
     if (!validate()) {
+      console.log("[SubagentModal] Validation failed:", errors);
       return;
     }
 
@@ -102,7 +111,7 @@ const SubagentConfigurationModal: FC<SubagentConfigurationModalProps> = ({
       system_prompt: systemPrompt.trim(),
       tools: selectedTools,
     };
-
+    console.log("[SubagentModal] Saving subagent:", subagentData);
     onSave(subagentData);
     onClose();
   };
@@ -226,6 +235,11 @@ const SubagentConfigurationModal: FC<SubagentConfigurationModalProps> = ({
             <SubagentToolSelector
               selectedTools={selectedTools}
               onToolsChange={(tools) => {
+                console.log("[SubagentModal] Tools changed:", {
+                  previousCount: selectedTools.length,
+                  newCount: tools.length,
+                  tools: tools.map(t => `${t.server}:${t.toolName}`),
+                });
                 setSelectedTools(tools);
                 if (errors.tools) setErrors({ ...errors, tools: "" });
               }}

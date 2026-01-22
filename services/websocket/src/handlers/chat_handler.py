@@ -6,11 +6,17 @@ import sys
 import httpx
 import os
 import time
+import json
+import re
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from uuid import uuid4, UUID
 from pathlib import Path
 from dotenv import load_dotenv
+
+from pydantic import BaseModel, Field
+from langchain_core.messages import SystemMessage, HumanMessage
+from langchain_core.language_models import BaseChatModel
 
 from ..models.messages import ChatMessage, ChatResponse
 from ..models.db import SessionLocal, Conversation, Message
@@ -52,6 +58,29 @@ else:
 # This ensures the same agent instance handles the full lifecycle (invoke → interrupt → approval → resume)
 _agent_cache: dict = {}
 _agent_cache_lock = asyncio.Lock()
+
+# Pydantic models for LLM-based citation extraction
+class CitationInfo(BaseModel):
+    """Information about a single citation."""
+    tool: Optional[str] = Field(None, description="Tool name used")
+    subagent: Optional[str] = Field(None, description="Subagent name if applicable")
+    purpose: str = Field(..., description="Purpose/justification for using this tool/subagent")
+    arguments: Dict[str, Any] = Field(default_factory=dict, description="Tool/subagent arguments")
+    type: str = Field(..., description="Type: 'tool_call', 'subagent_call', 'reasoning', or 'knowledge_source'")
+    result_summary: Optional[str] = Field(None, description="Summary of tool/subagent result")
+    sources: Optional[List[Dict[str, Any]]] = Field(None, description="Knowledge sources if applicable")
+    sql: Optional[str] = Field(None, description="SQL query if applicable")
+    confidence: str = Field(..., description="Confidence level: 'high', 'medium', or 'low'")
+    evidence: str = Field(..., description="Evidence from messages supporting this citation")
+
+class CitationExtraction(BaseModel):
+    """Complete citation extraction result."""
+    citations: List[CitationInfo] = Field(..., description="List of extracted citations")
+    reasoning_steps: List[str] = Field(default_factory=list, description="Agent reasoning steps found")
+    knowledge_sources: List[Dict[str, Any]] = Field(default_factory=list, description="Knowledge sources discovered")
+
+# Cached LLM instance for citation extraction
+_citation_llm: Optional[BaseChatModel] = None
 
 
 async def _get_or_create_agent(agent_id: str, user_id: str, agent_config: dict = None) -> Optional[dict]:
@@ -649,6 +678,71 @@ def _infer_justification_from_tool_call(
     return ". ".join(justification_parts) + "."
 
 
+def _create_citation_llm() -> BaseChatModel:
+    """
+    Create LLM instance for citation extraction.
+    Uses the same pattern as tool dependency resolver.
+    """
+    global _citation_llm
+    
+    if _citation_llm is not None:
+        return _citation_llm
+    
+    try:
+        from langchain_openai import ChatOpenAI
+        from langchain_anthropic import ChatAnthropic
+        
+        # Get LLM settings from environment or defaults
+        provider = os.getenv("LLM_PROVIDER", "openrouter")
+        api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
+        model_name = os.getenv("LLM_MODEL", "anthropic/claude-sonnet-4")
+        base_url = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+        
+        if not api_key:
+            # Try to get from llm_factory as fallback
+            try:
+                from services.agents.src.llm_factory import create_llm_settings
+                llm_settings = create_llm_settings()
+                provider = llm_settings.get("provider", "openrouter")
+                api_key = llm_settings.get("api_key", "")
+                model_name = llm_settings.get("model", "anthropic/claude-sonnet-4")
+                base_url = llm_settings.get("base_url", "https://openrouter.ai/api/v1")
+            except Exception as e:
+                logger.warning(f"[CitationExtraction] Failed to load LLM settings from llm_factory: {e}")
+        
+        if not api_key:
+            raise ValueError("No API key found. Please set OPENROUTER_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY")
+        
+        # Create LLM based on provider
+        if provider == "openai":
+            _citation_llm = ChatOpenAI(
+                model=model_name,
+                api_key=api_key,
+                temperature=0.3,
+            )
+        elif provider == "anthropic":
+            _citation_llm = ChatAnthropic(
+                model=model_name,
+                api_key=api_key,
+                temperature=0.3,
+            )
+        else:  # openrouter or default
+            _citation_llm = ChatOpenAI(
+                model=model_name,
+                api_key=api_key,
+                base_url=base_url,
+                temperature=0.3,
+            )
+        
+        logger.info(f"[CitationExtraction] Created LLM instance: {provider}/{model_name}")
+        return _citation_llm
+        
+    except ImportError as e:
+        raise ImportError(
+            f"Failed to import LLM library. Make sure langchain-openai or langchain-anthropic is installed. {e}"
+        )
+
+
 def _enrich_citation(
     citation: dict,
     agent_config: dict,
@@ -755,6 +849,287 @@ def _calculate_citation_metrics(
         metrics["avg_justification_length"] = total_length / len(justifications)
     
     return metrics
+
+
+async def _extract_citations_with_llm(
+    agent_result_dict: dict,
+    agent_id: str,
+    agent_config: Optional[dict] = None
+) -> List[dict]:
+    """
+    Extract citations from agent response using LLM with structured output.
+    
+    This function uses an LLM to intelligently parse agent messages and extract
+    citations, tool calls, reasoning steps, and knowledge sources.
+    
+    Args:
+        agent_result_dict: The result dictionary from deep_agent.ainvoke()
+        agent_id: Agent ID for logging purposes
+        agent_config: Optional agent configuration for context
+    
+    Returns:
+        List of citation dictionaries matching the citation schema
+    """
+    try:
+        # Create LLM instance
+        llm = _create_citation_llm()
+        
+        # Extract messages from agent result
+        if not isinstance(agent_result_dict, dict):
+            logger.warning(f"[CitationExtraction] Agent result is not a dict, type: {type(agent_result_dict)}")
+            return []
+        
+        messages = agent_result_dict.get("messages", [])
+        if not messages:
+            logger.warning(f"[CitationExtraction] No messages found in agent result")
+            return []
+        
+        logger.info(f"[CitationExtraction] Analyzing {len(messages)} messages for citations")
+        
+        # Format messages for LLM analysis
+        formatted_messages = []
+        for i, msg in enumerate(messages):
+            msg_dict = {}
+            
+            # Handle both dict and LangChain message objects
+            if isinstance(msg, dict):
+                msg_dict = {
+                    "role": msg.get("role", "unknown"),
+                    "content": msg.get("content", "") or "",
+                    "tool_calls": msg.get("tool_calls", []),
+                    "name": msg.get("name", None),
+                }
+            else:
+                # Handle LangChain message objects
+                try:
+                    msg_type = getattr(msg, "type", None) or (getattr(msg, "__class__", {}).__name__ if hasattr(msg, "__class__") else "unknown")
+                    
+                    # Determine role from message type
+                    if "Human" in str(msg_type) or "human" in str(msg_type).lower():
+                        msg_role = "user"
+                    elif "AI" in str(msg_type) or "ai" in str(msg_type).lower() or "Assistant" in str(msg_type):
+                        msg_role = "assistant"
+                    elif "Tool" in str(msg_type) or "tool" in str(msg_type).lower():
+                        msg_role = "tool"
+                    else:
+                        msg_role = "unknown"
+                    
+                    msg_dict = {
+                        "role": msg_role,
+                        "content": getattr(msg, "content", "") or "",
+                        "tool_calls": getattr(msg, "tool_calls", []) or [],
+                        "name": getattr(msg, "name", None),
+                    }
+                except Exception as e:
+                    logger.warning(f"[CitationExtraction] Error processing message {i}: {e}")
+                    continue
+            
+            # Only include relevant messages (skip empty content and no tool calls)
+            if msg_dict.get("content") or msg_dict.get("tool_calls"):
+                formatted_messages.append(msg_dict)
+        
+        if not formatted_messages:
+            logger.warning(f"[CitationExtraction] No formatted messages to analyze")
+            return []
+        
+        # Create prompt for LLM with detailed tool call information
+        messages_text_parts = []
+        for i, msg in enumerate(formatted_messages):
+            msg_text = f"Message {i+1} ({msg.get('role', 'unknown')}):\n"
+            msg_text += f"Content: {msg.get('content', '')[:1000]}\n"
+            
+            tool_calls = msg.get('tool_calls', [])
+            if tool_calls:
+                msg_text += f"Tool Calls ({len(tool_calls)}):\n"
+                for j, tc in enumerate(tool_calls):
+                    if isinstance(tc, dict):
+                        tool_name = tc.get('name', 'unknown')
+                        tool_args = tc.get('args', {}) or tc.get('arguments', {})
+                        tool_id = tc.get('id', '')
+                    else:
+                        tool_name = getattr(tc, 'name', 'unknown')
+                        tool_args = getattr(tc, 'args', {}) or getattr(tc, 'arguments', {})
+                        tool_id = getattr(tc, 'id', '')
+                    
+                    msg_text += f"  - Tool {j+1}: {tool_name}\n"
+                    msg_text += f"    Arguments: {json.dumps(tool_args, default=str)[:200]}\n"
+                    if tool_id:
+                        msg_text += f"    ID: {tool_id}\n"
+            
+            if msg.get('name'):
+                msg_text += f"Tool Name: {msg.get('name')}\n"
+            
+            messages_text_parts.append(msg_text)
+        
+        messages_text = "\n\n".join(messages_text_parts)
+        
+        prompt = f"""Analyze these agent execution messages and extract all citations, tool calls, reasoning steps, and knowledge sources.
+
+Agent Messages:
+{messages_text}
+
+Extract:
+1. **Tool Calls**: Every tool that was called, its purpose, arguments, and results
+2. **Subagent Calls**: Any subagent invocations with their purposes
+3. **Reasoning Steps**: Agent's reasoning/thinking process - CONSOLIDATE into a few key reasoning points, not every single step
+4. **Knowledge Sources**: Sources from knowledge_search, query_knowledge_base, or similar tools
+
+IMPORTANT GUIDELINES:
+- For reasoning_steps: Consolidate similar reasoning into fewer, more meaningful steps. Don't create a separate step for every minor thought.
+- Only extract reasoning that adds value - skip obvious or redundant reasoning steps
+- Group related reasoning together when possible
+- Focus on the main decision-making process, not every intermediate thought
+
+For each citation, provide:
+- Tool/subagent name
+- Clear purpose/justification (infer from context if not explicit)
+- Arguments used
+- Result summary (if available)
+- Confidence level (high/medium/low) based on evidence quality
+- Evidence from messages supporting this citation
+
+CRITICAL: You MUST respond with valid JSON only, matching this exact structure:
+{{
+    "citations": [
+        {{
+            "tool": "tool_name_here",
+            "subagent": null,
+            "purpose": "clear purpose for using this tool",
+            "arguments": {{"key": "value"}},
+            "type": "tool_call",
+            "result_summary": "summary of result",
+            "sources": [{{"id": "...", "title": "..."}}],
+            "sql": null,
+            "confidence": "high|medium|low",
+            "evidence": "quote from messages"
+        }}
+    ],
+    "reasoning_steps": ["consolidated reasoning step 1", "consolidated reasoning step 2"],
+    "knowledge_sources": [{{"id": "...", "title": "..."}}]
+}}
+
+Respond with JSON only, no markdown, no explanations."""
+
+        llm_messages = [
+            SystemMessage(content="You are an expert at analyzing agent execution messages and extracting citations. You MUST respond with valid JSON only, no markdown formatting."),
+            HumanMessage(content=prompt)
+        ]
+        
+        # Use structured output
+        try:
+            structured_llm = llm.with_structured_output(CitationExtraction)
+            result = await structured_llm.ainvoke(llm_messages)
+            
+            logger.info(f"[CitationExtraction] LLM extracted {len(result.citations)} citations")
+            
+            # Convert Pydantic models to dict format matching existing citation schema
+            citations = []
+            for citation_info in result.citations:
+                citation_dict = {
+                    "tool": citation_info.tool,
+                    "purpose": citation_info.purpose,
+                    "arguments": citation_info.arguments,
+                    "type": citation_info.type,
+                    "source": "llm_extraction",
+                }
+                
+                # Add optional fields
+                if citation_info.subagent:
+                    citation_dict["subagent"] = citation_info.subagent
+                if citation_info.result_summary:
+                    citation_dict["result_summary"] = citation_info.result_summary
+                if citation_info.sources:
+                    citation_dict["sources"] = citation_info.sources
+                if citation_info.sql:
+                    citation_dict["sql"] = citation_info.sql
+                
+                citations.append(citation_dict)
+            
+            # Add reasoning steps as a single consolidated citation if any
+            if result.reasoning_steps:
+                # Consolidate all reasoning steps into a single citation
+                consolidated_reasoning = "\n".join([f"• {step}" for step in result.reasoning_steps])
+                citations.append({
+                    "type": "reasoning",
+                    "purpose": "Agent reasoning process",
+                    "content": consolidated_reasoning,
+                    "source": "llm_extraction",
+                })
+                logger.info(f"[CitationExtraction] Consolidated {len(result.reasoning_steps)} reasoning steps into a single citation")
+            
+            logger.info(f"[CitationExtraction] Successfully extracted {len(citations)} citations using LLM")
+            return citations
+            
+        except Exception as structured_error:
+            # Fallback: Get raw response and parse JSON manually
+            logger.warning(
+                "[CitationExtraction] Structured output failed, trying manual JSON parsing: %s",
+                structured_error
+            )
+            raw_response = await llm.ainvoke(llm_messages)
+            response_content = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
+            
+            # Try to extract JSON from markdown code blocks or plain text
+            json_match = re.search(r'\{[\s\S]*\}', response_content)
+            if json_match:
+                json_str = json_match.group()
+                try:
+                    parsed_data = json.loads(json_str)
+                    result = CitationExtraction(**parsed_data)
+                    
+                    # Convert to dict format
+                    citations = []
+                    for citation_info in result.citations:
+                        citation_dict = {
+                            "tool": citation_info.tool,
+                            "purpose": citation_info.purpose,
+                            "arguments": citation_info.arguments,
+                            "type": citation_info.type,
+                            "source": "llm_extraction",
+                        }
+                        if citation_info.subagent:
+                            citation_dict["subagent"] = citation_info.subagent
+                        if citation_info.result_summary:
+                            citation_dict["result_summary"] = citation_info.result_summary
+                        if citation_info.sources:
+                            citation_dict["sources"] = citation_info.sources
+                        if citation_info.sql:
+                            citation_dict["sql"] = citation_info.sql
+                        citations.append(citation_dict)
+                    
+                    # Add reasoning steps as a single consolidated citation if any
+                    if result.reasoning_steps:
+                        # Consolidate all reasoning steps into a single citation
+                        consolidated_reasoning = "\n".join([f"• {step}" for step in result.reasoning_steps])
+                        citations.append({
+                            "type": "reasoning",
+                            "purpose": "Agent reasoning process",
+                            "content": consolidated_reasoning,
+                            "source": "llm_extraction",
+                        })
+                        logger.info(f"[CitationExtraction] Consolidated {len(result.reasoning_steps)} reasoning steps into a single citation (fallback path)")
+                    
+                    logger.info(f"[CitationExtraction] Successfully parsed JSON from LLM response")
+                    return citations
+                except (json.JSONDecodeError, ValueError) as parse_error:
+                    logger.error(
+                        "[CitationExtraction] Failed to parse extracted JSON: %s. JSON string: %s",
+                        parse_error,
+                        json_str[:500]
+                    )
+            else:
+                logger.error(
+                    "[CitationExtraction] Could not extract JSON from LLM response. Response: %s",
+                    response_content[:1000]
+                )
+            
+            # If all else fails, return empty list
+            logger.warning("[CitationExtraction] LLM extraction failed, returning empty citations")
+            return []
+            
+    except Exception as e:
+        logger.error(f"[CitationExtraction] Error in LLM-based extraction: {e}", exc_info=True)
+        return []
 
 
 def _extract_justifications_from_deep_agents(
@@ -2266,195 +2641,55 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                     
                                     logger.info(f"📋 [Citations] Built {len(citations)} citations from deep agents justifications")
                                 else:
-                                    logger.info(f"📋 [Citations] No justifications found in deep agents response, falling back to manual extraction")
+                                    logger.info(f"📋 [Citations] No justifications found in deep agents response, using LLM-based extraction...")
                                     
-                                    # Fallback to manual extraction
-                                    # Extract tool call history and reasoning from agent execution
-                                    tool_calls_history = []
-                                    knowledge_sources = []
-                                    reasoning_steps = []
-                                    
-                                    if isinstance(agent_result_dict, dict):
-                                        messages = agent_result_dict.get("messages", [])
+                                    # Use LLM-based extraction as fallback
+                                    try:
+                                        llm_citations = await _extract_citations_with_llm(
+                                            agent_result_dict,
+                                            agent_id,
+                                            agent_config
+                                        )
                                         
-                                        logger.info(f"📋 Citations: Processing {len(messages)} messages for citation extraction")
-                                    
-                                    # Process all messages to extract tool calls, results, and reasoning
-                                    for i, msg in enumerate(messages):
-                                        # Handle both dict and LangChain message objects
-                                        msg_role = "unknown"
-                                        msg_content = ""
-                                        tool_calls = []
-                                        tool_name = None
-                                        
-                                        if isinstance(msg, dict):
-                                            msg_role = msg.get("role", "")
-                                            msg_content = msg.get("content", "") or ""
-                                            tool_calls = msg.get("tool_calls", [])
-                                            # For tool messages, extract tool name
-                                            if msg_role == "tool":
-                                                tool_name = msg.get("name", None)
+                                        if llm_citations:
+                                            logger.info(f"📋 [Citations] LLM extracted {len(llm_citations)} citations")
                                             
-                                            logger.info(f"📋 Citations: Message {i} - role: {msg_role}, has content: {bool(msg_content)}, keys: {list(msg.keys())}")
+                                            # Enrich citations with additional context
+                                            for citation in llm_citations:
+                                                # Enrich with tool descriptions and result summaries
+                                                enriched_citation = _enrich_citation(
+                                                    citation=citation,
+                                                    agent_config=agent_config,
+                                                    tool_result=None,  # Tool results are already in citation
+                                                    user_query=message.content if hasattr(message, 'content') else None
+                                                )
+                                                citations.append(enriched_citation)
+                                            
+                                            logger.info(f"📋 [Citations] Built {len(citations)} citations from LLM extraction")
                                         else:
-                                            # Handle LangChain message objects
+                                            logger.warning(f"📋 [Citations] LLM extraction returned no citations")
+                                            
+                                            # Final fallback: Try to get sources from knowledge_search cache
                                             try:
-                                                msg_type = getattr(msg, "type", None) or (getattr(msg, "__class__", {}).__name__ if hasattr(msg, "__class__") else "unknown")
-                                                
-                                                # Determine role from message type
-                                                if "Human" in str(msg_type) or "human" in str(msg_type).lower():
-                                                    msg_role = "user"
-                                                elif "AI" in str(msg_type) or "ai" in str(msg_type).lower() or "Assistant" in str(msg_type):
-                                                    msg_role = "assistant"
-                                                elif "Tool" in str(msg_type) or "tool" in str(msg_type).lower():
-                                                    msg_role = "tool"
-                                                
-                                                # Get content from LangChain message object
-                                                msg_content = getattr(msg, "content", "") or ""
-                                                
-                                                # Get tool_calls from LangChain message object
-                                                tool_calls = getattr(msg, "tool_calls", []) or []
-                                                
-                                                # Get tool name if this is a tool message
-                                                if msg_role == "tool":
-                                                    tool_name = getattr(msg, "name", None)
-                                                
-                                                logger.info(f"📋 Citations: Message {i} (LangChain) - type: {msg_type}, role: {msg_role}, has content: {bool(msg_content)}, has {len(tool_calls)} tool_calls")
-                                            except Exception as e:
-                                                logger.warning(f"📋 Citations: Error processing LangChain message {i}: {e}")
-                                                continue
-                                        
-                                        # Extract tool calls from assistant messages
-                                        if msg_role == "assistant":
-                                            logger.info(f"📋 Citations: Assistant message {i} has {len(tool_calls)} tool_calls")
-                                            
-                                            if tool_calls:
-                                                for tool_call in tool_calls:
-                                                    # Handle both dict and LangChain tool call objects
-                                                    if isinstance(tool_call, dict):
-                                                        tool_name = tool_call.get("name", "unknown")
-                                                        tool_args = tool_call.get("args", {})
-                                                        tool_id = tool_call.get("id", "")
-                                                    else:
-                                                        # LangChain tool call object
-                                                        tool_name = getattr(tool_call, "name", "unknown")
-                                                        tool_args = getattr(tool_call, "args", {}) or {}
-                                                        tool_id = getattr(tool_call, "id", "")
-                                                    
-                                                    logger.info(f"📋 Citations: Found tool call: {tool_name} (id: {tool_id})")
-                                                    
-                                                    tool_calls_history.append({
-                                                        "tool": tool_name,
-                                                        "arguments": tool_args,
-                                                        "id": tool_id,
+                                                from services.agent_factory.src.factory import _knowledge_search_sources_cache
+                                                cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                                if cached_sources:
+                                                    logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache as final fallback")
+                                                    citations.append({
+                                                        "tool": "knowledge_search",
+                                                        "purpose": "Searched knowledge base for information",
+                                                        "sources": cached_sources,
+                                                        "source": "cache_fallback",
+                                                        "type": "tool_call",
                                                     })
-                                                    
-                                                    # If this is knowledge_search, try to get sources
-                                                    if tool_name == "knowledge_search":
-                                                        # Try to get sources from cache
-                                                        try:
-                                                            # Import factory module
-                                                            from services.agent_factory.src.factory import _knowledge_search_sources_cache
-                                                            cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
-                                                            if cached_sources:
-                                                                knowledge_sources.extend(cached_sources)
-                                                                logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache")
-                                                                # Clear cache after retrieval
-                                                                _knowledge_search_sources_cache.pop(agent_id, None)
-                                                        except Exception as e:
-                                                            logger.warning(f"Failed to get sources from cache: {e}")
+                                                    _knowledge_search_sources_cache.pop(agent_id, None)
+                                            except Exception as cache_error:
+                                                logger.debug(f"Could not get sources from cache: {cache_error}")
                                             
-                                            # Extract reasoning from assistant message content
-                                            # Look for patterns that indicate reasoning
-                                            if msg_content and len(msg_content) > 50:
-                                                # Check if this looks like reasoning/thinking
-                                                reasoning_indicators = ["because", "since", "based on", "according to", "from", "using", "I found", "I searched", "I used"]
-                                                if any(indicator in msg_content.lower() for indicator in reasoning_indicators):
-                                                    reasoning_steps.append({
-                                                        "step": msg_content[:500],  # First 500 chars
-                                                        "type": "reasoning"
-                                                    })
-                                                    logger.info(f"📋 Citations: Found reasoning step in message {i}")
-                                        
-                                        # Extract tool results
-                                        elif msg_role == "tool":
-                                            if not tool_name:
-                                                tool_name = "unknown"
-                                            
-                                            tool_result = msg_content
-                                            
-                                            logger.info(f"📋 Citations: Found tool result from {tool_name}")
-                                            
-                                            # Try to parse tool result as JSON
-                                            try:
-                                                import json
-                                                if isinstance(tool_result, str):
-                                                    tool_result = json.loads(tool_result)
-                                            except:
-                                                pass
-                                            
-                                            # Store tool result for citation
-                                            if tool_calls_history:
-                                                # Match this result to the most recent tool call
-                                                for tc in reversed(tool_calls_history):
-                                                    if tc.get("tool") == tool_name:
-                                                        tc["result"] = tool_result
-                                                        break
-                                    
-                                    logger.info(f"📋 Citations: Extracted {len(tool_calls_history)} tool calls, {len(knowledge_sources)} knowledge sources, {len(reasoning_steps)} reasoning steps")
-                                    
-                                    # Build comprehensive citations from tool calls
-                                    if tool_calls_history:
-                                        for tc in tool_calls_history:
-                                            tool_name = tc.get("tool", "unknown")
-                                            tool_args = tc.get("arguments", {})
-                                            tool_result = tc.get("result", "")
-                                            
-                                            citation = {
-                                                "tool": tool_name,
-                                                "purpose": f"Used {tool_name} to gather information",
-                                                "arguments": tool_args,
-                                            }
-                                            
-                                            # Add specific information based on tool type
-                                            if tool_name == "knowledge_search":
-                                                query = tool_args.get("query", "")
-                                                citation["purpose"] = f"Searched knowledge base for: {query[:100]}"
-                                                if knowledge_sources:
-                                                    citation["sources"] = knowledge_sources
-                                                elif isinstance(tool_result, dict) and tool_result.get("sources"):
-                                                    citation["sources"] = tool_result.get("sources")
-                                            
-                                            elif tool_name.startswith("mcp_"):
-                                                citation["purpose"] = f"Accessed external service via {tool_name}"
-                                                if isinstance(tool_result, dict):
-                                                    citation["result_summary"] = str(tool_result)[:200]
-                                            
-                                            elif tool_name in ["execute_sql_query", "query_database"]:
-                                                sql_query = tool_args.get("query", "")
-                                                citation["purpose"] = f"Executed database query"
-                                                citation["sql"] = sql_query[:200] if sql_query else None
-                                                if isinstance(tool_result, dict) and tool_result.get("rows"):
-                                                    citation["rows_returned"] = len(tool_result.get("rows", []))
-                                            
-                                            citations.append(citation)
-                                    
-                                    # Add reasoning steps as citations
-                                    if reasoning_steps:
-                                        for reasoning in reasoning_steps:
-                                            citations.append({
-                                                "type": "reasoning",
-                                                "purpose": "Agent reasoning process",
-                                                "content": reasoning.get("step", "")[:300],
-                                            })
-                                    
-                                    # Only add agent metadata citation if we have no citations at all AND
-                                    # the user explicitly wants citations for all responses
-                                    # Otherwise, don't add generic "Agent response generated" citations
-                                    # Citations should only be shown when there's actual tool usage or reasoning
-                                    if not tool_calls_history and not reasoning_steps and not citations:
+                                    except Exception as llm_error:
+                                        logger.error(f"📋 [Citations] LLM extraction failed: {llm_error}", exc_info=True)
                                         # Don't add generic citations - only show citations when there's actual justification
-                                        logger.info(f"📋 Citations: No tool calls, reasoning, or justifications found. Skipping generic agent metadata citation.")
+                                        logger.info(f"📋 [Citations] No citations extracted. Skipping generic agent metadata citation.")
                                 
                                 logger.info(f"📋 Built {len(citations)} citations/justifications for agent response")
                             
@@ -2573,8 +2808,29 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             if enable_citations:
                                 if citations:
                                     response_metadata["citations"] = citations
-                                    response_metadata["sources"] = knowledge_sources if knowledge_sources else []
-                                    logger.info(f"📋 Including {len(citations)} citations/justifications in response")
+                                    # Extract all knowledge sources from citations
+                                    knowledge_sources = []
+                                    for citation in citations:
+                                        if citation.get("sources"):
+                                            # citation["sources"] can be a list of source dicts
+                                            sources = citation.get("sources", [])
+                                            if isinstance(sources, list):
+                                                knowledge_sources.extend(sources)
+                                            else:
+                                                knowledge_sources.append(sources)
+                                    # Remove duplicates based on source id if available
+                                    seen_ids = set()
+                                    unique_sources = []
+                                    for source in knowledge_sources:
+                                        source_id = source.get("id") if isinstance(source, dict) else None
+                                        if source_id and source_id not in seen_ids:
+                                            seen_ids.add(source_id)
+                                            unique_sources.append(source)
+                                        elif not source_id:
+                                            # If no id, include it anyway (might be duplicates but safer)
+                                            unique_sources.append(source)
+                                    response_metadata["sources"] = unique_sources
+                                    logger.info(f"📋 Including {len(citations)} citations/justifications in response with {len(unique_sources)} unique sources")
                                 else:
                                     # Fallback: try to get sources from cache if no citations built
                                     try:

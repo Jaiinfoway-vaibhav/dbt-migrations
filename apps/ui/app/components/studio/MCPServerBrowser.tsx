@@ -114,23 +114,17 @@ export default function MCPServerBrowser({
     });
   };
 
-  // Check if a tool is selected (either in selectedTools or in any subagent)
+  // Check if a tool is selected in the current context (only check selectedTools, not subagents)
+  // This allows the same tool to exist in both regular tools and subagent tools
   const isToolSelected = (toolName: string, serverName: string): boolean => {
     // Ensure selectedTools is always an array
     const currentSelectedTools = Array.isArray(selectedTools) ? selectedTools : [];
     
-    // Check in selectedTools
-    const inSelectedTools = currentSelectedTools.some(
+    // Only check in selectedTools (current context)
+    // Don't check selectedSubagents - tools can exist in both places
+    return currentSelectedTools.some(
       (st) => st.server === serverName && st.toolName === toolName
     );
-    
-    // Check in selectedSubagents
-    const currentSubagents = Array.isArray(selectedSubagents) ? selectedSubagents : [];
-    const inSubagents = currentSubagents.some((subagent) =>
-      subagent.tools.some((t) => t.server === serverName && t.toolName === toolName)
-    );
-    
-    return inSelectedTools || inSubagents;
   };
 
   const handleToolToggle = (tool: MCPTool, server: MCPServer) => {
