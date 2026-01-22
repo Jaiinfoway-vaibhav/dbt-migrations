@@ -666,7 +666,10 @@ Remember: Justifications should read like a natural explanation of your reasonin
             from .tool_manager import ToolManager
             tool_manager = ToolManager()
             available_tools = await tool_manager.get_available_tools()
-            tool_map = {t.get("name"): t for t in available_tools}
+            # Use composite key (name, server) to support tools with same name from different servers
+            # e.g., send_email from gmail-mcp vs zoho-mcp
+            tool_map = {(t.get("name"), t.get("server")): t for t in available_tools}
+            logger.info(f"🔧 [Factory] Created tool_map with {len(tool_map)} tools using composite key (name, server)")
         except Exception as e:
             logger.warning(f"Failed to load tools: {e}")
             tool_map = {}
@@ -678,8 +681,19 @@ Remember: Justifications should read like a natural explanation of your reasonin
             if isinstance(tool_config, str):
                 # If it's a string, convert to dict and determine type
                 tool_name = tool_config
-                # Check if it's in the tool_map to determine type
-                tool_info = tool_map.get(tool_name, {})
+                tool_server = None
+                
+                # Try to match by (name, server) first, then fallback to name-only for backward compatibility
+                tool_info = tool_map.get((tool_name, tool_server), {})
+                if not tool_info:
+                    # Fallback: try to find any tool with this name (for backward compatibility)
+                    matching_tools = [t for (n, s), t in tool_map.items() if n == tool_name]
+                    if matching_tools:
+                        tool_info = matching_tools[0]  # Use first match
+                        logger.info(f"   ⚠️ Matched '{tool_name}' by name-only (server not specified, found: {tool_info.get('server')})")
+                    else:
+                        logger.info(f"   ⚠️ No tool found for '{tool_name}' (tried with server=None and name-only fallback)")
+                
                 tool_type = tool_info.get("type", "custom")  # Default to custom if not found
                 normalized_tool = {
                     "name": tool_name,
@@ -687,7 +701,7 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     **tool_info  # Include any additional info from tool_map
                 }
                 normalized_tools_config.append(normalized_tool)
-                logger.info(f"   ✅ Normalized '{tool_name}' → type: {tool_type}")
+                logger.info(f"   ✅ Normalized '{tool_name}' → type: {tool_type}, server: {tool_info.get('server', 'N/A')}")
             elif isinstance(tool_config, dict):
                 # Already a dict, but ensure it has name and type
                 tool_name = tool_config.get("name", "")
@@ -695,9 +709,27 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     logger.warning(f"   ⚠️ Tool config missing 'name' field: {tool_config}")
                     continue
                 
+                # Extract server from tool_config (from DB) to match correctly
+                tool_server = tool_config.get("server")
+                
                 # Always enrich with tool_info from tool_map (includes inputSchema from MCP Gateway)
                 # This is critical because DB tools don't have inputSchema, but MCP Gateway does
-                tool_info = tool_map.get(tool_name, {})
+                # Match by (name, server) to handle tools with same name from different servers
+                tool_info = tool_map.get((tool_name, tool_server), {})
+                
+                # Fallback to name-only matching for backward compatibility if server is missing
+                if not tool_info and tool_server is None:
+                    matching_tools = [t for (n, s), t in tool_map.items() if n == tool_name]
+                    if matching_tools:
+                        tool_info = matching_tools[0]  # Use first match
+                        logger.info(f"   ⚠️ Matched '{tool_name}' by name-only (server not in config, found: {tool_info.get('server')})")
+                    else:
+                        logger.info(f"   ⚠️ No tool found for '{tool_name}' (tried with server={tool_server} and name-only fallback)")
+                elif not tool_info:
+                    # Server was specified but no match found - log warning
+                    logger.warning(f"   ⚠️ No tool found for '{tool_name}' with server '{tool_server}' (tried composite key match)")
+                else:
+                    logger.info(f"   ✅ Matched '{tool_name}' with server '{tool_server}' using composite key (name, server)")
                 
                 # Log what we're adding from tool_map
                 if tool_info:
