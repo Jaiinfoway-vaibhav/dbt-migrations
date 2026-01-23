@@ -30,22 +30,10 @@ def _lazy_import_transcription_agent():
     try:
         from services.agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
         logger.debug("Imported GeminiTranscriptionAgent from installed package")
-    except (ImportError, AttributeError):
-        try:
-            from agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
-            logger.debug("Imported GeminiTranscriptionAgent via direct import")
-        except (ImportError, AttributeError):
-            import sys
-            project_root = Path(__file__).parent.parent.parent.parent.parent
-            if str(project_root) not in sys.path:
-                sys.path.insert(0, str(project_root))
-            try:
-                from services.agents.src.agents.gemini_transcription_agent import GeminiTranscriptionAgent
-                logger.info(f"Imported GeminiTranscriptionAgent by adding project root to path: {project_root}")
-            except (ImportError, AttributeError) as e:
-                logger.error(f"Failed to import GeminiTranscriptionAgent: {e}")
-                GeminiTranscriptionAgent = None
-                _agent_import_failed = True
+    except ImportError as e:
+        logger.error(f"Failed to import GeminiTranscriptionAgent: {e}")
+        GeminiTranscriptionAgent = None
+        _agent_import_failed = True
 
 
 class TranscriptionResponse(BaseModel):

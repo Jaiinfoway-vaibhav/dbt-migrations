@@ -26,60 +26,31 @@ from ..connection_manager import manager
 
 logger = logging.getLogger(__name__)
 
-# Add intellibooks_db module to path for database access
-# __file__ = services/websocket/src/handlers/smart_handler.py
-# parent.parent.parent.parent = services/
-services_path = Path(__file__).parent.parent.parent.parent
-intellibooks_db_path = services_path / "intellibooks_db"
-if intellibooks_db_path.exists() and str(services_path) not in sys.path:
-    sys.path.insert(0, str(services_path))
-
-# Import agents with proper path resolution
-# project_root = parent of services = IntelliBooksStudio/
-project_root = services_path.parent
-if str(project_root) not in sys.path:
-    sys.path.insert(0, str(project_root))
-
-CHAT_AGENT_AVAILABLE = False
-RESEARCH_AGENT_AVAILABLE = False
-ANALYTICS_AGENT_AVAILABLE = False
-INTELLIGENCE_AGENT_AVAILABLE = False
-
-# Initialize agent classes to None to avoid NameError if imports fail
-ChatAgent = None
-ResearchAgent = None
-AnalyticsAgent = None
-IntelligenceQueryAgent = None
-
-# Try unified agents first (after consolidation: 14 agents → 4 agents)
+# Import agents directly
 try:
-    # Import backward-compatible ChatAgent wrapper (NOT UnifiedChatAgent directly)
     from services.agents.src.agents.unified_chat_agent import ChatAgent
     CHAT_AGENT_AVAILABLE = True
     logger.info("✅ Loaded ChatAgent (backward-compatible wrapper from unified module)")
-except Exception as e:
-    logger.warning(f"Unified ChatAgent wrapper not available: {e}")
-    # Fallback to legacy
-    try:
-        from services.agents.src.agents.chat_agent import ChatAgent
-        CHAT_AGENT_AVAILABLE = True
-    except Exception as e2:
-        logger.warning(f"ChatAgent not available: {e2}")
+except ImportError as e:
+    logger.error(f"CRITICAL: Failed to import ChatAgent: {e}")
+    logger.error("agents module is required. Exiting.")
+    sys.exit(1)
 
 try:
-    # Import the backward-compatible ResearchAgent wrapper (NOT UnifiedResearchAgent directly)
-    # The ResearchAgent class accepts session_id, user_id, etc. in __init__
     from services.agents.src.agents.unified_research_agent import ResearchAgent
     RESEARCH_AGENT_AVAILABLE = True
     logger.info("✅ Loaded ResearchAgent (backward-compatible wrapper from unified module)")
-except Exception as e:
-    logger.warning(f"Unified ResearchAgent wrapper not available: {e}")
-    # Fallback to legacy
-    try:
-        from services.agents.src.agents.research_agent import ResearchAgent
-        RESEARCH_AGENT_AVAILABLE = True
-    except Exception as e2:
-        logger.warning(f"ResearchAgent not available: {e2}")
+except ImportError as e:
+    logger.error(f"CRITICAL: Failed to import ResearchAgent: {e}")
+    logger.error("agents module is required. Exiting.")
+    sys.exit(1)
+
+ANALYTICS_AGENT_AVAILABLE = False
+INTELLIGENCE_AGENT_AVAILABLE = False
+
+# Initialize agent classes
+AnalyticsAgent = None
+IntelligenceQueryAgent = None
 
 # AnalyticsAgent is now part of UnifiedResearchAgent (backward-compatible wrapper)
 try:
@@ -1062,7 +1033,7 @@ async def persist_message(
     success = False
     
     try:
-        from intellibooks_db.database import get_db_pool, MessageRepository, SessionRepository
+        from services.intellibooks_db.database import get_db_pool, MessageRepository, SessionRepository
 
         pool = await get_db_pool()
         if pool:

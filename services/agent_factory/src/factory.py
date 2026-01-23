@@ -651,16 +651,6 @@ Remember: Justifications should read like a natural explanation of your reasonin
         """Build list of tool functions for Deep Agent."""
         tools = []
         
-        # Add followup generator tool for all dynamic agents
-        try:
-            from .tools.followup_generator_tool import create_followup_generator_tool
-            if agent_config:
-                followup_tool = create_followup_generator_tool(agent_config)
-                tools.append(followup_tool)
-                logger.info("✅ [Factory] Added followup_generator_tool to agent tools")
-        except Exception as e:
-            logger.warning(f"Failed to add followup generator tool: {e}")
-
         # Import MCP tools dynamically
         try:
             from .tool_manager import ToolManager

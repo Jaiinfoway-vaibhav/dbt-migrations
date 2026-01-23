@@ -10,64 +10,12 @@ from pathlib import Path
 
 from ..models.messages import ChatMessage, ChatResponse
 from ..connection_manager import manager
+from ..utils.demo_responses import get_demo_response
 
 logger = logging.getLogger(__name__)
 
 # Lazy import function for ResearchAgent to avoid dependency issues at module load time
 # Use a sentinel to track if we've already tried and failed
-_ResearchAgent_import_failed = False
-
-def _lazy_import_research_agent():
-    """Lazy import ResearchAgent - only import when needed."""
-    global ResearchAgent, _ResearchAgent_import_failed
-    
-    # If already imported successfully, return early
-    if ResearchAgent is not None:
-        return
-    
-    # If we've already tried and failed, don't try again
-    if _ResearchAgent_import_failed:
-        return
-    
-    # Try unified agents first (after consolidation: 14 agents → 4 agents)
-    # Import the backward-compatible ResearchAgent wrapper class
-    try:
-        from services.agents.src.agents.unified_research_agent import ResearchAgent
-        logger.info("✅ Imported ResearchAgent (backward-compatible wrapper) from unified module")
-        return
-    except (ImportError, AttributeError) as e:
-        logger.debug(f"Could not import unified ResearchAgent wrapper: {e}")
-    
-    # Fallback to legacy imports
-    try:
-        from services.agents.src.agents.research_agent import ResearchAgent
-        logger.debug("Imported ResearchAgent from installed package")
-    except (ImportError, AttributeError) as e:
-        try:
-            # Second try: Direct import (if running from workspace root)
-            from agents.src.agents.research_agent import ResearchAgent
-            logger.debug("Imported ResearchAgent via direct import")
-        except (ImportError, AttributeError):
-            # Third try: Add project root to path and import
-            project_root = Path(__file__).parent.parent.parent.parent.parent
-            if str(project_root) not in sys.path:
-                sys.path.insert(0, str(project_root))
-            try:
-                # Try unified first
-                from services.agents.src.agents.unified_research_agent import ResearchAgent
-                logger.info(f"✅ Imported ResearchAgent (unified) by adding project root to path")
-            except (ImportError, AttributeError):
-                try:
-                    from services.agents.src.agents.research_agent import ResearchAgent
-                    logger.info(f"Imported ResearchAgent by adding project root to path: {project_root}")
-                except (ImportError, AttributeError) as e:
-                    logger.error(f"Failed to import ResearchAgent: {e}")
-                    logger.warning("ResearchAgent not available. Using demo responses.")
-                    ResearchAgent = None
-                    _ResearchAgent_import_failed = True
-
-# Initialize as None - will be imported lazily when needed
-ResearchAgent = None
 
 
 async def process_research_message(message: ChatMessage, research_params: Optional[dict] = None, agent_id: Optional[str] = None) -> ChatResponse:
@@ -85,10 +33,7 @@ async def process_research_message(message: ChatMessage, research_params: Option
     
     try:
         # Lazy import ResearchAgent only when needed
-        _lazy_import_research_agent()
-        
-        if ResearchAgent is None:
-            return _get_demo_response(message)
+        from services.agents.src.agents.unified_research_agent import ResearchAgent
         
         # Initialize research agent with session_id for memory isolation
         research_agent = ResearchAgent(session_id=message.session_id, enable_memory=True)
@@ -188,32 +133,7 @@ async def process_research_message(message: ChatMessage, research_params: Option
     except Exception as e:
         logger.exception(f"Error processing research message: {e}")
         # Fallback to demo response on error
-        return _get_demo_response(message)
-
-
-def _get_demo_response(message: ChatMessage) -> ChatResponse:
-    """Fallback demo response if agent is not available."""
-    demo_responses = [
-        f"I understand you're asking: '{message.content[:50]}...'. This is a demo response. The research agent service integration will provide comprehensive answers using RAG and knowledge sources.",
-        "That's an interesting research question! Once the research agent service is fully integrated, I'll be able to provide detailed, source-cited answers using our knowledge base.",
-        "I'm currently running in demo mode. Research capabilities with RAG and knowledge graph integration will be available once the service integration is complete.",
-    ]
-    
-    response_index = hash(message.content) % len(demo_responses)
-    response_content = demo_responses[response_index]
-    
-    return ChatResponse(
-        type="message",
-        content=response_content,
-        role="assistant",
-        session_id=message.session_id,
-        message_id=str(uuid4()),
-        timestamp=datetime.utcnow(),
-        metadata={
-            "demo": True,
-            "original_message_length": len(message.content),
-        },
-    )
+        return get_demo_response(message, context="research")
 
 
 async def handle_research_message(

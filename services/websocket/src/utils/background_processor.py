@@ -228,19 +228,10 @@ async def run_post_processing(session_id: str, transcript: str) -> None:
         try:
             from services.agents.src.agents.summarization_agent import SummarizationAgent
             from services.agents.src.agents.keyword_agent import KeywordExtractionAgent
-        except ImportError:
-            try:
-                import sys
-                from pathlib import Path
-                project_root = Path(__file__).parent.parent.parent.parent.parent
-                if str(project_root) not in sys.path:
-                    sys.path.insert(0, str(project_root))
-                from services.agents.src.agents.summarization_agent import SummarizationAgent
-                from services.agents.src.agents.keyword_agent import KeywordExtractionAgent
-            except ImportError as e:
-                logger.error(f"Failed to import agents: {e}")
-                await save_metadata(session_id, metadata)
-                return
+        except ImportError as e:
+            logger.error(f"Failed to import agents: {e}")
+            await save_metadata(session_id, metadata)
+            return
         
         # Run summarization
         try:

@@ -3,14 +3,13 @@
 import asyncio
 import logging
 import sys
-import httpx
 import os
 import time
 import json
 import re
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from uuid import uuid4, UUID
+from uuid import uuid4
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -20,6 +19,9 @@ from langchain_core.language_models import BaseChatModel
 
 from ..models.messages import ChatMessage, ChatResponse
 from ..models.db import SessionLocal, Conversation, Message
+from ..utils.demo_responses import get_demo_response
+
+logger = logging.getLogger(__name__)
 
 # Import unified agents (after consolidation: 14 agents → 4 agents)
 # Use the backward-compatible wrapper classes, NOT the unified classes directly
@@ -27,17 +29,9 @@ try:
     from services.agents.src.agents.unified_chat_agent import ChatAgent, MCPChatAgent
     UNIFIED_AGENTS_AVAILABLE = True
 except ImportError as e:
-    # Fallback - try legacy imports
-    try:
-        from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
-        from services.agents.src.agents.chat_agent import ChatAgent
-        UNIFIED_AGENTS_AVAILABLE = False
-    except ImportError:
-        MCPChatAgent = None
-        ChatAgent = None
-        UNIFIED_AGENTS_AVAILABLE = False
-
-logger = logging.getLogger(__name__)
+    logger.error(f"CRITICAL: Failed to import ChatAgent/MCPChatAgent: {e}")
+    logger.error("agents module is required. Exiting.")
+    sys.exit(1)
 
 # Import Phoenix tracing utilities
 try:
@@ -68,12 +62,75 @@ if not AGENT_FACTORY_URL:
 else:
     logger.info(f"AGENT_FACTORY_URL loaded from environment: {AGENT_FACTORY_URL}")
 
-# Agent instance cache: {(agent_id, user_id): {"deep_agent": ..., "checkpointer": ..., "created_at": ...}}
+# Agent instance cache: {(agent_id, user_id, config_hash): {"deep_agent": ..., "checkpointer": ..., "created_at": ..., "config_hash": ...}}
+# Cache key includes config_hash to detect stale entries when agent config is updated
 # This ensures the same agent instance handles the full lifecycle (invoke → interrupt → approval → resume)
 _agent_cache: dict = {}
 _agent_cache_lock = asyncio.Lock()
 
-# Pydantic models for LLM-based citation extraction
+
+async def clear_in_memory_cache_for_agent(agent_id: str) -> int:
+    """Clear in-memory cache entries for an agent_id.
+    
+    Called when agent is updated to remove stale cache entries.
+    Only clears if Redis is available (caching is enabled).
+    Returns number of entries cleared.
+    """
+    # Only clear cache if Redis is available
+    redis_available = await _is_redis_available()
+    if not redis_available:
+        logger.debug(f"Redis not available, skipping in-memory cache clear for agent {agent_id}")
+        return 0
+    
+    cleared = 0
+    async with _agent_cache_lock:
+        keys_to_remove = [
+            key for key in _agent_cache.keys()
+            if isinstance(key, tuple) and len(key) >= 1 and key[0] == agent_id
+        ]
+        for key in keys_to_remove:
+            del _agent_cache[key]
+            cleared += 1
+        if cleared > 0:
+            logger.info(f"Cleared {cleared} in-memory cache entries for agent {agent_id}")
+    return cleared
+
+
+async def _handle_cache_invalidation(agent_id: str) -> int:
+    """Handle cache invalidation event from Redis pub/sub.
+    
+    Clears in-memory cache entries for the specified agent_id.
+    """
+    return await clear_in_memory_cache_for_agent(agent_id)
+
+
+async def _setup_cache_invalidation_listener():
+    """Set up Redis pub/sub listener for cache invalidation events.
+    
+    This runs as a background task to listen for invalidation events
+    from the agent_factory service.
+    """
+    from ..utils.agent_cache import CACHE_INVALIDATION_CHANNEL
+    from ..utils.redis_client import get_redis_client
+    
+    try:
+        redis = await get_redis_client()
+        pubsub = redis.pubsub()
+        await pubsub.subscribe(CACHE_INVALIDATION_CHANNEL)
+        
+        logger.info(f"Started cache invalidation listener on channel: {CACHE_INVALIDATION_CHANNEL}")
+        
+        async for message in pubsub.listen():
+            if message["type"] == "message":
+                agent_id = message["data"].decode("utf-8")
+                cleared = await _handle_cache_invalidation(agent_id)
+                logger.info(f"Cleared {cleared} in-memory cache entries for agent {agent_id} via pub/sub")
+    except RuntimeError:
+        logger.debug("Redis not available, cache invalidation listener not started")
+    except Exception as e:
+        logger.error(f"Cache invalidation listener error: {e}", exc_info=True)
+
+# Pydantic models for LLM-based citation generation
 class CitationInfo(BaseModel):
     """Information about a single citation."""
     tool: Optional[str] = Field(None, description="Tool name used")
@@ -88,18 +145,34 @@ class CitationInfo(BaseModel):
     evidence: str = Field(..., description="Evidence from messages supporting this citation")
 
 class CitationExtraction(BaseModel):
-    """Complete citation extraction result."""
-    citations: List[CitationInfo] = Field(..., description="List of extracted citations")
+    """Complete citation generation result."""
+    citations: List[CitationInfo] = Field(..., description="List of generated citations")
     reasoning_steps: List[str] = Field(default_factory=list, description="Agent reasoning steps found")
     knowledge_sources: List[Dict[str, Any]] = Field(default_factory=list, description="Knowledge sources discovered")
 
-# Cached LLM instance for citation extraction
+# Cached LLM instance for citation generation
 _citation_llm: Optional[BaseChatModel] = None
+
+
+async def _is_redis_available() -> bool:
+    """Check if Redis is available for caching."""
+    try:
+        from ..utils.redis_client import get_redis_client
+        redis = await get_redis_client()
+        # Try a simple operation to verify Redis is working
+        await redis.ping()
+        return True
+    except Exception:
+        return False
 
 
 async def _get_or_create_agent(agent_id: str, user_id: str, agent_config: dict = None) -> Optional[dict]:
     """
     Get agent instance from cache or create new one.
+    
+    Uses Redis to cache agent configurations and in-memory cache for agent instances.
+    Only uses caching if Redis is available. If Redis is unavailable, no caching is used.
+    Cache keys include config_hash to detect stale entries.
     
     Args:
         agent_id: Agent ID
@@ -109,92 +182,160 @@ async def _get_or_create_agent(agent_id: str, user_id: str, agent_config: dict =
     Returns:
         Dict with "deep_agent" and "checkpointer" keys, or None if failed
     """
-    cache_key = (agent_id, user_id or "unknown")
+    from ..utils.agent_cache import (
+        compute_config_hash,
+        cache_agent_config,
+        get_cached_agent_config,
+        get_config_hash,
+    )
     
-    async with _agent_cache_lock:
-        # Check cache first
-        if cache_key in _agent_cache:
-            cached = _agent_cache[cache_key]
-            logger.info(f"♻️ Reusing cached agent instance for {agent_id} (user: {user_id})")
-            return {
-                "deep_agent": cached["deep_agent"],
-                "checkpointer": cached.get("checkpointer"),
-            }
-        
-        # Not in cache - need to create (but only if config provided)
+    user_id_normalized = user_id or "unknown"
+    
+    # Check if Redis is available - only use caching if Redis works
+    redis_available = await _is_redis_available()
+    if not redis_available:
+        logger.debug(f"Redis not available, skipping all caching for agent {agent_id}")
+        # No caching - just create agent directly
         if not agent_config:
             logger.error(f"❌ Agent {agent_id} not in cache and no config provided. Cannot create.")
             return None
         
-        logger.info(f"✅ Creating new agent instance for {agent_id} (user: {user_id})")
+        logger.info(f"✅ Creating new agent instance for {agent_id} (user: {user_id}) - no caching")
         
-        # Import factory (same logic as in process_chat_message)
-        project_root = Path(__file__).parent.parent.parent.parent.parent
-        services_path = project_root / "services"
-        agent_factory_dir = services_path / "agent_factory"
-        agent_factory_src = agent_factory_dir / "src"
-        
-        # Add paths
-        if str(services_path) not in sys.path:
-            sys.path.insert(0, str(services_path))
-        if str(agent_factory_dir) not in sys.path:
-            sys.path.insert(0, str(agent_factory_dir))
-        if str(agent_factory_src) not in sys.path:
-            sys.path.insert(0, str(agent_factory_src))
-        
-        # Import factory module
-        import importlib.util
-        import types
-        import importlib.machinery
-        
-        if "src" not in sys.modules:
-            src_package = types.ModuleType("src")
-            src_package.__path__ = [str(agent_factory_src)]
-            src_package.__file__ = str(agent_factory_src / "__init__.py")
-            sys.modules["src"] = src_package
-        
-        # Create custom finder for src.* imports
-        class SrcPackageFinder:
-            """Custom finder for src.* modules."""
-            def find_spec(self, name, path, target=None):
-                if name.startswith("src."):
-                    module_name = name.split(".", 1)[1]
-                    module_path = agent_factory_src / f"{module_name}.py"
-                    if module_path.exists():
-                        loader = importlib.machinery.SourceFileLoader(name, str(module_path))
-                        spec = importlib.util.spec_from_loader(name, loader)
-                        return spec
-                return None
-        
-        # Install custom finder if not already installed
-        if not any(isinstance(finder, SrcPackageFinder) for finder in sys.meta_path):
-            sys.meta_path.insert(0, SrcPackageFinder())
-        
-        # Load factory module
-        factory_path = agent_factory_src / "factory.py"
-        spec = importlib.util.spec_from_file_location("src.factory", factory_path)
-        factory_module = importlib.util.module_from_spec(spec)
-        factory_module.__package__ = "src"
-        factory_module.__name__ = "src.factory"
-        factory_module.__file__ = str(factory_path)
-        sys.modules["src.factory"] = factory_module
-        spec.loader.exec_module(factory_module)
+        # Import factory directly
+        try:
+            from services.agent_factory.src.factory import DeepAgentFactory
+        except ImportError as e:
+            logger.error(f"CRITICAL: Failed to import DeepAgentFactory: {e}")
+            logger.error("agent_factory module is required. Exiting.")
+            sys.exit(1)
         
         # Create agent
-        factory_instance = factory_module.DeepAgentFactory()
-        creation_result = await factory_instance.create_agent(agent_config, user_id or "unknown")
+        factory_instance = DeepAgentFactory()
+        creation_result = await factory_instance.create_agent(agent_config, user_id_normalized)
+        
+        return {
+            "deep_agent": creation_result["deep_agent"],
+            "checkpointer": creation_result.get("checkpointer"),
+        }
+    
+    # Redis is available - use caching
+    # Compute config hash if config is provided
+    config_hash = None
+    if agent_config:
+        config_hash = compute_config_hash(agent_config)
+        # Cache config in Redis
+        try:
+            await cache_agent_config(agent_id, user_id_normalized, agent_config)
+        except Exception as e:
+            logger.warning(f"Failed to cache agent config in Redis: {e}")
+    
+    async with _agent_cache_lock:
+        # If no config provided (e.g., for resume), try to find any cached instance
+        # by searching for keys matching (agent_id, user_id, ...)
+        if not agent_config:
+            # Search for any cached instance with matching agent_id and user_id
+            matching_keys = [
+                key for key in _agent_cache.keys()
+                if isinstance(key, tuple) and len(key) >= 2
+                and key[0] == agent_id and key[1] == user_id_normalized
+            ]
+            if matching_keys:
+                # Use the first matching key (prefer most recent if multiple)
+                cache_key = matching_keys[0]
+                cached = _agent_cache[cache_key]
+                config_hash = cached.get("config_hash")
+                logger.info(f"♻️ Found cached agent instance for resume {agent_id} (user: {user_id}, hash: {config_hash or 'N/A'})")
+                return {
+                    "deep_agent": cached["deep_agent"],
+                    "checkpointer": cached.get("checkpointer"),
+                }
+            
+            # Not in memory cache, try Redis
+            try:
+                cached_config = await get_cached_agent_config(agent_id, user_id_normalized)
+                if cached_config:
+                    agent_config = cached_config
+                    config_hash = compute_config_hash(agent_config)
+                    logger.info(f"📥 Loaded agent config from Redis cache for {agent_id}")
+                else:
+                    logger.error(f"❌ Agent {agent_id} not in cache and no config provided. Cannot create.")
+                    return None
+            except Exception as e:
+                logger.warning(f"Failed to load from Redis cache: {e}")
+                logger.error(f"❌ Agent {agent_id} not in cache and no config provided. Cannot create.")
+                return None
+        
+        # Build cache key with config_hash
+        if config_hash:
+            cache_key = (agent_id, user_id_normalized, config_hash)
+        else:
+            # Try to get hash from Redis
+            try:
+                cached_hash = await get_config_hash(agent_id, user_id_normalized)
+                if cached_hash:
+                    config_hash = cached_hash
+                    cache_key = (agent_id, user_id_normalized, config_hash)
+                else:
+                    # No hash available, use old key format (for backward compatibility)
+                    cache_key = (agent_id, user_id_normalized)
+            except Exception:
+                # Redis unavailable, use old key format
+                cache_key = (agent_id, user_id_normalized)
+        
+        # Check in-memory cache first
+        if cache_key in _agent_cache:
+            cached = _agent_cache[cache_key]
+            # Verify config_hash matches if we have one
+            if config_hash and cached.get("config_hash") and cached.get("config_hash") != config_hash:
+                # Config changed, remove stale entry
+                logger.info(f"🔄 Config hash mismatch for {agent_id}, removing stale cache entry")
+                del _agent_cache[cache_key]
+            else:
+                logger.info(f"♻️ Reusing cached agent instance for {agent_id} (user: {user_id}, hash: {config_hash or 'N/A'})")
+                return {
+                    "deep_agent": cached["deep_agent"],
+                    "checkpointer": cached.get("checkpointer"),
+                }
+        
+        logger.info(f"✅ Creating new agent instance for {agent_id} (user: {user_id})")
+        
+        # Import factory directly
+        try:
+            from services.agent_factory.src.factory import DeepAgentFactory
+        except ImportError as e:
+            logger.error(f"CRITICAL: Failed to import DeepAgentFactory: {e}")
+            logger.error("agent_factory module is required. Exiting.")
+            sys.exit(1)
+        
+        # Create agent
+        factory_instance = DeepAgentFactory()
+        creation_result = await factory_instance.create_agent(agent_config, user_id_normalized)
         
         deep_agent = creation_result["deep_agent"]
         checkpointer = creation_result.get("checkpointer")
         
-        # Cache the agent instance
+        # Ensure config_hash is computed
+        if not config_hash and agent_config:
+            config_hash = compute_config_hash(agent_config)
+            cache_key = (agent_id, user_id_normalized, config_hash)
+        
+        # Cache the agent instance in memory (only if Redis is available)
         _agent_cache[cache_key] = {
             "deep_agent": deep_agent,
             "checkpointer": checkpointer,
             "created_at": time.time(),
+            "config_hash": config_hash,
         }
         
-        logger.info(f"✅ Created and cached agent instance for {agent_id}")
+        # Cache config in Redis
+        if agent_config:
+            try:
+                await cache_agent_config(agent_id, user_id_normalized, agent_config)
+            except Exception as e:
+                logger.warning(f"Failed to cache agent config in Redis: {e}")
+        
+        logger.info(f"✅ Created and cached agent instance for {agent_id} (hash: {config_hash or 'N/A'})")
         logger.info(f"📦 Checkpointer type: {type(checkpointer).__name__ if checkpointer else 'None'}")
         
         return {
@@ -367,19 +508,12 @@ async def _resume_agent_execution(
                     messages = agent_result_dict.get("messages", [])
                     logger.info(f"🔍 [Deep Agents Resume] Total messages: {len(messages)}")
                     
-                    # Log tool calls with justifications if present
+                    # Log tool calls
                     for i, msg in enumerate(messages):
                         if isinstance(msg, dict) and msg.get("role") == "assistant":
                             tool_calls = msg.get("tool_calls", [])
                             if tool_calls:
                                 logger.info(f"🔍 [Deep Agents Resume] Message {i} has {len(tool_calls)} tool calls")
-                                for j, tc in enumerate(tool_calls):
-                                    if isinstance(tc, dict):
-                                        justification = tc.get('justification') or tc.get('reason') or tc.get('rationale')
-                                        if justification:
-                                            logger.info(f"🔍 [Deep Agents Resume] Tool call {j} ({tc.get('name')}) justification: {justification}")
-                                        else:
-                                            logger.info(f"🔍 [Deep Agents Resume] Tool call {j} ({tc.get('name')}) - no justification found")
                 
                 # Update resume span with success
                 if resume_span:
@@ -409,292 +543,11 @@ async def _resume_agent_execution(
             return None
 
 
-def _generate_citation_instructions(
-    agent_config: dict,
-    available_tools: list = None
-) -> str:
-    """
-    Generate citation instructions - wrapper for shared utility.
-    """
-    from services.shared.citation_utils import generate_citation_instructions
-    return generate_citation_instructions(agent_config, available_tools)
-    """
-    Generate citation instructions tailored to the agent's tools and domain.
-    
-    Args:
-        agent_config: Agent configuration with tools, sub_agents, domain info
-        available_tools: Optional list of available tools for examples
-    
-    Returns:
-        Tailored citation instruction string
-    """
-    # Extract agent info
-    agent_tools = agent_config.get("tools", [])
-    agent_sub_agents = agent_config.get("sub_agents", [])
-    metadata = agent_config.get("metadata", {})
-    if isinstance(metadata, str):
-        import json
-        try:
-            metadata = json.loads(metadata)
-        except:
-            metadata = {}
-    
-    agent_domain = metadata.get("domain", "general")
-    agent_name = agent_config.get("name", "agent")
-    
-    # Build tool-specific examples
-    tool_examples = []
-    if agent_tools:
-        # Get first few tools for examples
-        example_tools = agent_tools[:3]
-        for tool in example_tools:
-            tool_name = tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", "")
-            tool_desc = tool.get("description", "") if isinstance(tool, dict) else getattr(tool, "description", "")
-            
-            if tool_name:
-                # Generate example based on tool type
-                if "email" in tool_name.lower() or "mail" in tool_name.lower():
-                    example = f'Example for {tool_name}: "I am calling {tool_name} to retrieve the user\'s email messages. This tool will access their email account and fetch recent messages that may contain relevant information for answering their question. The email data will help me provide accurate, up-to-date information from their personal communications."'
-                elif "search" in tool_name.lower() or "knowledge" in tool_name.lower():
-                    example = f'Example for {tool_name}: "I am calling {tool_name} to search the knowledge base for information related to the user\'s query. This tool will perform semantic search across stored documents and return relevant excerpts with source citations. The results will enable me to provide accurate, well-sourced answers based on the available knowledge base."'
-                elif "database" in tool_name.lower() or "sql" in tool_name.lower() or "query" in tool_name.lower():
-                    example = f'Example for {tool_name}: "I am calling {tool_name} to query the database for specific information requested by the user. This tool will execute a database query to retrieve relevant data records. The query results will provide the factual data needed to answer the user\'s question accurately."'
-                elif "github" in tool_name.lower() or "repo" in tool_name.lower():
-                    example = f'Example for {tool_name}: "I am calling {tool_name} to access GitHub repository information. This tool will retrieve code, issues, or pull requests that are relevant to the user\'s request. The repository data will help me provide specific information about their codebase or development activities."'
-                else:
-                    example = f'Example for {tool_name}: "I am calling {tool_name} to {tool_desc.lower() if tool_desc else "perform a specific operation"}. This tool will help me gather the necessary information to answer the user\'s question accurately."'
-                
-                tool_examples.append(example)
-    
-    # Build subagent examples
-    subagent_examples = []
-    if agent_sub_agents:
-        for sa in agent_sub_agents[:2]:
-            sa_name = sa.get("name", "") if isinstance(sa, dict) else getattr(sa, "name", "")
-            sa_desc = sa.get("description", "") if isinstance(sa, dict) else getattr(sa, "description", "")
-            
-            if sa_name:
-                example = f'Example for subagent {sa_name}: "I am delegating this task to the {sa_name} subagent because {sa_desc.lower() if sa_desc else "it specializes in this type of operation"}. This subagent has the specialized tools and expertise needed to handle this request effectively. The subagent will process the request and return results that I can then synthesize into a comprehensive answer for the user."'
-                subagent_examples.append(example)
-    
-    # Domain-specific guidance
-    domain_guidance = ""
-    if agent_domain == "email":
-        domain_guidance = """
-### Email Domain Best Practices:
-- When calling email tools, explain what you're searching for (e.g., "unread messages", "emails from specific sender")
-- Mention how the email content relates to the user's question
-- If forwarding or sending emails, explain the purpose and recipients
-"""
-    elif agent_domain == "github":
-        domain_guidance = """
-### GitHub Domain Best Practices:
-- When accessing repositories, explain what information you're retrieving (code, issues, PRs)
-- Mention the specific repository or project context
-- Explain how the GitHub data helps answer the user's question
-"""
-    elif agent_domain == "insurance":
-        domain_guidance = """
-### Insurance Domain Best Practices:
-- When querying policies or claims, explain what specific information you're looking for
-- Mention policy numbers, claim IDs, or customer information being used
-- Explain how the data relates to the user's insurance-related question
-"""
-    elif agent_domain == "research":
-        domain_guidance = """
-### Research Domain Best Practices:
-- When using knowledge search tools, explain the search query and what information you expect
-- Mention how multiple sources will be synthesized
-- Explain how the research contributes to a comprehensive answer
-"""
-    
-    # Build the instruction string
-    base_instruction = """
-## CITATION AND JUSTIFICATION REQUIREMENTS
-
-IMPORTANT: You must provide detailed justifications for all tool calls and subagent calls you make. These justifications will be used to generate citations for your responses.
-
-### Justification Format:
-- Write justifications as **paragraph-style summaries** (NOT bullet points or numbered lists)
-- Each justification should be a cohesive narrative explaining:
-  * What tool or subagent you are calling
-  * Why you are calling it (the reasoning behind the decision)
-  * What information you expect to obtain from it
-  * How this information contributes to answering the user's question or completing the task
-
-### When to Provide Justifications:
-1. **For every tool call**: Include a justification field explaining your reasoning
-2. **For every subagent call**: Include a justification explaining why you're delegating to that subagent
-3. **For complex reasoning steps**: Provide justifications that explain your thought process
-
-### Justification Style Guidelines:
-- Write in **paragraph form** with complete sentences
-- Connect ideas smoothly - explain the flow of reasoning
-- Be specific about what you're trying to accomplish
-- Explain the relationship between tools/subagents and the user's request
-- Avoid bullet points, numbered lists, or fragmented sentences
-"""
-    
-    # Add tool-specific examples
-    if tool_examples:
-        base_instruction += "\n### Tool-Specific Examples:\n"
-        for example in tool_examples:
-            base_instruction += f"{example}\n\n"
-    
-    # Add subagent examples
-    if subagent_examples:
-        base_instruction += "\n### Subagent Justification Examples:\n"
-        for example in subagent_examples:
-            base_instruction += f"{example}\n\n"
-    
-    # Add domain-specific guidance
-    if domain_guidance:
-        base_instruction += domain_guidance
-    
-    # Add generic example
-    base_instruction += """
-### Example of Good Justification (Paragraph Style):
-"I am calling the knowledge_search tool to find relevant information about the user's query. This tool will search through the available knowledge base to locate documents and data that relate to their question. I expect this search to return relevant excerpts and sources that I can then synthesize into a comprehensive answer. The results from this search will help me provide accurate, well-sourced information rather than relying solely on my training data."
-
-### Example of Bad Justification (Avoid This):
-"- Using knowledge_search
-- To find information
-- Will get sources
-- Then answer question"
-
-### Technical Implementation:
-When making tool calls or subagent calls, include a "justification" field (or "reason", "rationale", "explanation", or "purpose" field) with your paragraph-style explanation. This justification will be automatically extracted and used to generate citations for the user.
-
-Remember: Justifications should read like a natural explanation of your reasoning process, written as flowing paragraphs that tell the story of how you arrived at your decision to use a particular tool or subagent.
-"""
-    
-    return base_instruction
-
-
-def _validate_justification(justification: str, tool_name: str = None) -> tuple[bool, str]:
-    """
-    Validate justification quality.
-    
-    Args:
-        justification: Justification text to validate
-        tool_name: Optional tool name for context
-    
-    Returns:
-        (is_valid, enhanced_justification or None)
-    """
-    if not justification:
-        return False, None
-    
-    justification = justification.strip()
-    
-    # Check minimum length
-    if len(justification) < 20:
-        return False, None
-    
-    # Check for bullet points or numbered lists (bad format)
-    if justification.startswith("-") or justification.startswith("*") or justification[0].isdigit():
-        # Try to convert to paragraph
-        lines = justification.split("\n")
-        paragraph = " ".join(line.strip().lstrip("-* ").lstrip("0123456789. ").strip() for line in lines if line.strip())
-        if len(paragraph) >= 20:
-            return True, paragraph
-        return False, None
-    
-    # Check if it's too generic (just tool name or "needed for X")
-    generic_phrases = ["needed for", "required for", "used for", "to do", "for"]
-    if any(phrase in justification.lower() and len(justification) < 50 for phrase in generic_phrases):
-        return False, None
-    
-    # Valid justification
-    return True, justification
-
-
-def _infer_justification_from_tool_call(
-    tool_name: str,
-    tool_args: dict,
-    tool_result: any,
-    user_query: str = None,
-    agent_config: dict = None
-) -> str:
-    """
-    Infer a justification for a tool call when none is provided.
-    
-    Args:
-        tool_name: Name of the tool
-        tool_args: Tool arguments
-        tool_result: Tool result
-        user_query: Original user query
-        agent_config: Agent configuration
-    
-    Returns:
-        Inferred justification string
-    """
-    # Get tool description from agent config
-    tool_desc = ""
-    if agent_config:
-        tools = agent_config.get("tools", [])
-        for tool in tools:
-            tool_dict = tool if isinstance(tool, dict) else tool.__dict__ if hasattr(tool, "__dict__") else {}
-            if tool_dict.get("name") == tool_name:
-                tool_desc = tool_dict.get("description", "")
-                break
-    
-    # Infer from tool name and arguments
-    justification_parts = []
-    
-    # Start with tool purpose
-    if tool_desc:
-        justification_parts.append(f"I am calling {tool_name} to {tool_desc.lower()}")
-    else:
-        # Infer from tool name
-        if "search" in tool_name.lower() or "knowledge" in tool_name.lower():
-            justification_parts.append(f"I am calling {tool_name} to search for relevant information")
-        elif "email" in tool_name.lower() or "mail" in tool_name.lower():
-            justification_parts.append(f"I am calling {tool_name} to access email messages")
-        elif "query" in tool_name.lower() or "sql" in tool_name.lower() or "database" in tool_name.lower():
-            justification_parts.append(f"I am calling {tool_name} to query the database")
-        elif "read" in tool_name.lower() or "get" in tool_name.lower():
-            justification_parts.append(f"I am calling {tool_name} to retrieve information")
-        elif "write" in tool_name.lower() or "create" in tool_name.lower() or "send" in tool_name.lower():
-            justification_parts.append(f"I am calling {tool_name} to perform an operation")
-        else:
-            justification_parts.append(f"I am calling {tool_name} to gather information")
-    
-    # Add context from arguments
-    if tool_args:
-        if "query" in tool_args:
-            query_text = str(tool_args.get("query", ""))[:100]
-            if query_text:
-                justification_parts.append(f"related to '{query_text}'")
-        elif "message" in tool_args or "text" in tool_args:
-            text = str(tool_args.get("message") or tool_args.get("text", ""))[:100]
-            if text:
-                justification_parts.append(f"for the requested information")
-    
-    # Add user query context
-    if user_query:
-        justification_parts.append(f"to help answer the user's question")
-    
-    # Add expected outcome
-    if tool_result:
-        if isinstance(tool_result, dict):
-            if "sources" in tool_result:
-                justification_parts.append("The results will provide relevant sources and information that I can use to provide an accurate answer.")
-            elif "rows" in tool_result or "data" in tool_result:
-                justification_parts.append("The query results will provide the data needed to answer the user's question.")
-            else:
-                justification_parts.append("The tool results will help me provide accurate information.")
-        else:
-            justification_parts.append("The tool results will help me provide accurate information.")
-    else:
-        justification_parts.append("This will help me gather the necessary information to answer the user's question accurately.")
-    
-    return ". ".join(justification_parts) + "."
 
 
 def _create_citation_llm() -> BaseChatModel:
     """
-    Create LLM instance for citation extraction.
+    Create LLM instance for citation generation.
     Uses the same pattern as tool dependency resolver.
     """
     global _citation_llm
@@ -722,7 +575,7 @@ def _create_citation_llm() -> BaseChatModel:
                 model_name = llm_settings.get("model", "anthropic/claude-sonnet-4")
                 base_url = llm_settings.get("base_url", "https://openrouter.ai/api/v1")
             except Exception as e:
-                logger.warning(f"[CitationExtraction] Failed to load LLM settings from llm_factory: {e}")
+                logger.warning(f"[CitationGeneration] Failed to load LLM settings from llm_factory: {e}")
         
         if not api_key:
             raise ValueError("No API key found. Please set OPENROUTER_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY")
@@ -748,7 +601,7 @@ def _create_citation_llm() -> BaseChatModel:
                 temperature=0.3,
             )
         
-        logger.info(f"[CitationExtraction] Created LLM instance: {provider}/{model_name}")
+        logger.info(f"[CitationGeneration] Created LLM instance: {provider}/{model_name}")
         return _citation_llm
         
     except ImportError as e:
@@ -757,296 +610,459 @@ def _create_citation_llm() -> BaseChatModel:
         )
 
 
-def _enrich_citation(
-    citation: dict,
-    agent_config: dict,
-    tool_result: any = None,
-    user_query: str = None
-) -> dict:
+def _enrich_response_with_tool_results(response_content: str, agent_result_dict: dict) -> str:
     """
-    Enrich citation with additional context.
+    Enrich response with tool results if the response is too generic.
     
     Args:
-        citation: Base citation dict
-        agent_config: Agent configuration
-        tool_result: Full tool result
-        user_query: Original user query
+        response_content: The current response content from the agent
+        agent_result_dict: The result dictionary from deep_agent.ainvoke()
     
     Returns:
-        Enriched citation dict
+        Enriched response content with tool results included
     """
-    enriched = citation.copy()
-    tool_name = citation.get("tool") or citation.get("subagent")
+    if not isinstance(agent_result_dict, dict):
+        return response_content
     
-    # Add tool description
-    if tool_name and agent_config:
-        tools = agent_config.get("tools", [])
-        for tool in tools:
-            tool_dict = tool if isinstance(tool, dict) else tool.__dict__ if hasattr(tool, "__dict__") else {}
-            if tool_dict.get("name") == tool_name:
-                enriched["tool_description"] = tool_dict.get("description", "")
-                break
-        
-        # Check subagents too
-        if not enriched.get("tool_description"):
-            sub_agents = agent_config.get("sub_agents", [])
-            for sa in sub_agents:
-                sa_dict = sa if isinstance(sa, dict) else sa.__dict__ if hasattr(sa, "__dict__") else {}
-                if sa_dict.get("name") == tool_name:
-                    enriched["tool_description"] = sa_dict.get("description", "")
-                    break
+    messages = agent_result_dict.get("messages", [])
+    if not messages:
+        return response_content
     
-    # Improve result summary
-    if tool_result and not enriched.get("result_summary"):
-        if isinstance(tool_result, dict):
-            # Extract key information
-            if "sources" in tool_result:
-                sources = tool_result.get("sources", [])
-                enriched["result_summary"] = f"Found {len(sources)} relevant sources"
-                if sources and isinstance(sources[0], dict):
-                    enriched["sources"] = sources
-            elif "rows" in tool_result:
-                rows = tool_result.get("rows", [])
-                enriched["result_summary"] = f"Retrieved {len(rows)} rows"
-                enriched["rows_returned"] = len(rows)
-            elif "answer" in tool_result:
-                answer = str(tool_result.get("answer", ""))[:200]
-                enriched["result_summary"] = f"Generated answer: {answer}"
-            elif "error" in tool_result:
-                enriched["result_summary"] = f"Error: {tool_result.get('error')}"
-                enriched["success"] = False
-            else:
-                enriched["result_summary"] = "Operation completed"
+    # Check if response is too generic (only says "successfully" without details)
+    generic_phrases = [
+        "successfully posted",
+        "successfully generated",
+        "successfully sent",
+        "has been successfully",
+        "has been posted",
+        "has been sent",
+        "has been generated",
+        "completed successfully",
+        "done successfully",
+    ]
+    
+    response_lower = response_content.lower()
+    is_generic = any(phrase in response_lower for phrase in generic_phrases)
+    
+    # If response is not generic or very short, return as-is
+    if not is_generic or len(response_content) > 200:
+        return response_content
+    
+    # Extract tool results from messages
+    # First, collect tool calls to match with results
+    tool_calls_map = {}  # tool_call_id -> tool_name
+    
+    for msg in messages:
+        if isinstance(msg, dict):
+            msg_role = msg.get("role", "")
+            if msg_role in ["assistant", "ai"]:
+                tool_calls = msg.get("tool_calls", [])
+                for tc in tool_calls:
+                    if isinstance(tc, dict):
+                        tool_call_id = tc.get("id", "")
+                        tool_name = tc.get("name", "")
+                        if tool_call_id and tool_name:
+                            tool_calls_map[tool_call_id] = tool_name
         else:
-            result_str = str(tool_result)
-            enriched["result_summary"] = result_str[:200] if len(result_str) > 200 else result_str
+            # Handle LangChain message objects
+            try:
+                msg_type = str(type(msg).__name__).lower()
+                if "assistant" in msg_type or "ai" in msg_type:
+                    tool_calls = getattr(msg, "tool_calls", [])
+                    for tc in tool_calls:
+                        if isinstance(tc, dict):
+                            tool_call_id = tc.get("id", "")
+                            tool_name = tc.get("name", "")
+                            if tool_call_id and tool_name:
+                                tool_calls_map[tool_call_id] = tool_name
+                        else:
+                            tool_call_id = getattr(tc, "id", "")
+                            tool_name = getattr(tc, "name", "")
+                            if tool_call_id and tool_name:
+                                tool_calls_map[tool_call_id] = tool_name
+            except Exception:
+                pass
     
-    # Add relevance to user query
-    if user_query and tool_name:
-        enriched["relevance_to_query"] = f"Used {tool_name} to help answer: {user_query[:100]}"
+    # Now extract tool results
+    tool_results = []
     
-    # Mark success if not already marked
-    if "success" not in enriched:
-        enriched["success"] = True
+    for msg in messages:
+        msg_role = None
+        msg_content = None
+        tool_name = None
+        tool_call_id = None
+        
+        if isinstance(msg, dict):
+            msg_role = msg.get("role", "")
+            msg_content = msg.get("content", "")
+            # Check if this is a tool result message
+            if msg_role in ["tool", "ToolMessage"] or "tool" in msg_role.lower():
+                tool_call_id = msg.get("tool_call_id", msg.get("id", ""))
+                tool_name = msg.get("name", "")
+                # Try to get tool name from tool_calls_map
+                if tool_call_id and tool_call_id in tool_calls_map:
+                    tool_name = tool_calls_map[tool_call_id]
+        else:
+            # Handle LangChain message objects
+            try:
+                msg_type = str(type(msg).__name__).lower()
+                if "tool" in msg_type:
+                    msg_role = "tool"
+                    msg_content = getattr(msg, "content", "")
+                    tool_call_id = getattr(msg, "tool_call_id", getattr(msg, "id", ""))
+                    tool_name = getattr(msg, "name", "")
+                    # Try to get tool name from tool_calls_map
+                    if tool_call_id and tool_call_id in tool_calls_map:
+                        tool_name = tool_calls_map[tool_call_id]
+            except Exception:
+                continue
+        
+        if msg_role in ["tool", "ToolMessage"] and msg_content:
+            # Extract tool name from content or other fields
+            if not tool_name:
+                # Try to infer from content structure
+                if isinstance(msg_content, dict):
+                    tool_name = msg_content.get("tool_name", "")
+                    msg_content = msg_content.get("result", msg_content)
+            
+            # Parse JSON string if content is a JSON string
+            if isinstance(msg_content, str):
+                try:
+                    import json
+                    parsed = json.loads(msg_content)
+                    if isinstance(parsed, dict):
+                        msg_content = parsed
+                except (json.JSONDecodeError, ValueError):
+                    pass
+            
+            tool_results.append({
+                "tool_name": tool_name or "unknown_tool",
+                "content": msg_content,
+            })
     
-    return enriched
+    # If no tool results found, return original response
+    if not tool_results:
+        return response_content
+    
+    # Format tool results based on tool type
+    enriched_parts = [response_content]
+    enriched_parts.append("\n\n**Details:**\n")
+    
+    for tool_result in tool_results:
+        tool_name = tool_result["tool_name"]
+        content = tool_result["content"]
+        
+        # Format content based on tool type
+        if "slack" in tool_name.lower() or "post" in tool_name.lower():
+            # Slack posting tools
+            if isinstance(content, dict):
+                message_text = content.get("message", content.get("text", content.get("content", "")))
+                channel = content.get("channel", content.get("channel_id", ""))
+                if message_text:
+                    enriched_parts.append(f"- **Posted to Slack:** {channel or 'channel'}\n")
+                    enriched_parts.append(f"  Message: {message_text[:500]}")
+            elif isinstance(content, str):
+                enriched_parts.append(f"- **Slack Message Posted:**\n  {content[:500]}")
+        
+        elif "email" in tool_name.lower() or "send" in tool_name.lower():
+            # Email sending tools
+            if isinstance(content, dict):
+                to = content.get("to", content.get("recipient", ""))
+                subject = content.get("subject", "")
+                body = content.get("body", content.get("content", ""))
+                enriched_parts.append(f"- **Email Sent:**\n")
+                if to:
+                    enriched_parts.append(f"  To: {to}\n")
+                if subject:
+                    enriched_parts.append(f"  Subject: {subject}\n")
+                if body:
+                    body_preview = body[:200] + "..." if len(body) > 200 else body
+                    enriched_parts.append(f"  Body: {body_preview}")
+            elif isinstance(content, str):
+                enriched_parts.append(f"- **Email Sent:** {content[:300]}")
+        
+        elif "report" in tool_name.lower() or "generate" in tool_name.lower():
+            # Report generation tools
+            if isinstance(content, dict):
+                report_summary = content.get("summary", content.get("report", content.get("content", "")))
+                if report_summary:
+                    enriched_parts.append(f"- **Report Generated:**\n  {str(report_summary)[:500]}")
+            elif isinstance(content, str):
+                enriched_parts.append(f"- **Report Generated:**\n  {content[:500]}")
+        
+        elif "list" in tool_name.lower() or "get" in tool_name.lower() or "fetch" in tool_name.lower():
+            # Data retrieval tools
+            if isinstance(content, (list, dict)):
+                if isinstance(content, list):
+                    count = len(content)
+                    enriched_parts.append(f"- **Retrieved {count} items**")
+                    if count > 0 and count <= 5:
+                        # Show first few items
+                        for i, item in enumerate(content[:3], 1):
+                            item_str = str(item)[:100]
+                            enriched_parts.append(f"  {i}. {item_str}")
+                        if count > 3:
+                            enriched_parts.append(f"  ... and {count - 3} more items")
+                else:
+                    # Dictionary result
+                    keys = list(content.keys())[:5]
+                    enriched_parts.append(f"- **Retrieved data with fields:** {', '.join(keys)}")
+                    for key in keys[:3]:
+                        value = str(content[key])[:100]
+                        enriched_parts.append(f"  - {key}: {value}")
+            elif isinstance(content, str):
+                enriched_parts.append(f"- **Retrieved:** {content[:300]}")
+        
+        else:
+            # Generic tool result
+            if isinstance(content, dict):
+                # Try to extract meaningful fields
+                summary = content.get("result", content.get("output", content.get("data", "")))
+                if summary:
+                    summary_str = str(summary)[:300]
+                    enriched_parts.append(f"- **{tool_name} result:** {summary_str}")
+            elif isinstance(content, str):
+                enriched_parts.append(f"- **{tool_name} result:** {content[:300]}")
+    
+    return "\n".join(enriched_parts)
 
 
-def _calculate_citation_metrics(
-    justifications: list,
-    citations: list,
-    total_tool_calls: int
-) -> dict:
+def _get_latest_response_content(agent_result_dict: dict) -> str:
     """
-    Calculate citation quality metrics.
-    
-    Args:
-        justifications: List of extracted justifications
-        citations: List of built citations
-        total_tool_calls: Total number of tool calls made
-    
-    Returns:
-        Metrics dict
-    """
-    metrics = {
-        "extraction_rate": 0.0,
-        "avg_justification_length": 0.0,
-        "citations_built": len(citations),
-        "total_tool_calls": total_tool_calls,
-    }
-    
-    if total_tool_calls > 0:
-        metrics["extraction_rate"] = len(justifications) / total_tool_calls
-    
-    if justifications:
-        total_length = sum(len(str(j.get("justification", ""))) for j in justifications)
-        metrics["avg_justification_length"] = total_length / len(justifications)
-    
-    return metrics
-
-
-async def _extract_citations_with_llm(
-    agent_result_dict: dict,
-    agent_id: str,
-    agent_config: Optional[dict] = None
-) -> List[dict]:
-    """
-    Extract citations from agent response using LLM with structured output.
-    
-    This function uses an LLM to intelligently parse agent messages and extract
-    citations, tool calls, reasoning steps, and knowledge sources.
+    Extract latest assistant response content from agent result.
     
     Args:
         agent_result_dict: The result dictionary from deep_agent.ainvoke()
-        agent_id: Agent ID for logging purposes
-        agent_config: Optional agent configuration for context
     
     Returns:
-        List of citation dictionaries matching the citation schema
+        Latest response content as string
+    """
+    if not isinstance(agent_result_dict, dict):
+        return ""
+    
+    messages = agent_result_dict.get("messages", [])
+    if not messages:
+        return ""
+    
+    # Find the latest assistant message with content
+    for msg in reversed(messages):
+        msg_dict = {}
+        
+        if isinstance(msg, dict):
+            msg_dict = {
+                "role": msg.get("role", "unknown"),
+                "content": msg.get("content", "") or "",
+            }
+        else:
+            # Handle LangChain message objects
+            try:
+                msg_type = getattr(msg, "type", None) or (getattr(msg, "__class__", {}).__name__ if hasattr(msg, "__class__") else "unknown")
+                
+                if "Human" in str(msg_type) or "human" in str(msg_type).lower():
+                    msg_role = "user"
+                elif "AI" in str(msg_type) or "ai" in str(msg_type).lower() or "Assistant" in str(msg_type):
+                    msg_role = "assistant"
+                else:
+                    msg_role = "unknown"
+                
+                msg_dict = {
+                    "role": msg_role,
+                    "content": getattr(msg, "content", "") or "",
+                }
+            except Exception:
+                continue
+        
+        # Return content from latest assistant message
+        if msg_dict.get("role") == "assistant" and msg_dict.get("content"):
+            return msg_dict.get("content", "")
+    
+    return ""
+
+
+async def _generate_followups_with_llm(
+    agent_result_dict: dict,
+    agent_config: dict,
+    user_query: str,
+    conversation_history: Optional[List[Dict]] = None
+) -> List[str]:
+    """
+    Generate followup suggestions using LLM.
+    Simply asks LLM to analyze agent response and suggest followups.
+    
+    Args:
+        agent_result_dict: The result dictionary from deep_agent.ainvoke()
+        agent_config: Agent configuration
+        user_query: The user's query
+        conversation_history: Optional conversation history
+    
+    Returns:
+        List of followup suggestion strings
     """
     try:
-        # Create LLM instance
-        llm = _create_citation_llm()
+        llm = _create_citation_llm()  # Reuse existing LLM
         
-        # Extract messages from agent result
-        if not isinstance(agent_result_dict, dict):
-            logger.warning(f"[CitationExtraction] Agent result is not a dict, type: {type(agent_result_dict)}")
+        # Get latest response content
+        latest_response = _get_latest_response_content(agent_result_dict)
+        if not latest_response:
+            logger.warning("[FollowupGeneration] No latest response content found")
             return []
         
-        messages = agent_result_dict.get("messages", [])
-        if not messages:
-            logger.warning(f"[CitationExtraction] No messages found in agent result")
-            return []
+        # Get agent capabilities from config
+        agent_name = agent_config.get("name", "agent")
+        metadata = agent_config.get("metadata", {})
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except (json.JSONDecodeError, ValueError):
+                metadata = {}
+        agent_domain = metadata.get("domain", "general")
+        tools = agent_config.get("tools", [])
+        tool_names = [t.get("name", "") if isinstance(t, dict) else getattr(t, "name", "") for t in tools[:10]]
         
-        logger.info(f"[CitationExtraction] Found {len(messages)} total messages, extracting only the latest response")
+        # Build conversation context if available
+        conversation_context = ""
+        if conversation_history:
+            recent_messages = conversation_history[-5:]  # Last 5 messages
+            context_parts = []
+            for msg in recent_messages:
+                role = msg.get("role", "user")
+                content = msg.get("content", "")
+                if content:
+                    context_parts.append(f"{role.capitalize()}: {content[:200]}")
+            if context_parts:
+                conversation_context = "\n".join(context_parts)
         
-        # Extract only the latest assistant response (not the full history)
-        # Find the last message with content or tool calls (should be the final assistant response)
-        latest_message = None
-        for msg in reversed(messages):  # Start from the end
-            msg_dict = {}
-            
-            # Handle both dict and LangChain message objects
-            if isinstance(msg, dict):
-                msg_dict = {
-                    "role": msg.get("role", "unknown"),
-                    "content": msg.get("content", "") or "",
-                    "tool_calls": msg.get("tool_calls", []),
-                    "name": msg.get("name", None),
-                }
-            else:
-                # Handle LangChain message objects
-                try:
-                    msg_type = getattr(msg, "type", None) or (getattr(msg, "__class__", {}).__name__ if hasattr(msg, "__class__") else "unknown")
-                    
-                    # Determine role from message type
-                    if "Human" in str(msg_type) or "human" in str(msg_type).lower():
-                        msg_role = "user"
-                    elif "AI" in str(msg_type) or "ai" in str(msg_type).lower() or "Assistant" in str(msg_type):
-                        msg_role = "assistant"
-                    elif "Tool" in str(msg_type) or "tool" in str(msg_type).lower():
-                        msg_role = "tool"
-                    else:
-                        msg_role = "unknown"
-                    
-                    msg_dict = {
-                        "role": msg_role,
-                        "content": getattr(msg, "content", "") or "",
-                        "tool_calls": getattr(msg, "tool_calls", []) or [],
-                        "name": getattr(msg, "name", None),
-                    }
-                except Exception as e:
-                    logger.warning(f"[CitationExtraction] Error processing message: {e}")
-                    continue
-            
-            # Use the latest message with content or tool calls (prefer assistant messages)
-            if msg_dict.get("content") or msg_dict.get("tool_calls"):
-                if msg_dict.get("role") == "assistant" or latest_message is None:
-                    latest_message = msg_dict
-                    # Prefer assistant messages, but if we found one with content/tool_calls, use it
-                    if msg_dict.get("role") == "assistant":
-                        break
+        prompt = f"""Analyze this agent response and generate 3-5 relevant followup questions/suggestions.
+
+Agent: {agent_name}
+Domain: {agent_domain}
+User Query: {user_query}
+Agent Response: {latest_response[:2000]}
+
+Available Tools: {tool_names}
+
+{f'Conversation Context:\n{conversation_context}' if conversation_context else ''}
+
+Generate followup suggestions that:
+- Are natural next steps based on the response
+- Leverage available agent capabilities
+- Are specific and actionable
+- Help users discover related actions
+
+Return ONLY a JSON array of followup strings (no markdown, no explanations):
+["followup 1", "followup 2", "followup 3"]
+"""
         
-        if not latest_message:
-            logger.warning(f"[CitationExtraction] No latest response message found to analyze")
-            return []
-        
-        logger.info(f"[CitationExtraction] Using latest {latest_message.get('role', 'unknown')} message for citation extraction")
-        
-        # Create prompt for LLM with only the latest response
-        formatted_messages = [latest_message]
-        messages_text_parts = []
-        for i, msg in enumerate(formatted_messages):
-            msg_text = f"Message {i+1} ({msg.get('role', 'unknown')}):\n"
-            msg_text += f"Content: {msg.get('content', '')[:1000]}\n"
-            
-            tool_calls = msg.get('tool_calls', [])
-            if tool_calls:
-                msg_text += f"Tool Calls ({len(tool_calls)}):\n"
-                for j, tc in enumerate(tool_calls):
-                    if isinstance(tc, dict):
-                        tool_name = tc.get('name', 'unknown')
-                        tool_args = tc.get('args', {}) or tc.get('arguments', {})
-                        tool_id = tc.get('id', '')
-                    else:
-                        tool_name = getattr(tc, 'name', 'unknown')
-                        tool_args = getattr(tc, 'args', {}) or getattr(tc, 'arguments', {})
-                        tool_id = getattr(tc, 'id', '')
-                    
-                    msg_text += f"  - Tool {j+1}: {tool_name}\n"
-                    msg_text += f"    Arguments: {json.dumps(tool_args, default=str)[:200]}\n"
-                    if tool_id:
-                        msg_text += f"    ID: {tool_id}\n"
-            
-            if msg.get('name'):
-                msg_text += f"Tool Name: {msg.get('name')}\n"
-            
-            messages_text_parts.append(msg_text)
-        
-        messages_text = "\n\n".join(messages_text_parts)
-        
-        prompt = f"""Analyze the latest agent response and extract all citations, tool calls, reasoning steps, and knowledge sources.
-
-IMPORTANT: This is the LATEST RESPONSE ONLY - do not reference previous conversation history. Focus only on what is in this response.
-
-Latest Agent Response:
-{messages_text}
-
-Extract:
-1. **Tool Calls**: Every tool that was called, its purpose, arguments, and results
-2. **Subagent Calls**: Any subagent invocations with their purposes
-3. **Reasoning Steps**: Agent's reasoning/thinking process - CONSOLIDATE into a few key reasoning points, not every single step
-4. **Knowledge Sources**: Sources from knowledge_search, query_knowledge_base, or similar tools
-
-IMPORTANT GUIDELINES:
-- For reasoning_steps: Consolidate similar reasoning into fewer, more meaningful steps. Don't create a separate step for every minor thought.
-- Only extract reasoning that adds value - skip obvious or redundant reasoning steps
-- Group related reasoning together when possible
-- Focus on the main decision-making process, not every intermediate thought
-
-For each citation, provide:
-- Tool/subagent name
-- Clear purpose/justification (infer from context if not explicit)
-- Arguments used
-- Result summary (if available)
-- Confidence level (high/medium/low) based on evidence quality
-- Evidence from messages supporting this citation
-
-CRITICAL: You MUST respond with valid JSON only, matching this exact structure:
-{{
-    "citations": [
-        {{
-            "tool": "tool_name_here",
-            "subagent": null,
-            "purpose": "clear purpose for using this tool",
-            "arguments": {{"key": "value"}},
-            "type": "tool_call",
-            "result_summary": "summary of result",
-            "sources": [{{"id": "...", "title": "..."}}],
-            "sql": null,
-            "confidence": "high|medium|low",
-            "evidence": "quote from messages"
-        }}
-    ],
-    "reasoning_steps": ["consolidated reasoning step 1", "consolidated reasoning step 2"],
-    "knowledge_sources": [{{"id": "...", "title": "..."}}]
-}}
-
-Respond with JSON only, no markdown, no explanations."""
-
         llm_messages = [
-            SystemMessage(content="You are an expert at analyzing agent execution messages and extracting citations. You MUST respond with valid JSON only, no markdown formatting."),
+            SystemMessage(content="You are an expert at generating helpful followup suggestions. Return ONLY valid JSON array, no markdown formatting."),
             HumanMessage(content=prompt)
         ]
         
-        # Use structured output
+        # Call LLM and parse JSON response
+        try:
+            response = await llm.ainvoke(llm_messages)
+            response_content = response.content if hasattr(response, "content") else str(response)
+            
+            # Try to extract JSON array
+            json_match = re.search(r'\[[\s\S]*\]', response_content)
+            if json_match:
+                json_str = json_match.group()
+                try:
+                    followups = json.loads(json_str)
+                    if isinstance(followups, list):
+                        # Filter and clean followups
+                        followups = [str(f).strip() for f in followups if f and str(f).strip()][:5]
+                        logger.info(f"[FollowupGeneration] Generated {len(followups)} followups using LLM")
+                        return followups
+                except json.JSONDecodeError as e:
+                    logger.warning(f"[FollowupGeneration] Failed to parse JSON: {e}")
+            
+            logger.warning(f"[FollowupGeneration] Could not extract JSON array from response")
+            return []
+            
+        except Exception as e:
+            logger.error(f"[FollowupGeneration] Error calling LLM: {e}", exc_info=True)
+            return []
+            
+    except Exception as e:
+        logger.error(f"[FollowupGeneration] Error generating followups: {e}", exc_info=True)
+        return []
+
+
+async def _generate_citations_with_llm(
+    agent_result_dict: dict,
+    agent_config: Optional[dict] = None
+) -> List[dict]:
+    """
+    Generate citations using LLM.
+    Simply asks LLM to analyze agent response and generate citations.
+    
+    Args:
+        agent_result_dict: The result dictionary from deep_agent.ainvoke()
+        agent_config: Optional agent configuration
+    
+    Returns:
+        List of citation dictionaries
+    """
+    try:
+        llm = _create_citation_llm()
+        
+        latest_response = _get_latest_response_content(agent_result_dict)
+        if not latest_response:
+            logger.warning("[CitationGeneration] No latest response content found")
+            return []
+        
+        messages = agent_result_dict.get("messages", [])
+        
+        # Format messages for prompt (limit to last 10 to avoid token limits)
+        messages_text = ""
+        if messages:
+            try:
+                messages_sample = messages[-10:]  # Last 10 messages
+                messages_text = json.dumps([
+                    {
+                        "role": msg.get("role") if isinstance(msg, dict) else getattr(msg, "type", "unknown"),
+                        "content": (msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", ""))[:500]
+                    }
+                    for msg in messages_sample
+                ], default=str)[:2000]
+            except Exception as e:
+                logger.warning(f"[CitationGeneration] Error formatting messages: {e}")
+        
+        prompt = f"""Analyze this agent execution and generate citations for tools/subagents used.
+
+Agent Response: {latest_response[:2000]}
+
+{f'Recent Messages:\n{messages_text}' if messages_text else ''}
+
+Generate citations for:
+- Tools that were called
+- Subagents that were invoked  
+- Reasoning steps (if significant)
+
+Return JSON array of citations:
+[
+  {{
+    "tool": "tool_name",
+    "purpose": "why it was used",
+    "type": "tool_call",
+    "arguments": {{}}
+  }}
+]
+
+Return ONLY valid JSON array, no markdown formatting."""
+        
+        llm_messages = [
+            SystemMessage(content="You are an expert at analyzing agent execution and generating citations. Return ONLY valid JSON array, no markdown formatting."),
+            HumanMessage(content=prompt)
+        ]
+        
+        # Use structured output if available, otherwise parse JSON
         try:
             structured_llm = llm.with_structured_output(CitationExtraction)
             result = await structured_llm.ainvoke(llm_messages)
             
-            logger.info(f"[CitationExtraction] LLM extracted {len(result.citations)} citations")
-            
-            # Convert Pydantic models to dict format matching existing citation schema
+            # Convert Pydantic models to dict format
             citations = []
             for citation_info in result.citations:
                 citation_dict = {
@@ -1054,10 +1070,9 @@ Respond with JSON only, no markdown, no explanations."""
                     "purpose": citation_info.purpose,
                     "arguments": citation_info.arguments,
                     "type": citation_info.type,
-                    "source": "llm_extraction",
+                    "source": "llm_generation",
                 }
                 
-                # Add optional fields
                 if citation_info.subagent:
                     citation_dict["subagent"] = citation_info.subagent
                 if citation_info.result_summary:
@@ -1069,340 +1084,42 @@ Respond with JSON only, no markdown, no explanations."""
                 
                 citations.append(citation_dict)
             
-            # Add reasoning steps as a single consolidated citation if any
-            if result.reasoning_steps:
-                # Consolidate all reasoning steps into a single citation
-                consolidated_reasoning = "\n".join([f"• {step}" for step in result.reasoning_steps])
-                citations.append({
-                    "type": "reasoning",
-                    "purpose": "Agent reasoning process",
-                    "content": consolidated_reasoning,
-                    "source": "llm_extraction",
-                })
-                logger.info(f"[CitationExtraction] Consolidated {len(result.reasoning_steps)} reasoning steps into a single citation")
-            
-            logger.info(f"[CitationExtraction] Successfully extracted {len(citations)} citations using LLM")
+            logger.info(f"[CitationGeneration] Generated {len(citations)} citations using LLM")
             return citations
             
         except Exception as structured_error:
             # Fallback: Get raw response and parse JSON manually
-            logger.warning(
-                "[CitationExtraction] Structured output failed, trying manual JSON parsing: %s",
-                structured_error
-            )
+            logger.warning(f"[CitationGeneration] Structured output failed, trying manual JSON parsing: {structured_error}")
             raw_response = await llm.ainvoke(llm_messages)
             response_content = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
             
             # Try to extract JSON from markdown code blocks or plain text
-            json_match = re.search(r'\{[\s\S]*\}', response_content)
+            json_match = re.search(r'\[[\s\S]*\]', response_content)
             if json_match:
                 json_str = json_match.group()
                 try:
                     parsed_data = json.loads(json_str)
-                    result = CitationExtraction(**parsed_data)
-                    
-                    # Convert to dict format
                     citations = []
-                    for citation_info in result.citations:
-                        citation_dict = {
-                            "tool": citation_info.tool,
-                            "purpose": citation_info.purpose,
-                            "arguments": citation_info.arguments,
-                            "type": citation_info.type,
-                            "source": "llm_extraction",
-                        }
-                        if citation_info.subagent:
-                            citation_dict["subagent"] = citation_info.subagent
-                        if citation_info.result_summary:
-                            citation_dict["result_summary"] = citation_info.result_summary
-                        if citation_info.sources:
-                            citation_dict["sources"] = citation_info.sources
-                        if citation_info.sql:
-                            citation_dict["sql"] = citation_info.sql
-                        citations.append(citation_dict)
-                    
-                    # Add reasoning steps as a single consolidated citation if any
-                    if result.reasoning_steps:
-                        # Consolidate all reasoning steps into a single citation
-                        consolidated_reasoning = "\n".join([f"• {step}" for step in result.reasoning_steps])
-                        citations.append({
-                            "type": "reasoning",
-                            "purpose": "Agent reasoning process",
-                            "content": consolidated_reasoning,
-                            "source": "llm_extraction",
-                        })
-                        logger.info(f"[CitationExtraction] Consolidated {len(result.reasoning_steps)} reasoning steps into a single citation (fallback path)")
-                    
-                    logger.info(f"[CitationExtraction] Successfully parsed JSON from LLM response")
+                    for cit in parsed_data:
+                        if isinstance(cit, dict):
+                            citations.append({
+                                "tool": cit.get("tool"),
+                                "purpose": cit.get("purpose", "No purpose provided"),
+                                "arguments": cit.get("arguments", {}),
+                                "type": cit.get("type", "tool_call"),
+                                "source": "llm_generation",
+                            })
+                    logger.info(f"[CitationGeneration] Parsed {len(citations)} citations from JSON")
                     return citations
-                except (json.JSONDecodeError, ValueError) as parse_error:
-                    logger.error(
-                        "[CitationExtraction] Failed to parse extracted JSON: %s. JSON string: %s",
-                        parse_error,
-                        json_str[:500]
-                    )
-            else:
-                logger.error(
-                    "[CitationExtraction] Could not extract JSON from LLM response. Response: %s",
-                    response_content[:1000]
-                )
+                except json.JSONDecodeError as parse_error:
+                    logger.error(f"[CitationGeneration] Failed to parse JSON: {parse_error}")
             
-            # If all else fails, return empty list
-            logger.warning("[CitationExtraction] LLM extraction failed, returning empty citations")
+            logger.warning("[CitationGeneration] LLM generation failed, returning empty citations")
             return []
             
     except Exception as e:
-        logger.error(f"[CitationExtraction] Error in LLM-based extraction: {e}", exc_info=True)
+        logger.error(f"[CitationGeneration] Error generating citations: {e}", exc_info=True)
         return []
-
-
-def _extract_justifications_from_deep_agents(
-    agent_result_dict: dict,
-    agent_id: str
-) -> list:
-    """
-    Extract justifications from deep agents response.
-    
-    Deep agents automatically generates justifications for tool calls and subagent calls.
-    This function extracts those justifications to build citations.
-    
-    Args:
-        agent_result_dict: The result dictionary from deep_agent.ainvoke()
-        agent_id: Agent ID for logging purposes
-    
-    Returns:
-        List of justifications with structure:
-        {
-            "type": "tool_call" | "subagent_call" | "reasoning",
-            "tool_name" | "subagent_name": str,
-            "justification": str,
-            "arguments": dict,
-            "result": any,
-            "source": "deep_agents"
-        }
-    """
-    justifications = []
-    
-    if not isinstance(agent_result_dict, dict):
-        logger.debug(f"📋 [Justifications] Agent result is not a dict, type: {type(agent_result_dict)}")
-        return justifications
-    
-    messages = agent_result_dict.get("messages", [])
-    logger.info(f"📋 [Justifications] Extracting from {len(messages)} messages for agent {agent_id}")
-    
-    # Track tool results to match with tool calls
-    tool_results = {}
-    
-    for i, msg in enumerate(messages):
-        # Initialize variables to avoid NameError
-        msg_role = "unknown"
-        msg_type = "unknown"
-        tool_calls = []
-        
-        # Handle both dict and LangChain message objects
-        if isinstance(msg, dict):
-            msg_role = msg.get("role", "")
-            msg_type = msg.get("type", "")
-            tool_calls = msg.get("tool_calls", [])
-        else:
-            # Handle LangChain message objects
-            try:
-                msg_type = getattr(msg, "type", None) or (getattr(msg, "__class__", {}).__name__ if hasattr(msg, "__class__") else "unknown")
-                # Determine role from message type
-                if "Human" in str(msg_type) or "human" in str(msg_type).lower():
-                    msg_role = "user"
-                elif "AI" in str(msg_type) or "ai" in str(msg_type).lower() or "Assistant" in str(msg_type):
-                    msg_role = "assistant"
-                elif "Tool" in str(msg_type) or "tool" in str(msg_type).lower():
-                    msg_role = "tool"
-                else:
-                    msg_role = "unknown"
-                
-                # Get tool_calls from LangChain message object
-                tool_calls = getattr(msg, "tool_calls", []) or []
-                logger.debug(f"📋 [Justifications] Message {i} is LangChain object: {msg_type}, role: {msg_role}, has {len(tool_calls)} tool_calls")
-            except Exception as e:
-                logger.warning(f"📋 [Justifications] Error processing message {i}: {e}")
-                continue
-
-        # Extract tool call justifications from assistant messages
-        if msg_role == "assistant":
-            if not tool_calls:
-                logger.debug(f"📋 [Justifications] Message {i} is assistant but has no tool_calls")
-                continue
-                
-            logger.debug(f"📋 [Justifications] Processing {len(tool_calls)} tool calls from assistant message {i}")
-            
-            for j, tc in enumerate(tool_calls):
-                if not isinstance(tc, dict):
-                    # Handle LangChain tool call objects
-                    tool_name = getattr(tc, "name", None)
-                    tool_args = getattr(tc, "args", {})
-                    tool_id = getattr(tc, "id", None)
-                    
-                    # Check for justification attributes
-                    justification = (
-                        getattr(tc, "justification", None) or
-                        getattr(tc, "reason", None) or
-                        getattr(tc, "rationale", None) or
-                        getattr(tc, "explanation", None) or
-                        getattr(tc, "purpose", None)
-                    )
-                    
-                    # Also check additional_kwargs and response_metadata
-                    if not justification:
-                        additional_kwargs = getattr(tc, "additional_kwargs", {}) or {}
-                        response_metadata = getattr(tc, "response_metadata", {}) or {}
-                        justification = (
-                            additional_kwargs.get("justification") or
-                            additional_kwargs.get("reason") or
-                            response_metadata.get("justification") or
-                            response_metadata.get("reason")
-                        )
-                    
-                    if justification:
-                        # Validate justification quality
-                        is_valid, validated_justification = _validate_justification(justification, tool_name)
-                        if is_valid:
-                            logger.info(f"📋 [Justifications] Found valid justification for tool call {j} ({tool_name}): {validated_justification[:100]}")
-                            justifications.append({
-                                "type": "tool_call",
-                                "tool_name": tool_name,
-                                "justification": validated_justification,
-                                "arguments": tool_args if isinstance(tool_args, dict) else {},
-                                "tool_id": tool_id,
-                                "source": "deep_agents",
-                                "result": tool_results.get(tool_id),  # Match with result if available
-                            })
-                        else:
-                            logger.warning(f"📋 [Justifications] Invalid justification for tool call {j} ({tool_name}), will use inference: {justification[:50]}")
-                            # Store for inference later
-                            justifications.append({
-                                "type": "tool_call",
-                                "tool_name": tool_name,
-                                "justification": None,  # Mark for inference
-                                "arguments": tool_args if isinstance(tool_args, dict) else {},
-                                "tool_id": tool_id,
-                                "source": "deep_agents_needs_inference",
-                                "result": tool_results.get(tool_id),
-                            })
-                else:
-                    # Handle dict-based tool calls
-                    tool_name = tc.get("name", "unknown")
-                    tool_args = tc.get("args", {}) or tc.get("arguments", {})
-                    tool_id = tc.get("id", "")
-                    
-                    # Check for justification in various possible fields
-                    justification = (
-                        tc.get("justification") or
-                        tc.get("reason") or
-                        tc.get("rationale") or
-                        tc.get("explanation") or
-                        tc.get("purpose")
-                    )
-                    
-                    if justification:
-                        # Validate justification quality
-                        is_valid, validated_justification = _validate_justification(justification, tool_name)
-                        if is_valid:
-                            logger.info(f"📋 [Justifications] Found valid justification for tool call {j} ({tool_name}): {validated_justification[:100]}")
-                            justifications.append({
-                                "type": "tool_call",
-                                "tool_name": tool_name,
-                                "justification": validated_justification,
-                                "arguments": tool_args if isinstance(tool_args, dict) else {},
-                                "tool_id": tool_id,
-                                "source": "deep_agents",
-                                "result": tool_results.get(tool_id),  # Match with result if available
-                            })
-                        else:
-                            logger.warning(f"📋 [Justifications] Invalid justification for tool call {j} ({tool_name}), will use inference: {justification[:50]}")
-                            # Store for inference later
-                            justifications.append({
-                                "type": "tool_call",
-                                "tool_name": tool_name,
-                                "justification": None,  # Mark for inference
-                                "arguments": tool_args if isinstance(tool_args, dict) else {},
-                                "tool_id": tool_id,
-                                "source": "deep_agents_needs_inference",
-                                "result": tool_results.get(tool_id),
-                            })
-                    else:
-                        logger.debug(f"📋 [Justifications] Tool call {j} ({tool_name}) has no justification field")
-        
-        # Extract tool results to match with tool calls
-        elif msg_role == "tool":
-            if isinstance(msg, dict):
-                tool_name = msg.get("name", "unknown")
-                tool_result = msg.get("content", "")
-                tool_call_id = msg.get("tool_call_id") or msg.get("id", "")
-            else:
-                # Handle LangChain ToolMessage objects
-                tool_name = getattr(msg, "name", "unknown")
-                tool_result = getattr(msg, "content", "")
-                tool_call_id = getattr(msg, "tool_call_id", None) or getattr(msg, "id", None)
-            
-            # Try to parse tool result as JSON
-            try:
-                import json
-                if isinstance(tool_result, str):
-                    tool_result = json.loads(tool_result)
-            except:
-                pass
-            
-            # Store tool result for matching with tool calls
-            if tool_call_id:
-                tool_results[tool_call_id] = tool_result
-                logger.debug(f"📋 [Justifications] Stored tool result for tool_call_id {tool_call_id}")
-        
-        # Check for subagent call justifications
-        # Subagent results might be in message content or as separate metadata
-        msg_str = str(msg).lower()
-        if "subagent" in msg_str or "sub_agent" in msg_str:
-            # Check if this message contains subagent call information
-            if isinstance(msg, dict):
-                subagent_name = msg.get("subagent_name") or msg.get("sub_agent_name")
-                subagent_justification = (
-                    msg.get("justification") or
-                    msg.get("reason") or
-                    msg.get("rationale")
-                )
-                subagent_input = msg.get("input", {})
-                subagent_result = msg.get("result") or msg.get("content", "")
-            else:
-                # Handle LangChain message objects
-                subagent_name = getattr(msg, "subagent_name", None) or getattr(msg, "sub_agent_name", None)
-                subagent_justification = (
-                    getattr(msg, "justification", None) or
-                    getattr(msg, "reason", None) or
-                    getattr(msg, "rationale", None)
-                )
-                subagent_input = getattr(msg, "input", {})
-                subagent_result = getattr(msg, "result", None) or getattr(msg, "content", "")
-            
-            if subagent_name and subagent_justification:
-                logger.info(f"📋 [Justifications] Found subagent justification for {subagent_name}: {subagent_justification[:100]}")
-                justifications.append({
-                    "type": "subagent_call",
-                    "subagent_name": subagent_name,
-                    "justification": subagent_justification,
-                    "arguments": subagent_input,
-                    "result": subagent_result,
-                    "source": "deep_agents",
-                })
-    
-    # Match tool results with justifications
-    for j in justifications:
-        if j.get("tool_id") and j.get("tool_id") in tool_results:
-            j["result"] = tool_results[j["tool_id"]]
-    
-    # Count valid vs invalid justifications
-    valid_count = sum(1 for j in justifications if j.get("justification") is not None)
-    needs_inference_count = sum(1 for j in justifications if j.get("justification") is None and j.get("source") == "deep_agents_needs_inference")
-    
-    logger.info(f"📋 [Justifications] Extracted {len(justifications)} justifications from deep agents response")
-    logger.info(f"📋 [Justifications] Valid: {valid_count}, Need inference: {needs_inference_count}")
-    return justifications
 
 
 async def process_chat_message(message: ChatMessage) -> ChatResponse:
@@ -1430,209 +1147,160 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
             try:
                 logger.info(f"Loading agent {agent_id} from agent_factory service")
                 
-                # Load agent config from agent_factory service
-                async with httpx.AsyncClient(timeout=30.0) as client:
-                    # agent_factory endpoint expects user_id as query parameter
-                    agent_factory_url = f"{AGENT_FACTORY_URL}/api/agents/{agent_id}"
-                    params = {}
-                    if message.user_id:
-                        params["user_id"] = message.user_id
+                # Try to load agent config from Redis cache first (only if Redis is available)
+                agent_config = None
+                redis_available = await _is_redis_available()
+                if redis_available:
+                    try:
+                        from ..utils.agent_cache import get_cached_agent_config
+                        cached_config = await get_cached_agent_config(agent_id, message.user_id or "unknown")
+                        if cached_config:
+                            agent_config = cached_config
+                            logger.info(f"📥 Loaded agent config from Redis cache for {agent_id}")
+                    except Exception as e:
+                        logger.debug(f"Could not load from Redis cache: {e}")
+                
+                # If not in Redis cache, load from agent_factory service
+                if not agent_config:
+                    async with httpx.AsyncClient(timeout=30.0) as client:
+                        # agent_factory endpoint expects user_id as query parameter
+                        agent_factory_url = f"{AGENT_FACTORY_URL}/api/agents/{agent_id}"
+                        params = {}
+                        if message.user_id:
+                            params["user_id"] = message.user_id
+                        
+                        response = await client.get(agent_factory_url, params=params)
+                        if response.status_code == 404:
+                            logger.warning(f"Agent {agent_id} not found, falling back to default agent")
+                            agent_id = None  # Fall back to default
+                        elif response.status_code != 200:
+                            logger.error(f"Failed to load agent {agent_id}: {response.status_code} - {response.text}")
+                            agent_id = None  # Fall back to default
+                        else:
+                            agent_config = response.json()
+                            # Try to cache in Redis (only if Redis is available)
+                            if redis_available:
+                                try:
+                                    from ..utils.agent_cache import cache_agent_config
+                                    await cache_agent_config(agent_id, message.user_id or "unknown", agent_config)
+                                except Exception as e:
+                                    logger.debug(f"Could not cache agent config in Redis: {e}")
+                
+                if agent_config:
+                    logger.info(f"Successfully loaded agent config for {agent_id}: {agent_config.get('name', 'Unknown')}")
+                    logger.info(f"Agent config has {len(agent_config.get('tools', []))} tools configured")
+                    logger.info(f"Agent config has {len(agent_config.get('sub_agents', []))} sub-agents configured: {[sa.get('name') for sa in agent_config.get('sub_agents', [])]}")
                     
-                    response = await client.get(agent_factory_url, params=params)
-                    if response.status_code == 404:
-                        logger.warning(f"Agent {agent_id} not found, falling back to default agent")
-                        agent_id = None  # Fall back to default
-                    elif response.status_code != 200:
-                        logger.error(f"Failed to load agent {agent_id}: {response.status_code} - {response.text}")
-                        agent_id = None  # Fall back to default
-                    else:
-                        agent_config = response.json()
-                        logger.info(f"Successfully loaded agent config for {agent_id}: {agent_config.get('name', 'Unknown')}")
-                        logger.info(f"Agent config has {len(agent_config.get('tools', []))} tools configured")
-                        logger.info(f"Agent config has {len(agent_config.get('sub_agents', []))} sub-agents configured: {[sa.get('name') for sa in agent_config.get('sub_agents', [])]}")
+                    # Check if citations are enabled for this agent
+                    metadata = agent_config.get("metadata", {})
+                    if isinstance(metadata, str):
+                        metadata = json.loads(metadata)
+                    enable_citations = metadata.get("enable_citations", False)
+                    logger.info(f"Agent {agent_id} citations enabled: {enable_citations}")
+                    
+                    # Note: Citation instructions removed - we now use LLM generation instead of extraction
+                    
+                    # Ensure agent_id is in config (required by factory)
+                    if "agent_id" not in agent_config:
+                        agent_config["agent_id"] = agent_id
+                        logger.info(f"Added agent_id to config: {agent_id}")
+                    
+                    # Create Deep Agent instance using factory
+                    try:
+                        # Import factory directly - _get_or_create_agent will handle the actual factory import
+                        # Use cache to get or create agent instance
+                        # Same agent instance will be reused for resume
+                        agent_data = await _get_or_create_agent(
+                            agent_id,
+                            message.user_id or "unknown",
+                            agent_config
+                        )
                         
-                        # Check if citations are enabled for this agent
-                        metadata = agent_config.get("metadata", {})
+                        if not agent_data:
+                            logger.error(f"❌ Failed to create agent {agent_id}")
+                            raise Exception(f"Failed to create agent {agent_id}")
+                        
+                        deep_agent = agent_data["deep_agent"]
+                        checkpointer = agent_data.get("checkpointer")
+                        
+                        logger.info(f"✅ Using agent instance for {agent_id} (cached or newly created)")
+                        
+                        # Execute with Deep Agent (uses LangGraph format)
+                        # Pass session_id, document_id, and user_id in context for tool wrappers (knowledge_search isolation)
+                        import contextvars
+                        
+                        # Create context variables for execution isolation
+                        session_id_var = contextvars.ContextVar('session_id', default=None)
+                        document_id_var = contextvars.ContextVar('document_id', default=None)
+                        user_id_var = contextvars.ContextVar('user_id', default=None)
+                        
+                        # Set context before agent execution
+                        session_id_var.set(message.session_id)
+                        user_id_var.set(message.user_id if hasattr(message, 'user_id') else None)
+                        
+                        # Extract document_id from metadata if available
+                        document_id = None
+                        if message.metadata and isinstance(message.metadata, dict):
+                            document_id = message.metadata.get("document_id")
+                        if document_id:
+                            document_id_var.set(document_id)
+                            logger.info(f"📄 Setting document_id context: {document_id}")
+                        
+                        # Use composite thread_id (session_id:agent_id) for checkpointer isolation per agent
+                        # This ensures each agent has its own isolated checkpointer state even within the same session
+                        composite_thread_id = f"{message.session_id}:{agent_id}" if agent_id else message.session_id
+                        config = {"configurable": {"thread_id": composite_thread_id}}
+                        logger.info(f"🔑 Using composite thread_id: {composite_thread_id} for checkpointer isolation (agent_id: {agent_id})")
+                        
+                        # Log before invocation
+                        # HIL config can be in metadata (new format) or hil_config (old format)
+                        metadata = agent_config.get('metadata', {})
                         if isinstance(metadata, str):
-                            import json
-                            metadata = json.loads(metadata)
-                        enable_citations = metadata.get("enable_citations", False)
-                        logger.info(f"Agent {agent_id} citations enabled: {enable_citations}")
+                            try:
+                                metadata = json.loads(metadata)
+                            except:
+                                metadata = {}
                         
-                        # If citations are enabled, extend the system prompt with citation instructions
-                        if enable_citations:
-                            base_system_prompt = agent_config.get("system_prompt", "")
-                            # Generate tailored citation instructions
-                            citation_instruction = _generate_citation_instructions(agent_config, available_tools=None)
-                            extended_system_prompt = base_system_prompt + citation_instruction
-                            agent_config["system_prompt"] = extended_system_prompt
-                            logger.info(f"✅ [Citations] Extended system prompt with tailored citation instructions for agent {agent_id}")
+                        # Check both metadata and hil_config for HIL settings
+                        hil_config_dict = agent_config.get('hil_config', {})
+                        enable_hil = metadata.get('enable_hil') or hil_config_dict.get('enable_hil', False)
+                        critical_tools = metadata.get('critical_tools') or hil_config_dict.get('critical_tools', [])
                         
-                        # Ensure agent_id is in config (required by factory)
-                        if "agent_id" not in agent_config:
-                            agent_config["agent_id"] = agent_id
-                            logger.info(f"Added agent_id to config: {agent_id}")
+                        # If critical_tools is empty but hil_custom_rules exist, extract tool names
+                        if not critical_tools:
+                            hil_custom_rules = metadata.get('hil_custom_rules', [])
+                            if hil_custom_rules:
+                                tool_names_from_rules = set()
+                                for rule in hil_custom_rules:
+                                    if isinstance(rule, dict) and "tool_name" in rule:
+                                        tool_names_from_rules.add(rule["tool_name"])
+                                if tool_names_from_rules:
+                                    critical_tools = list(tool_names_from_rules)
+                                    logger.info(f"🔧 HIL: Extracted {len(critical_tools)} critical tools from custom rules: {critical_tools}")
                         
-                        # Create Deep Agent instance using factory
-                        try:
-                            # Import factory as a package to support relative imports
-                            project_root = Path(__file__).parent.parent.parent.parent.parent
-                            if str(project_root) not in sys.path:
-                                sys.path.insert(0, str(project_root))
-                            
-                            # Import with proper path handling - need to import as package
-                            services_path = Path(__file__).parent.parent.parent.parent
-                            if str(services_path) not in sys.path:
-                                sys.path.insert(0, str(services_path))
-                            
-                            # For relative imports to work, we need to import factory as part of the src package
-                            # Since the directory is "agent_factory" (with hyphen), we can't use normal imports
-                            # We'll use importlib to load it with proper package context
-                            agent_factory_dir = services_path / "agent_factory"
-                            agent_factory_src = agent_factory_dir / "src"
-                            
-                            # Add both directories to path
-                            if str(agent_factory_dir) not in sys.path:
-                                sys.path.insert(0, str(agent_factory_dir))
-                            if str(agent_factory_src) not in sys.path:
-                                sys.path.insert(0, str(agent_factory_src))
-                            
-                            # Create src package in sys.modules so relative imports work
-                            import types
-                            import importlib.util
-                            import importlib.machinery
-                            
-                            if "src" not in sys.modules:
-                                src_package = types.ModuleType("src")
-                                src_package.__path__ = [str(agent_factory_src)]
-                                src_package.__file__ = str(agent_factory_src / "__init__.py")
-                                sys.modules["src"] = src_package
-                            
-                            # Create a custom finder to handle src.* imports
-                            class SrcPackageFinder:
-                                """Custom finder for src.* modules."""
-                                def find_spec(self, name, path, target=None):
-                                    if name.startswith("src."):
-                                        module_name = name.split(".", 1)[1]  # Get part after "src."
-                                        module_path = agent_factory_src / f"{module_name}.py"
-                                        if module_path.exists():
-                                            loader = importlib.machinery.SourceFileLoader(name, str(module_path))
-                                            spec = importlib.util.spec_from_loader(name, loader)
-                                            return spec
-                                    return None
-                            
-                            # Install the custom finder
-                            if not any(isinstance(finder, SrcPackageFinder) for finder in sys.meta_path):
-                                sys.meta_path.insert(0, SrcPackageFinder())
-                            
-                            # Load factory module with package context
-                            factory_path = agent_factory_src / "factory.py"
-                            spec = importlib.util.spec_from_file_location("src.factory", factory_path)
-                            factory_module = importlib.util.module_from_spec(spec)
-                            
-                            # Set package attributes so relative imports work
-                            factory_module.__package__ = "src"
-                            factory_module.__name__ = "src.factory"
-                            factory_module.__file__ = str(factory_path)
-                            
-                            # Register in sys.modules before execution so sub-imports can find it
-                            sys.modules["src.factory"] = factory_module
-                            
-                            # Execute the module - this will trigger relative imports
-                            # The custom finder will handle imports like "from .tool_manager import"
-                            spec.loader.exec_module(factory_module)
-                            
-                            # Use cache to get or create agent instance
-                            # Same agent instance will be reused for resume
-                            agent_data = await _get_or_create_agent(
-                                agent_id,
-                                message.user_id or "unknown",
-                                agent_config
-                            )
-                            
-                            if not agent_data:
-                                logger.error(f"❌ Failed to create agent {agent_id}")
-                                raise Exception(f"Failed to create agent {agent_id}")
-                            
-                            deep_agent = agent_data["deep_agent"]
-                            checkpointer = agent_data.get("checkpointer")
-                            
-                            logger.info(f"✅ Using agent instance for {agent_id} (cached or newly created)")
-                            
-                            # Execute with Deep Agent (uses LangGraph format)
-                            # Pass session_id, document_id, and user_id in context for tool wrappers (knowledge_search isolation)
-                            import contextvars
-                            
-                            # Create context variables for execution isolation
-                            session_id_var = contextvars.ContextVar('session_id', default=None)
-                            document_id_var = contextvars.ContextVar('document_id', default=None)
-                            user_id_var = contextvars.ContextVar('user_id', default=None)
-                            
-                            # Set context before agent execution
-                            session_id_var.set(message.session_id)
-                            user_id_var.set(message.user_id if hasattr(message, 'user_id') else None)
-                            
-                            # Extract document_id from metadata if available
-                            document_id = None
-                            if message.metadata and isinstance(message.metadata, dict):
-                                document_id = message.metadata.get("document_id")
-                            if document_id:
-                                document_id_var.set(document_id)
-                                logger.info(f"📄 Setting document_id context: {document_id}")
-                            
-                            # Use session_id as thread_id for checkpointer (required for HIL)
-                            config = {"configurable": {"thread_id": message.session_id}}
-                            
-                            # Log before invocation
-                            # HIL config can be in metadata (new format) or hil_config (old format)
-                            metadata = agent_config.get('metadata', {})
-                            if isinstance(metadata, str):
-                                import json
-                                try:
-                                    metadata = json.loads(metadata)
-                                except:
-                                    metadata = {}
-                            
-                            # Check both metadata and hil_config for HIL settings
-                            hil_config_dict = agent_config.get('hil_config', {})
-                            enable_hil = metadata.get('enable_hil') or hil_config_dict.get('enable_hil', False)
-                            critical_tools = metadata.get('critical_tools') or hil_config_dict.get('critical_tools', [])
-                            
-                            # If critical_tools is empty but hil_custom_rules exist, extract tool names
-                            if not critical_tools:
-                                hil_custom_rules = metadata.get('hil_custom_rules', [])
-                                if hil_custom_rules:
-                                    tool_names_from_rules = set()
-                                    for rule in hil_custom_rules:
-                                        if isinstance(rule, dict) and "tool_name" in rule:
-                                            tool_names_from_rules.add(rule["tool_name"])
-                                    if tool_names_from_rules:
-                                        critical_tools = list(tool_names_from_rules)
-                                        logger.info(f"🔧 HIL: Extracted {len(critical_tools)} critical tools from custom rules: {critical_tools}")
-                            
-                            logger.info(f"🚀 HIL: Invoking agent {agent_id}")
-                            logger.info(f"🚀 HIL: Thread ID: {message.session_id}")
-                            logger.info(f"🚀 HIL: Checkpointer present: {checkpointer is not None}")
-                            logger.info(f"🚀 HIL: HIL enabled: {enable_hil}")
-                            logger.info(f"🚀 HIL: Critical tools configured: {critical_tools}")
-                            logger.info(f"🚀 HIL: Number of critical tools: {len(critical_tools)}")
-                            
-                            if not enable_hil:
-                                logger.warning(f"⚠️ HIL: HIL is NOT enabled for this agent! Interrupts will not work.")
-                            elif not critical_tools:
-                                logger.warning(f"⚠️ HIL: HIL is enabled but NO critical tools configured! Interrupts will not trigger.")
-                            else:
-                                logger.info(f"✅ HIL: HIL is enabled with {len(critical_tools)} critical tools - interrupts should work")
-                            
-                            # Track execution time for MLflow metrics
-                            import time
-                            execution_start_time = time.time()
-                            
-                            # Load agent-specific message history from database
-                            agent_specific_messages = []
-                            if agent_id:
-                                try:
-                                    from intellibooks_db.database import get_db_pool, MessageRepository
+                        logger.info(f"🚀 HIL: Invoking agent {agent_id}")
+                        composite_thread_id = f"{message.session_id}:{agent_id}" if agent_id else message.session_id
+                        logger.info(f"🚀 HIL: Thread ID: {composite_thread_id} (composite: session_id:agent_id)")
+                        logger.info(f"🚀 HIL: Checkpointer present: {checkpointer is not None}")
+                        logger.info(f"🚀 HIL: HIL enabled: {enable_hil}")
+                        logger.info(f"🚀 HIL: Critical tools configured: {critical_tools}")
+                        logger.info(f"🚀 HIL: Number of critical tools: {len(critical_tools)}")
+                        
+                        if not enable_hil:
+                            logger.warning(f"⚠️ HIL: HIL is NOT enabled for this agent! Interrupts will not work.")
+                        elif not critical_tools:
+                            logger.warning(f"⚠️ HIL: HIL is enabled but NO critical tools configured! Interrupts will not trigger.")
+                        else:
+                            logger.info(f"✅ HIL: HIL is enabled with {len(critical_tools)} critical tools - interrupts should work")
+                        
+                        # Track execution time for MLflow metrics
+                        execution_start_time = time.time()
+                        
+                        # Load agent-specific message history from database
+                        agent_specific_messages = []
+                        if agent_id:
+                            try:
+                                from intellibooks_db.database import get_db_pool, MessageRepository
                                     
                                     pool = await get_db_pool()
                                     if pool:
@@ -1664,7 +1332,6 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                 # Parse if it's a string
                                                 if isinstance(tool_calls, str):
                                                     try:
-                                                        import json
                                                         tool_calls = json.loads(tool_calls)
                                                     except (json.JSONDecodeError, TypeError):
                                                         logger.warning(f"Failed to parse tool_calls from string: {tool_calls}")
@@ -1681,7 +1348,6 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                     elif isinstance(tc, str):
                                                         # Try to parse string representation
                                                         try:
-                                                            import json
                                                             parsed = json.loads(tc)
                                                             if isinstance(parsed, dict):
                                                                 cleaned_tool_calls.append(parsed)
@@ -1697,7 +1363,6 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                 # Parse if it's a string
                                                 if isinstance(tool_results, str):
                                                     try:
-                                                        import json
                                                         tool_results = json.loads(tool_results)
                                                     except (json.JSONDecodeError, TypeError):
                                                         logger.warning(f"Failed to parse tool_results from string: {tool_results}")
@@ -1724,7 +1389,9 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                 existing_messages = channel_values["messages"]
                                     elif hasattr(checkpointer, 'list'):
                                         # Try to list checkpoints and get latest
-                                        list_config = {"configurable": {"thread_id": message.session_id}}
+                                        # Use same composite thread_id for consistency
+                                        composite_thread_id = f"{message.session_id}:{agent_id}" if agent_id else message.session_id
+                                        list_config = {"configurable": {"thread_id": composite_thread_id}}
                                         if asyncio.iscoroutinefunction(checkpointer.list):
                                             checkpoint_list = await checkpointer.list(list_config)
                                         else:
@@ -1846,7 +1513,6 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             # Log complete agent result structure for investigation
                             logger.info(f"🔍 [Deep Agents] Agent invocation completed for agent_id={agent_id}")
                             logger.info(f"🔍 [Deep Agents] Result type: {type(agent_result_dict)}")
-                            import json
                             # Clean agent result before logging to avoid encoding issues
                             from services.shared.text_cleaner import clean_dict_for_mlflow
                             cleaned_result = clean_dict_for_mlflow(agent_result_dict) if isinstance(agent_result_dict, dict) else agent_result_dict
@@ -1877,54 +1543,17 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                             if len(str(content)) > 500:
                                                 logger.info(f"  - Content length: {len(str(content))} chars")
                                         
-                                        # Log tool_calls with full details including justifications
+                                        # Log tool_calls
                                         if "tool_calls" in msg:
                                             tool_calls = msg.get("tool_calls", [])
                                             logger.info(f"  - Tool calls count: {len(tool_calls)}")
                                             for j, tc in enumerate(tool_calls):
-                                                logger.info(f"    Tool call {j}:")
                                                 if isinstance(tc, dict):
-                                                    logger.info(f"      - Keys: {list(tc.keys())}")
-                                                    logger.info(f"      - Name: {tc.get('name', 'N/A')}")
-                                                    logger.info(f"      - ID: {tc.get('id', 'N/A')}")
-                                                    logger.info(f"      - Arguments: {tc.get('arguments', {})}")
-                                                    # Check for justification fields
-                                                    justification = tc.get('justification') or tc.get('reason') or tc.get('rationale')
-                                                    if justification:
-                                                        logger.info(f"      - Justification: {justification}")
-                                                    else:
-                                                        logger.info(f"      - Justification: Not found (checked: justification, reason, rationale)")
+                                                    logger.info(f"    Tool call {j}: {tc.get('name', 'N/A')}")
                                                 else:
-                                                    # Handle LangChain tool call objects
-                                                    logger.info(f"      - Type: {type(tc)}")
-                                                    logger.info(f"      - Name: {getattr(tc, 'name', 'N/A')}")
-                                                    logger.info(f"      - Args: {getattr(tc, 'args', {})}")
-                                                    # Check for justification attributes
-                                                    justification = (
-                                                        getattr(tc, 'justification', None) or 
-                                                        getattr(tc, 'reason', None) or 
-                                                        getattr(tc, 'rationale', None) or
-                                                        getattr(tc, 'explanation', None) or
-                                                        getattr(tc, 'purpose', None)
-                                                    )
-                                                    if justification:
-                                                        logger.info(f"      - Justification: {justification}")
-                                                    else:
-                                                        # Also check if it's in additional_kwargs or response_metadata
-                                                        additional_kwargs = getattr(tc, 'additional_kwargs', {}) or {}
-                                                        response_metadata = getattr(tc, 'response_metadata', {}) or {}
-                                                        justification = (
-                                                            additional_kwargs.get('justification') or
-                                                            additional_kwargs.get('reason') or
-                                                            response_metadata.get('justification') or
-                                                            response_metadata.get('reason')
-                                                        )
-                                                        if justification:
-                                                            logger.info(f"      - Justification (from metadata): {justification}")
-                                                        else:
-                                                            logger.info(f"      - Justification: Not found (checked attributes and metadata)")
+                                                    logger.info(f"    Tool call {j}: {getattr(tc, 'name', 'N/A')}")
                                         
-                                        # Log any other fields that might contain justifications
+                                        # Log any other fields
                                         for key in msg.keys():
                                             if key not in ['role', 'content', 'tool_calls']:
                                                 value = msg.get(key)
@@ -1952,48 +1581,10 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                         if tool_calls:
                                             logger.info(f"  - Tool calls count: {len(tool_calls)}")
                                             for j, tc in enumerate(tool_calls):
-                                                logger.info(f"    Tool call {j}:")
                                                 if isinstance(tc, dict):
-                                                    logger.info(f"      - Keys: {list(tc.keys())}")
-                                                    logger.info(f"      - Name: {tc.get('name', 'N/A')}")
-                                                    logger.info(f"      - ID: {tc.get('id', 'N/A')}")
-                                                    logger.info(f"      - Arguments: {tc.get('arguments', {})}")
-                                                    # Check for justification fields
-                                                    justification = tc.get('justification') or tc.get('reason') or tc.get('rationale') or tc.get('explanation') or tc.get('purpose')
-                                                    if justification:
-                                                        logger.info(f"      - Justification: {justification}")
-                                                    else:
-                                                        logger.info(f"      - Justification: Not found (checked: justification, reason, rationale, explanation, purpose)")
+                                                    logger.info(f"    Tool call {j}: {tc.get('name', 'N/A')}")
                                                 else:
-                                                    # Handle LangChain tool call objects
-                                                    logger.info(f"      - Type: {type(tc)}")
-                                                    logger.info(f"      - Name: {getattr(tc, 'name', 'N/A')}")
-                                                    logger.info(f"      - Args: {getattr(tc, 'args', {})}")
-                                                    logger.info(f"      - ID: {getattr(tc, 'id', 'N/A')}")
-                                                    # Check for justification attributes
-                                                    justification = (
-                                                        getattr(tc, 'justification', None) or 
-                                                        getattr(tc, 'reason', None) or 
-                                                        getattr(tc, 'rationale', None) or
-                                                        getattr(tc, 'explanation', None) or
-                                                        getattr(tc, 'purpose', None)
-                                                    )
-                                                    if justification:
-                                                        logger.info(f"      - Justification: {justification}")
-                                                    else:
-                                                        # Also check if it's in additional_kwargs or response_metadata
-                                                        additional_kwargs = getattr(tc, 'additional_kwargs', {}) or {}
-                                                        response_metadata = getattr(tc, 'response_metadata', {}) or {}
-                                                        justification = (
-                                                            additional_kwargs.get('justification') or
-                                                            additional_kwargs.get('reason') or
-                                                            response_metadata.get('justification') or
-                                                            response_metadata.get('reason')
-                                                        )
-                                                        if justification:
-                                                            logger.info(f"      - Justification (from metadata): {justification}")
-                                                        else:
-                                                            logger.info(f"      - Justification: Not found (checked attributes and metadata)")
+                                                    logger.info(f"    Tool call {j}: {getattr(tc, 'name', 'N/A')}")
                                         
                                         # Try to get attributes if it's an object
                                         if hasattr(msg, '__dict__'):
@@ -2007,7 +1598,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                         if response_metadata:
                                             logger.info(f"  - Response metadata keys: {list(response_metadata.keys())}")
                                 
-                                # Log other top-level keys that might contain justifications or metadata
+                                # Log other top-level keys
                                 for key in agent_result_dict.keys():
                                     if key not in ['messages', '__interrupt__']:
                                         value = agent_result_dict.get(key)
@@ -2123,7 +1714,6 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                     else:
                                         logger.warning(f"📊 ⚠️ MLflow execution logging attempted but returned no run_id for agent_id={agent_id}")
                                 else:
-                                    import os
                                     mlflow_enabled = os.getenv("MLFLOW_ENABLED", "false")
                                     mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "not set")
                                     logger.warning(f"📊 ⚠️ MLflow is DISABLED. MLFLOW_ENABLED={mlflow_enabled}, MLFLOW_TRACKING_URI={mlflow_uri}")
@@ -2134,7 +1724,6 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 logger.debug(f"📊 [MLflow] Import error details:\n{traceback.format_exc()}")
                             except Exception as e:
                                 logger.error(f"📊 ❌ Failed to log execution metrics to MLflow: {e}", exc_info=True)
-                                import os
                                 mlflow_enabled = os.getenv("MLFLOW_ENABLED", "false")
                                 mlflow_uri = os.getenv("MLFLOW_TRACKING_URI", "not set")
                                 logger.error(f"📊 [MLflow] Config check - ENABLED: {mlflow_enabled}, URI: {mlflow_uri}")
@@ -2266,11 +1855,12 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                             logger.info(f"🔍 HIL: Full hil_config: {hil_config}")
                                             
                                             # Store interrupt info in session for resume
-                                            import json
+                                            # Use composite thread_id (session_id:agent_id) for agent isolation
+                                            composite_thread_id = f"{message.session_id}:{agent_id}" if agent_id else message.session_id
                                             interrupt_data = {
                                                 "action_requests": action_requests,
                                                 "review_configs": review_configs,
-                                                "thread_id": message.session_id,  # Use session_id as thread_id
+                                                "thread_id": composite_thread_id,  # Use composite thread_id for agent isolation
                                             }
                                             
                                             # Evaluate decisions for each action using decision handler
@@ -2344,7 +1934,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                     resume_command = Command(resume={"decisions": auto_approved_decisions})
                                                     
                                                     logger.info(f"🔄 HIL AUTO-APPROVE: Resuming agent with Command(resume={{'decisions': {len(auto_approved_decisions)} decisions}})")
-                                                    logger.info(f"🔄 HIL AUTO-APPROVE: Thread ID: {message.session_id}")
+                                                    logger.info(f"🔄 HIL AUTO-APPROVE: Thread ID: {composite_thread_id} (composite: session_id:agent_id)")
                                                     
                                                     resume_result = await deep_agent.ainvoke(resume_command, config=config)
                                                        
@@ -2484,7 +2074,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                                         auto_approved_indices=auto_approved_indices,  # Store which action indices were auto-approved
                                                     )
                                                     logger.info(f"🔔 HIL: Stored interrupt data for session {message.session_id}")
-                                                    logger.info(f"🔔 HIL: Thread ID for resume: {message.session_id} (checkpointer will preserve conversation state)")
+                                                    logger.info(f"🔔 HIL: Thread ID for resume: {composite_thread_id} (composite: session_id:agent_id, checkpointer will preserve conversation state)")
                                                 except Exception as e:
                                                     logger.warning(f"⚠️ HIL: Failed to store interrupt data: {e}. Will try to resume without stored data.")
                                                 
@@ -2564,12 +2154,14 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             else:
                                 response_content = str(agent_result_dict)
                             
-                            # Build comprehensive citations/justifications if citations are enabled
+                            # Enrich response with tool results if it's too generic
+                            response_content = _enrich_response_with_tool_results(response_content, agent_result_dict)
+                            
+                            # Generate citations if citations are enabled
                             citations = []
                             if enable_citations:
                                 # Log full agent result for debugging (JSON serialized)
                                 try:
-                                    import json
                                     logger.info(
                                         "📋 [Citations] Full agent_result_dict JSON: %s",
                                         json.dumps(agent_result_dict, default=str, ensure_ascii=True),
@@ -2577,243 +2169,52 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                 except Exception as log_error:
                                     logger.warning(f"📋 [Citations] Failed to serialize agent_result_dict: {log_error}")
 
-                                # First, try to extract justifications from deep agents response
-                                logger.info(f"📋 [Citations] Extracting justifications from deep agents response...")
-                                justifications = _extract_justifications_from_deep_agents(agent_result_dict, agent_id)
-                                
-                                if justifications:
-                                    logger.info(f"📋 [Citations] Found {len(justifications)} justifications from deep agents")
-                                    # Build citations from justifications
-                                    # Citation schema:
-                                    # {
-                                    #   "tool": str,                    # Tool name (for tool_call type)
-                                    #   "subagent": str,                # Subagent name (for subagent_call type)
-                                    #   "purpose": str,                 # Justification text from deep agents
-                                    #   "arguments": dict,              # Tool/subagent arguments
-                                    #   "source": str,                  # "deep_agents_justification" or "manual_extraction"
-                                    #   "type": str,                    # "tool_call", "subagent_call", "reasoning", "agent_metadata"
-                                    #   "result_summary": str,          # Optional: Summary of tool/subagent result
-                                    #   "tool_id": str,                 # Optional: Tool call ID for matching
-                                    #   "sources": list,                # Optional: Knowledge sources (for knowledge_search)
-                                    #   "sql": str,                     # Optional: SQL query (for database queries)
-                                    #   "rows_returned": int,           # Optional: Number of rows (for database queries)
-                                    # }
-                                    # Count total tool calls for metrics
-                                    total_tool_calls = sum(1 for j in justifications if j.get("type") == "tool_call")
-                                    
-                                    for j in justifications:
-                                        # Handle justifications that need inference
-                                        justification_text = j.get("justification")
-                                        if not justification_text and j.get("source") == "deep_agents_needs_inference":
-                                            # Infer justification
-                                            tool_name = j.get("tool_name")
-                                            tool_args = j.get("arguments", {})
-                                            tool_result = j.get("result")
-                                            justification_text = _infer_justification_from_tool_call(
-                                                tool_name=tool_name,
-                                                tool_args=tool_args,
-                                                tool_result=tool_result,
-                                                user_query=message.content if hasattr(message, 'content') else None,
-                                                agent_config=agent_config
-                                            )
-                                            logger.info(f"📋 [Citations] Inferred justification for {tool_name}: {justification_text[:100]}")
-                                        
-                                        citation = {
-                                            "tool": j.get("tool_name") or j.get("subagent_name"),
-                                            "purpose": justification_text or "No justification provided",
-                                            "arguments": j.get("arguments", {}),
-                                            "source": "deep_agents_justification" if justification_text else "inferred_justification",
-                                            "type": j.get("type", "tool_call"),
-                                        }
-                                        
-                                        # Add tool_id if available
-                                        if j.get("tool_id"):
-                                            citation["tool_id"] = j.get("tool_id")
-                                        
-                                        # Add result if available
-                                        tool_result = j.get("result")
-                                        
-                                        # Enrich citation with additional context
-                                        citation = _enrich_citation(
-                                            citation=citation,
-                                            agent_config=agent_config,
-                                            tool_result=tool_result,
-                                            user_query=message.content if hasattr(message, 'content') else None
-                                        )
-                                        
-                                        # Add subagent-specific fields
-                                        if j.get("type") == "subagent_call":
-                                            citation["subagent"] = j.get("subagent_name")
-                                        
-                                        # Add knowledge sources if this is a knowledge_search tool
-                                        if j.get("tool_name") == "knowledge_search" and tool_result:
-                                            if isinstance(tool_result, dict) and tool_result.get("sources"):
-                                                citation["sources"] = tool_result.get("sources")
-                                        
-                                        # Add SQL-specific fields for database queries
-                                        if j.get("tool_name") in ["execute_sql_query", "query_database", "create_sql_query"]:
-                                            args = j.get("arguments", {})
-                                            if args.get("query"):
-                                                citation["sql"] = args.get("query")[:200] if len(args.get("query", "")) > 200 else args.get("query")
-                                        
-                                        citations.append(citation)
-                                        logger.info(f"📋 [Citations] Added citation for {citation.get('tool') or citation.get('subagent')}: {citation.get('purpose')[:100]}")
-                                    
-                                    # Calculate and log metrics
-                                    metrics = _calculate_citation_metrics(justifications, citations, total_tool_calls)
-                                    logger.info(f"📋 [Citations] Metrics: extraction_rate={metrics['extraction_rate']:.2%}, avg_length={metrics['avg_justification_length']:.0f} chars, citations_built={metrics['citations_built']}")
-                                    
-                                    logger.info(f"📋 [Citations] Built {len(citations)} citations from deep agents justifications")
-                                else:
-                                    logger.info(f"📋 [Citations] No justifications found in deep agents response, using LLM-based extraction...")
-                                    
-                                    # Use LLM-based extraction as fallback
-                                    try:
-                                        llm_citations = await _extract_citations_with_llm(
-                                            agent_result_dict,
-                                            agent_id,
-                                            agent_config
-                                        )
-                                        
-                                        if llm_citations:
-                                            logger.info(f"📋 [Citations] LLM extracted {len(llm_citations)} citations")
-                                            
-                                            # Enrich citations with additional context
-                                            for citation in llm_citations:
-                                                # Enrich with tool descriptions and result summaries
-                                                enriched_citation = _enrich_citation(
-                                                    citation=citation,
-                                                    agent_config=agent_config,
-                                                    tool_result=None,  # Tool results are already in citation
-                                                    user_query=message.content if hasattr(message, 'content') else None
-                                                )
-                                                citations.append(enriched_citation)
-                                            
-                                            logger.info(f"📋 [Citations] Built {len(citations)} citations from LLM extraction")
-                                        else:
-                                            logger.warning(f"📋 [Citations] LLM extraction returned no citations")
-                                            
-                                            # Final fallback: Try to get sources from knowledge_search cache
-                                            try:
-                                                from services.agent_factory.src.factory import _knowledge_search_sources_cache
-                                                cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
-                                                if cached_sources:
-                                                    logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache as final fallback")
-                                                    citations.append({
-                                                        "tool": "knowledge_search",
-                                                        "purpose": "Searched knowledge base for information",
-                                                        "sources": cached_sources,
-                                                        "source": "cache_fallback",
-                                                        "type": "tool_call",
-                                                    })
-                                                    _knowledge_search_sources_cache.pop(agent_id, None)
-                                            except Exception as cache_error:
-                                                logger.debug(f"Could not get sources from cache: {cache_error}")
-                                            
-                                    except Exception as llm_error:
-                                        logger.error(f"📋 [Citations] LLM extraction failed: {llm_error}", exc_info=True)
-                                        # Don't add generic citations - only show citations when there's actual justification
-                                        logger.info(f"📋 [Citations] No citations extracted. Skipping generic agent metadata citation.")
-                                
-                                logger.info(f"📋 Built {len(citations)} citations/justifications for agent response")
-                            
-                            # Extract follow-up suggestions from agent response
-                            # First, try to extract from generate_followup_suggestions tool calls
-                            suggestions = []
-                            
-                            # Look for tool calls to generate_followup_suggestions
-                            if isinstance(agent_result_dict, dict):
-                                messages = agent_result_dict.get("messages", [])
-                                
-                                # Track tool results by tool_call_id
-                                tool_results = {}
-                                for msg in messages:
-                                    # Handle both dict and LangChain message objects
-                                    msg_role = None
-                                    tool_call_id = None
-                                    tool_name = None
-                                    tool_content = None
-                                    
-                                    if isinstance(msg, dict):
-                                        msg_role = msg.get("role", "")
-                                        tool_call_id = msg.get("tool_call_id") or msg.get("id")
-                                        tool_name = msg.get("name", "")
-                                        tool_content = msg.get("content", "")
-                                    else:
-                                        # Handle LangChain ToolMessage objects
-                                        try:
-                                            msg_type = str(type(msg).__name__).lower()
-                                            if "tool" in msg_type:
-                                                msg_role = "tool"
-                                                tool_call_id = getattr(msg, "tool_call_id", None) or getattr(msg, "id", None)
-                                                tool_name = getattr(msg, "name", "unknown")
-                                                tool_content = getattr(msg, "content", "")
-                                        except Exception:
-                                            continue
-                                    
-                                    if msg_role == "tool" and tool_call_id and tool_name == "generate_followup_suggestions":
-                                        tool_results[tool_call_id] = tool_content
-                                
-                                # Find tool calls and match with results
-                                for msg in messages:
-                                    msg_role = None
-                                    tool_calls = []
-                                    
-                                    if isinstance(msg, dict):
-                                        msg_role = msg.get("role", "")
-                                        tool_calls = msg.get("tool_calls", [])
-                                    else:
-                                        # Handle LangChain AssistantMessage objects
-                                        try:
-                                            msg_type = str(type(msg).__name__).lower()
-                                            if "assistant" in msg_type or "ai" in msg_type:
-                                                msg_role = "assistant"
-                                                tool_calls = getattr(msg, "tool_calls", []) or []
-                                        except Exception:
-                                            continue
-                                    
-                                    if msg_role == "assistant" and tool_calls:
-                                        for tc in tool_calls:
-                                            tool_name = None
-                                            tool_id = None
-                                            
-                                            if isinstance(tc, dict):
-                                                tool_name = tc.get("name", "")
-                                                tool_id = tc.get("id", "")
-                                            else:
-                                                # Handle LangChain tool call objects
-                                                try:
-                                                    tool_name = getattr(tc, "name", None)
-                                                    tool_id = getattr(tc, "id", None)
-                                                except Exception:
-                                                    continue
-                                            
-                                            if tool_name == "generate_followup_suggestions" and tool_id and tool_id in tool_results:
-                                                # Parse tool result
-                                                try:
-                                                    import json
-                                                    tool_result_str = tool_results[tool_id]
-                                                    result_data = json.loads(tool_result_str)
-                                                    followups = result_data.get("followups", [])
-                                                    if followups:
-                                                        suggestions.extend(followups)
-                                                        logger.info(f"📋 [Followups] Extracted {len(followups)} followups from tool call: {result_data.get('generation_strategy', 'unknown')}")
-                                                except Exception as e:
-                                                    logger.warning(f"Failed to parse followup tool result: {e}")
-                            
-                            # Fallback to old extraction method if no tool-based followups found
-                            if not suggestions:
+                                # Generate citations using LLM
+                                logger.info(f"📋 [Citations] Generating citations using LLM...")
                                 try:
-                                    from ..utils.suggestion_extractor import extract_suggestions_from_response
-                                    suggestions = extract_suggestions_from_response(
-                                        agent_response=response_content,
-                                        agent_result=agent_result_dict,
-                                        max_suggestions=5,
+                                    citations = await _generate_citations_with_llm(
+                                        agent_result_dict,
+                                        agent_config
                                     )
-                                    if suggestions:
-                                        logger.info(f"📋 [Followups] Extracted {len(suggestions)} followups using fallback method")
-                                except Exception as e:
-                                    logger.warning(f"Failed to extract suggestions: {e}")
+                                    
+                                    if citations:
+                                        logger.info(f"📋 [Citations] Generated {len(citations)} citations using LLM")
+                                    else:
+                                        logger.warning(f"📋 [Citations] LLM generation returned no citations")
+                                        
+                                        # Final fallback: Try to get sources from knowledge_search cache
+                                        try:
+                                            from services.agent_factory.src.factory import _knowledge_search_sources_cache
+                                            cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
+                                            if cached_sources:
+                                                logger.info(f"📚 Retrieved {len(cached_sources)} sources from knowledge_search cache as final fallback")
+                                                citations.append({
+                                                    "tool": "knowledge_search",
+                                                    "purpose": "Searched knowledge base for information",
+                                                    "sources": cached_sources,
+                                                    "source": "cache_fallback",
+                                                    "type": "tool_call",
+                                                })
+                                                _knowledge_search_sources_cache.pop(agent_id, None)
+                                        except ImportError as cache_error:
+                                            logger.debug(f"Could not get sources from cache: {cache_error}")
+                                        except Exception as cache_error:
+                                            logger.debug(f"Could not get sources from cache: {cache_error}")
+                                    
+                                except Exception as llm_error:
+                                    logger.error(f"📋 [Citations] LLM generation failed: {llm_error}", exc_info=True)
+                                    # Don't add generic citations - only show citations when there's actual justification
+                                    logger.info(f"📋 [Citations] No citations generated. Skipping generic agent metadata citation.")
+                                
+                                logger.info(f"📋 Generated {len(citations)} citations for agent response")
+                            
+                            # Generate follow-up suggestions using LLM
+                            suggestions = await _generate_followups_with_llm(
+                                agent_result_dict=agent_result_dict,
+                                agent_config=agent_config,
+                                user_query=message.content if hasattr(message, 'content') else str(message),
+                                conversation_history=conversation_history
+                            )
                             
                             # Build metadata
                             response_metadata = {
@@ -2828,7 +2229,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                             if suggestions:
                                 response_metadata["suggested_followups"] = suggestions
                             
-                            # Include comprehensive citations/justifications if enabled
+                            # Include citations if enabled
                             if enable_citations:
                                 if citations:
                                     response_metadata["citations"] = citations
@@ -2854,26 +2255,18 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                                             # If no id, include it anyway (might be duplicates but safer)
                                             unique_sources.append(source)
                                     response_metadata["sources"] = unique_sources
-                                    logger.info(f"📋 Including {len(citations)} citations/justifications in response with {len(unique_sources)} unique sources")
+                                    logger.info(f"📋 Including {len(citations)} citations in response with {len(unique_sources)} unique sources")
                                 else:
                                     # Fallback: try to get sources from cache if no citations built
                                     try:
-                                        # sys and Path are already imported at module level
-                                        project_root = Path(__file__).parent.parent.parent.parent.parent
-                                        if str(project_root) not in sys.path:
-                                            sys.path.insert(0, str(project_root))
-                                        
-                                        services_path = Path(__file__).parent.parent.parent.parent
-                                        # Import factory module
-                                        try:
-                                            from services.agent_factory.src.factory import _knowledge_search_sources_cache
-                                            cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
-                                        except ImportError:
-                                            cached_sources = []
+                                        from services.agent_factory.src.factory import _knowledge_search_sources_cache
+                                        cached_sources = _knowledge_search_sources_cache.get(agent_id, [])
                                         if cached_sources:
                                             response_metadata["sources"] = cached_sources
                                             logger.info(f"📚 Including {len(cached_sources)} sources from cache (fallback)")
                                             _knowledge_search_sources_cache.pop(agent_id, None)
+                                    except ImportError as e:
+                                        logger.debug(f"Could not get sources from cache: {e}")
                                     except Exception as e:
                                         logger.warning(f"Failed to get sources from cache (fallback): {e}")
                             
@@ -2912,7 +2305,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
                 chat_agent = ChatAgent()
                 agent_type = "chat-agent"
             else:
-                return _get_demo_response(message)
+                return get_demo_response(message)
 
             # Process message with chat agent (include user_id for MCP tool calls)
             agent_result = await chat_agent.safe_execute({
@@ -2958,32 +2351,7 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
     except Exception as e:
         logger.exception(f"Error processing chat message: {e}")
         # Fallback to demo response on error
-        return _get_demo_response(message)
-
-
-def _get_demo_response(message: ChatMessage) -> ChatResponse:
-    """Fallback demo response if agent is not available."""
-    demo_responses = [
-        f"I understand you said: '{message.content[:50]}...'. This is a demo response. The actual agent service integration will be implemented via Redis pub/sub.",
-        "That's an interesting question! Once we integrate with the agent service through Redis pub/sub, I'll be able to provide more detailed responses.",
-        "I'm currently running in demo mode. Real-time agent responses will be available once the Redis pub/sub integration is complete.",
-    ]
-    
-    response_index = hash(message.content) % len(demo_responses)
-    response_content = demo_responses[response_index]
-    
-    return ChatResponse(
-        type="message",
-        content=response_content,
-        role="assistant",
-        session_id=message.session_id,
-        message_id=str(uuid4()),
-        timestamp=datetime.utcnow(),
-        metadata={
-            "demo": True,
-            "original_message_length": len(message.content),
-        },
-    )
+        return get_demo_response(message)
 
 
 async def handle_chat_message(

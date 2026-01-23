@@ -2291,6 +2291,17 @@ async def update_agent(
         )
         
         from .models import AgentCreationState
+        
+        # Evict agent cache after successful update
+        try:
+            from services.websocket.src.utils.agent_cache import evict_agent_cache
+            deleted_count = await evict_agent_cache(agent_id)
+            logger.info(f"Evicted {deleted_count} Redis cache entries after agent update for {agent_id}")
+            # Note: evict_agent_cache also publishes a Redis pub/sub event to invalidate
+            # in-memory cache in the websocket service
+        except Exception as e:
+            logger.warning(f"Failed to evict agent cache: {e}")
+        
         return CreateAgentResponse(
             agent_id=agent_id,
             workflow_id="",

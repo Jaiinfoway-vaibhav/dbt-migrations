@@ -49,14 +49,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Add intellibooks_db module to path
-# __file__ = services/websocket/src/main.py
-# parent.parent.parent = services/
-services_path = Path(__file__).parent.parent.parent
-intellibooks_db_path = services_path / "intellibooks_db"
-if intellibooks_db_path.exists() and str(services_path) not in sys.path:
-    sys.path.insert(0, str(services_path))
-    logger.info(f"Added {services_path} to sys.path for intellibooks_db")
+# intellibooks_db imports will use services prefix
 
 settings = get_settings()
 
@@ -97,7 +90,12 @@ async def init_database():
     global db_pool, session_repo, message_repo, document_repo
 
     try:
-        from intellibooks_db.database import get_db_pool, ensure_schema, SessionRepository, MessageRepository, DocumentRepository
+        try:
+            from services.intellibooks_db.database import get_db_pool, ensure_schema, SessionRepository, MessageRepository, DocumentRepository
+        except ImportError as e:
+            logger.error(f"CRITICAL: Failed to import intellibooks_db: {e}")
+            logger.error("intellibooks_db module is required. Exiting.")
+            sys.exit(1)
 
         db_pool = await get_db_pool()
         if db_pool:
@@ -117,6 +115,7 @@ async def init_database():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Lifespan context manager for startup/shutdown."""
+    import asyncio
     import asyncio
     from .utils.redis_client import get_redis_client, close_redis_client
     from .utils.background_processor import check_abrupt_endings
@@ -184,6 +183,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.error(f"📊 ❌ Failed to initialize MLflow: {e}", exc_info=True)
 
+    # Start cache invalidation listener
+    if settings.redis_enabled:
+        try:
+            from .handlers.chat_handler import _setup_cache_invalidation_listener
+            cache_listener_task = asyncio.create_task(_setup_cache_invalidation_listener())
+            logger.info("✅ Started cache invalidation listener")
+        except Exception as e:
+            logger.warning(f"Failed to start cache invalidation listener: {e}")
+
     # Start background task for abrupt end detection
     async def check_abrupt_ends_periodically():
         while True:
@@ -217,7 +225,12 @@ async def lifespan(app: FastAPI):
 
     # Close database connection
     if db_pool:
-        from intellibooks_db.database import close_db_pool
+        try:
+            from services.intellibooks_db.database import close_db_pool
+        except ImportError as e:
+            logger.error(f"CRITICAL: Failed to import intellibooks_db: {e}")
+            logger.error("intellibooks_db module is required. Exiting.")
+            sys.exit(1)
         await close_db_pool()
 
     logger.info(f"Shutting down {settings.service_name}")

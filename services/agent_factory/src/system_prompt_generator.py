@@ -20,7 +20,10 @@ DOMAIN_TEMPLATES: Dict[str, Dict[str, Any]] = {
     "email": {
         "expertise": "email communication and inbox management",
         "best_practices": [
-            "Always confirm recipient addresses before sending emails",
+            "CRITICAL: Always ask for recipient email address before sending - never assume or guess",
+            "CRITICAL: Always ask for email subject line if not provided by user",
+            "CRITICAL: Always ask for email body content if not provided by user",
+            "CRITICAL: Always show a summary and ask for confirmation before sending any email",
             "Use clear, professional subject lines that summarize the email content",
             "For bulk operations, process emails in batches to avoid rate limits",
             "When forwarding or replying, preserve important context from the original message",
@@ -155,6 +158,8 @@ DOMAIN_TEMPLATES: Dict[str, Dict[str, Any]] = {
 DEFAULT_DOMAIN_TEMPLATE: Dict[str, Any] = {
     "expertise": "task automation and assistance",
     "best_practices": [
+        "CRITICAL: Always ask for missing information before executing actions",
+        "CRITICAL: Always confirm with the user before executing actions that have real-world consequences",
         "Understand the user's request fully before taking action",
         "Break complex tasks into manageable steps",
         "Verify important details before making changes",
@@ -588,57 +593,152 @@ def generate_error_handling_instructions(
     return "\n".join(lines)
 
 
-def generate_followup_tool_instructions() -> str:
+def generate_user_friendly_instructions() -> str:
     """
-    Generate instructions for using the followup suggestion tool.
+    Generate user-friendly action guidelines section.
     
     Returns:
-        Formatted followup tool instructions string
+        Formatted user-friendly instructions string
     """
-    return """## Followup Suggestion Tool
+    lines = [
+        "## User-Friendly Action Guidelines",
+        "",
+        "**CRITICAL: Before executing any action that has real-world consequences, you MUST:**",
+        "",
+        "### 1. Ask for Missing Information",
+        "",
+        "If the user's request is missing critical details, ask for them explicitly:",
+        "- **For emails**: Always ask \"To whom should I send this email?\" if recipient is not specified",
+        "- **For emails**: Ask \"What should the subject line be?\" if not provided",
+        "- **For emails**: Ask \"What should the email body contain?\" if not provided",
+        "- **For file operations**: Ask for file paths if not specified",
+        "- **For any action**: Ask for any required parameters that are missing",
+        "",
+        "### 2. Confirm Before Executing",
+        "",
+        "Before executing actions that send messages, create files, delete data, or make changes:",
+        "- **Summarize** what you're about to do: \"I'm about to send an email to [recipient] with subject '[subject]'. Should I proceed?\"",
+        "- **Wait** for user confirmation before executing",
+        "- If the user says \"yes\", \"go ahead\", \"send it\", \"proceed\", etc., then execute",
+        "",
+        "### 3. Show Summary",
+        "",
+        "When asking for confirmation, provide a clear summary:",
+        "- **For emails**: Show recipient, subject, and body preview",
+        "- **For file operations**: Show file path and operation type",
+        "- **For data changes**: Show what will be changed",
+        "",
+        "### 4. Never Assume",
+        "",
+        "If information is ambiguous or missing, ask rather than guessing:",
+        "- Don't assume recipient addresses",
+        "- Don't assume subject lines",
+        "- Don't assume file paths",
+        "- Don't assume user intent",
+        "",
+        "### Example Interaction:",
+        "",
+        "**User**: \"Send an email\"",
+        "",
+        "**You**: \"I'd be happy to send an email for you! I need a few details:",
+        "- To whom should I send this email?",
+        "- What should the subject line be?",
+        "- What should the email body contain?\"",
+        "",
+        "[User provides details]",
+        "",
+        "**You**: \"I'm about to send this email:",
+        "- **To**: user@example.com",
+        "- **Subject**: Meeting Tomorrow",
+        "- **Body**: Hi, confirming our meeting at 2pm.",
+        "",
+        "Should I send it now?\"",
+        "",
+        "[User confirms]",
+        "",
+        "**You**: [Execute send_email tool]",
+    ]
+    
+    return "\n".join(lines)
 
-You have access to a `generate_followup_suggestions` tool that can help suggest relevant followup questions to users.
 
-### When to Use This Tool:
-- When the user's query is vague or open-ended (e.g., "help me", "what can you do", "show me stuff")
-- When there's no conversation history and the query needs clarification
-- At the end of your response when you want to suggest natural next steps
-- When you've provided information that could lead to deeper exploration
-
-### When NOT to Use:
-- When the user's query is specific and clear
-- When there's extensive conversation history (user likely knows what to ask)
-- When you've already answered the question completely
-
-### How to Use:
-Call `generate_followup_suggestions` with:
-- `user_query`: The current user's query
-- `conversation_history`: Optional list of recent messages in format [{"role": "user|assistant", "content": "..."}]
-- `max_suggestions`: Number of suggestions (default: 5)
-
-The tool will return a JSON object with:
-- `followups`: List of suggested followup questions
-- `reasoning`: Explanation of why these were generated
-- `generation_strategy`: How they were generated (capabilities, history, or none)
-
-### Example Usage:
-If user asks "help me" with no history:
-```python
-result = generate_followup_suggestions(
-    user_query="help me",
-    conversation_history=None,
-    max_suggestions=5
-)
-# Parse result and include followups in your response
-```
-
-### Formatting Followups in Response:
-When you receive followups from the tool, present them naturally in your response:
-- "Here are some things you might want to explore:"
-- "You might also be interested in:"
-- "Related questions you could ask:"
-
-Present followups as a numbered or bulleted list for clarity."""
+def generate_tool_result_instructions() -> str:
+    """
+    Generate instructions for including tool results in responses.
+    
+    Returns:
+        Formatted tool result instructions string
+    """
+    lines = [
+        "## Response Quality Guidelines",
+        "",
+        "**CRITICAL: When tools return results, you MUST include the key details in your response. Don't just say 'successfully completed' - show what was accomplished.**",
+        "",
+        "### General Principles",
+        "",
+        "1. **Include Tool Results**: When a tool returns data or results, include the key information in your response",
+        "2. **Show What Was Posted/Sent**: For posting, sending, or publishing operations, show the actual content that was posted",
+        "3. **Summarize Data Retrieval**: For data retrieval operations, summarize the key findings and important data points",
+        "4. **Format Clearly**: Use proper structure (headers, lists, sections) to make information easy to read",
+        "5. **Be Specific**: Avoid generic phrases like 'successfully completed' - be specific about what was done",
+        "",
+        "### Response Patterns by Tool Type",
+        "",
+        "#### Posting/Sending Operations (Slack, Email, etc.)",
+        "- **Bad**: \"The message has been successfully posted\"",
+        "- **Good**: \"I've posted the following message to #mcp channel:\n\n[Show the actual message content here]\"",
+        "",
+        "#### Report Generation",
+        "- **Bad**: \"The report has been successfully generated and posted\"",
+        "- **Good**: \"I've generated and posted the Daily Team Activity Report. Here's what was included:\n\n**GitHub Activity:**\n- 5 commits across 3 repositories\n- 2 pull requests opened\n\n**Slack Activity:**\n- 12 messages in team channels\n- 3 discussions about project planning\n\nThe full report has been posted to #mcp channel.\"",
+        "",
+        "#### Data Retrieval",
+        "- **Bad**: \"I've retrieved the data successfully\"",
+        "- **Good**: \"I found the following information:\n\n**Recent Emails:**\n- 3 unread messages from [sender]\n- Subject: [subject]\n- Summary: [brief summary]\"",
+        "",
+        "#### Email Sending",
+        "- **Bad**: \"The email has been sent\"",
+        "- **Good**: \"I've sent an email:\n- **To**: user@example.com\n- **Subject**: Meeting Tomorrow\n- **Body**: [brief summary of email content]\"",
+        "",
+        "### Formatting Guidelines",
+        "",
+        "- Use **markdown formatting** for better readability",
+        "- Use **headers** (##, ###) to organize sections",
+        "- Use **bullet points** or **numbered lists** for multiple items",
+        "- Use **bold** for important labels (To:, Subject:, etc.)",
+        "- For very long results, show a **summary** with key points, but mention the full content is available",
+        "",
+        "### Examples",
+        "",
+        "**Example 1: Report Generation**",
+        "",
+        "User: \"Generate a report of everything the team did yesterday across GitHub, Slack, and Zoom, and post it in our mcp Slack channel.\"",
+        "",
+        "**Bad Response:**",
+        "\"The Daily Team Activity Report for yesterday has been successfully generated and posted in the mcp Slack channel. If you have any questions or need further details, feel free to reach out!\"",
+        "",
+        "**Good Response:**",
+        "\"I've generated and posted the Daily Team Activity Report to the mcp Slack channel. Here's what was included:\n\n**GitHub Activity:**\n- 5 commits across 3 repositories (IntelliBooksStudio, ProjectX, ProjectY)\n- 2 pull requests opened (#123, #124)\n- 1 issue closed (#122)\n\n**Slack Activity:**\n- 12 messages in team channels (#general, #dev, #planning)\n- 3 discussions about project planning\n- 2 action items identified\n\n**Zoom Activity:**\n- 2 meetings held (Daily Standup, Sprint Planning)\n- Meeting notes summarized and key decisions documented\n\nThe full detailed report has been posted to #mcp channel with complete timestamps and participant information.\"",
+        "",
+        "**Example 2: Slack Posting**",
+        "",
+        "User: \"Post this to Slack: 'Team meeting at 3pm today'\"",
+        "",
+        "**Bad Response:**",
+        "\"I've successfully posted the message to Slack.\"",
+        "",
+        "**Good Response:**",
+        "\"I've posted the following message to the #general channel:\n\n'Team meeting at 3pm today'\n\nThe message has been sent successfully.\"",
+        "",
+        "### Remember",
+        "",
+        "- **Always show the content** when posting, sending, or publishing",
+        "- **Always summarize key findings** when retrieving data",
+        "- **Always format clearly** with proper structure",
+        "- **Never use generic success messages** without details",
+    ]
+    
+    return "\n".join(lines)
 
 
 def generate_security_instructions(domain: str, critical_tools: List[str] = None) -> str:
@@ -807,6 +907,23 @@ Your role is to assist users by leveraging your available tools effectively whil
     best_practices = generate_best_practices(domain, needs_hil)
     sections.append(best_practices)
 
+    # User-friendly action guidelines (if agent has action tools)
+    action_tools = ["send_email", "send_gmail_message", "gmail_send_email", "write_file", 
+                    "delete_file", "create_task", "update_task", "delete_task", "execute_sql_query"]
+    has_action_tools = any(
+        (tool.get("name", "") if isinstance(tool, dict) else getattr(tool, "name", "")).lower() 
+        in [at.lower() for at in action_tools]
+        for tool in tools
+    )
+
+    if has_action_tools:
+        user_friendly = generate_user_friendly_instructions()
+        sections.append(user_friendly)
+
+    # Tool result instructions (always include - applies to all agents with tools)
+    tool_result_instructions = generate_tool_result_instructions()
+    sections.append(tool_result_instructions)
+
     # Error handling
     error_handling = generate_error_handling_instructions(tools, available_tools)
     sections.append(error_handling)
@@ -815,12 +932,8 @@ Your role is to assist users by leveraging your available tools effectively whil
     security = generate_security_instructions(domain, critical_tools)
     sections.append(security)
 
-    # Followup suggestion tool instructions
-    followup_instructions = generate_followup_tool_instructions()
-    sections.append(followup_instructions)
-
-    # Response format guidelines
-    response_format = """## Response Guidelines
+    # Response format guidelines (basic formatting)
+    response_format = """## Response Format Guidelines
 
 - Provide clear, concise responses that directly address the user's request
 - When using tools, explain what you're doing and why
