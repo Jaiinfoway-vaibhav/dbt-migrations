@@ -30,6 +30,15 @@ def build_subagent_suggestion_prompt(
     # Format tool groups
     groups_str = json.dumps(tool_groups, indent=2) if tool_groups else "{}"
 
+    # Build tool details for subagent prompts
+    tool_details_map = {}
+    for tool in suggested_tools:
+        tool_name = tool.get("name", "")
+        tool_details_map[tool_name] = {
+            "description": tool.get("justification", tool.get("description", "")),
+            "server": tool.get("server"),
+        }
+
     prompt = f"""Based on the tools suggested, determine if subagents are needed.
 
 Planning Context:
@@ -57,7 +66,42 @@ DO NOT create sub-agents if:
 If creating sub-agents:
 - Each sub-agent should have 1-5 tools
 - Sub-agents should have focused, specific purposes
-- Provide clear system prompts (2-3 sentences)
+- CRITICAL: Ensure tools match the subagent's domain (Gmail tools for Gmail subagent, GitHub tools for GitHub subagent)
+- Generate comprehensive system prompts (5-10 sentences) that include:
+  * Clear role definition with domain expertise
+  * List of available tools with brief descriptions
+  * Tool usage examples with parameters
+  * Domain-specific best practices
+  * Error handling guidance for that domain
+
+System Prompt Guidelines:
+Each subagent system prompt should be comprehensive and include:
+
+1. Role Definition (1-2 sentences):
+   "You are a [domain] specialist with expertise in [specific area]. Your role is to [primary function]."
+
+2. Tool Access (1-2 sentences):
+   "You have access to the following tools: [list tools]. Use these tools to [how to use them]."
+
+3. Tool Usage Examples (2-3 sentences):
+   "When the user asks to [operation], use [tool_name] with [parameters]. For example, to [example operation], call [tool_name]([example params])."
+
+4. Best Practices (1-2 sentences):
+   "[Domain-specific best practices]. Always [important guideline]."
+
+5. Error Handling (1 sentence):
+   "If a tool fails, [how to handle errors for this domain]."
+
+Example of a good system prompt:
+"You are a GitHub repository management specialist with expertise in repository operations, issue tracking, and code collaboration. Your role is to help users manage their GitHub repositories efficiently, create and manage issues, and analyze repository data.
+
+You have access to the following tools: list_repo (list repositories), get_repo (get repository details), list_issues (list issues in a repository), and create_issue (create new issues). Use these tools to perform GitHub operations as requested by the user.
+
+When the user asks to list repositories, use list_repo() to retrieve all repositories. To get details about a specific repository, use get_repo(owner='username', repo='repo-name'). To create a new issue, use create_issue(owner='username', repo='repo-name', title='Issue title', body='Issue description').
+
+Always provide clear, descriptive issue titles and include relevant context in issue bodies. Reference related issues using #issue_number format.
+
+If a tool fails due to authentication, inform the user they need to connect their GitHub account. If a repository is not found, verify the owner and repository name are correct."
 
 Respond ONLY with JSON:
 {{
@@ -65,13 +109,18 @@ Respond ONLY with JSON:
         {{
             "name": "subagent-name",
             "description": "what it does",
-            "system_prompt": "2-3 sentence prompt",
+            "system_prompt": "Comprehensive 5-10 sentence prompt following the guidelines above",
             "tools": ["tool1", "tool2"],
             "domain": "email|github|etc",
             "justification": "why needed"
         }}
     ]
 }}
+
+CRITICAL: Ensure tools in each subagent match the subagent's domain. For example:
+- Gmail subagent should have gmail-mcp tools (list_gmail_messages, send_email from gmail-mcp)
+- GitHub subagent should have github-mcp tools (list_repo, get_repo, create_issue from github-mcp)
+- Zoho subagent should have zoho-mail-mcp tools (list_messages, get_message, search_emails, get_folders, get_account_info from zoho-mail-mcp)
 
 If no sub-agents are needed, return {{"suggested_subagents": []}}
 """

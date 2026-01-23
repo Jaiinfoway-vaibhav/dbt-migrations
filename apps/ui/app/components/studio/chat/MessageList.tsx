@@ -643,55 +643,128 @@ export const MessageList: FC<MessageListProps> = ({
                                         </div>
                                         
                                         {/* Show citations/justifications if available */}
-                                        {message.metadata?.citations && Array.isArray(message.metadata.citations) && message.metadata.citations.length > 0 && (
-                                            <div className="space-y-2 mb-3">
-                                                {message.metadata.citations.map((citation: any, i: number) => (
-                                                    <div key={i} className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
-                                                        <div className="flex items-start gap-2">
-                                                            <div className="flex-1">
-                                                                <p className="text-xs font-semibold text-indigo-700 mb-1">
-                                                                    {citation.tool ? `Tool: ${citation.tool}` : citation.type === "reasoning" ? "Reasoning" : "Citation"}
-                                                                </p>
-                                                                <p className="text-xs text-gray-700 mb-1">
-                                                                    {citation.purpose || citation.content || "Information used"}
-                                                                </p>
-                                                                {citation.arguments && Object.keys(citation.arguments).length > 0 && (
-                                                                    <p className="text-xs text-gray-600 mt-1 italic">
-                                                                        Arguments: {JSON.stringify(citation.arguments).slice(0, 100)}...
+                                        {message.metadata?.citations && Array.isArray(message.metadata.citations) && message.metadata.citations.length > 0 && (() => {
+                                            // Group citations by type
+                                            const reasoningCitations = message.metadata.citations.filter((c: any) => c.type === "reasoning");
+                                            const toolCitations = message.metadata.citations.filter((c: any) => c.type === "tool_call" || c.tool);
+                                            const otherCitations = message.metadata.citations.filter((c: any) => 
+                                                c.type !== "reasoning" && c.type !== "tool_call" && !c.tool
+                                            );
+                                            
+                                            return (
+                                                <div className="space-y-2 mb-3">
+                                                    {/* Consolidated Reasoning Block */}
+                                                    {reasoningCitations.length > 0 && (
+                                                        <div className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
+                                                            <div className="flex items-start gap-2">
+                                                                <div className="flex-1">
+                                                                    <p className="text-xs font-semibold text-indigo-700 mb-1">
+                                                                        Reasoning
                                                                     </p>
-                                                                )}
-                                                                {citation.sql && (
-                                                                    <p className="text-xs text-gray-600 mt-1 font-mono">
-                                                                        SQL: {citation.sql}
+                                                                    {/* If we have multiple reasoning citations, combine them; otherwise show the single one */}
+                                                                    {reasoningCitations.length === 1 ? (
+                                                                        // Single consolidated reasoning (from backend)
+                                                                        <div className="text-xs text-gray-700 whitespace-pre-line">
+                                                                            {reasoningCitations[0].content || reasoningCitations[0].purpose || "Agent reasoning process"}
+                                                                        </div>
+                                                                    ) : (
+                                                                        // Multiple reasoning citations (fallback case - should be rare now)
+                                                                        <div className="text-xs text-gray-700 space-y-1">
+                                                                            {reasoningCitations.map((citation: any, idx: number) => {
+                                                                                const content = citation.content || citation.purpose || "Agent reasoning process";
+                                                                                return (
+                                                                                    <div key={idx} className="flex items-start gap-1">
+                                                                                        <span className="text-indigo-400">•</span>
+                                                                                        <span>{content}</span>
+                                                                                    </div>
+                                                                                );
+                                                                            })}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                    
+                                                    {/* Tool Calls - Grouped together */}
+                                                    {toolCitations.length > 0 && (
+                                                        <div className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
+                                                            <div className="flex items-start gap-2">
+                                                                <div className="flex-1">
+                                                                    <p className="text-xs font-semibold text-indigo-700 mb-2">
+                                                                        Tools Used ({toolCitations.length})
                                                                     </p>
-                                                                )}
-                                                                {citation.rows_returned !== undefined && (
-                                                                    <p className="text-xs text-indigo-600 mt-1">
-                                                                        Rows returned: {citation.rows_returned}
-                                                                    </p>
-                                                                )}
-                                                                {citation.sources && Array.isArray(citation.sources) && citation.sources.length > 0 && (
-                                                                    <div className="mt-2 space-y-1">
-                                                                        {citation.sources.slice(0, 2).map((source: any, j: number) => (
-                                                                            <div key={j} className="pl-2 border-l-2 border-indigo-200">
-                                                                                <p className="text-xs text-gray-600 line-clamp-1">
-                                                                                    {source.content_preview || source.preview || source.content || "Source"}
+                                                                    <div className="space-y-2">
+                                                                        {toolCitations.map((citation: any, i: number) => (
+                                                                            <div key={i} className="pl-2 border-l-2 border-indigo-200">
+                                                                                <p className="text-xs font-medium text-indigo-600 mb-1">
+                                                                                    {citation.tool || citation.subagent || "Tool"}
                                                                                 </p>
-                                                                                {source.score !== undefined && (
-                                                                                    <p className="text-xs text-indigo-500">
-                                                                                        Relevance: {(source.score * 100).toFixed(0)}%
+                                                                                <p className="text-xs text-gray-700 mb-1">
+                                                                                    {citation.purpose || "Information used"}
+                                                                                </p>
+                                                                                {citation.arguments && Object.keys(citation.arguments).length > 0 && (
+                                                                                    <p className="text-xs text-gray-600 mt-1 italic">
+                                                                                        Arguments: {JSON.stringify(citation.arguments).slice(0, 100)}
+                                                                                        {JSON.stringify(citation.arguments).length > 100 ? "..." : ""}
                                                                                     </p>
+                                                                                )}
+                                                                                {citation.sql && (
+                                                                                    <p className="text-xs text-gray-600 mt-1 font-mono">
+                                                                                        SQL: {citation.sql}
+                                                                                    </p>
+                                                                                )}
+                                                                                {citation.rows_returned !== undefined && (
+                                                                                    <p className="text-xs text-indigo-600 mt-1">
+                                                                                        Rows returned: {citation.rows_returned}
+                                                                                    </p>
+                                                                                )}
+                                                                                {citation.sources && Array.isArray(citation.sources) && citation.sources.length > 0 && (
+                                                                                    <div className="mt-2 space-y-1">
+                                                                                        {citation.sources.slice(0, 2).map((source: any, j: number) => (
+                                                                                            <div key={j} className="pl-2 border-l-2 border-purple-200">
+                                                                                                <p className="text-xs text-gray-600 line-clamp-1">
+                                                                                                    {source.content_preview || source.preview || source.content || "Source"}
+                                                                                                </p>
+                                                                                                {source.score !== undefined && (
+                                                                                                    <p className="text-xs text-indigo-500">
+                                                                                                        Relevance: {(source.score * 100).toFixed(0)}%
+                                                                                                    </p>
+                                                                                                )}
+                                                                                            </div>
+                                                                                        ))}
+                                                                                    </div>
                                                                                 )}
                                                                             </div>
                                                                         ))}
                                                                     </div>
-                                                                )}
+                                                                </div>
                                                             </div>
                                                         </div>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        )}
+                                                    )}
+                                                    
+                                                    {/* Other citations (if any) */}
+                                                    {otherCitations.length > 0 && (
+                                                        <div className="space-y-2">
+                                                            {otherCitations.map((citation: any, i: number) => (
+                                                                <div key={i} className="p-2 md:p-3 bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg border border-indigo-100">
+                                                                    <div className="flex items-start gap-2">
+                                                                        <div className="flex-1">
+                                                                            <p className="text-xs font-semibold text-indigo-700 mb-1">
+                                                                                Citation
+                                                                            </p>
+                                                                            <p className="text-xs text-gray-700 mb-1">
+                                                                                {citation.purpose || citation.content || "Information used"}
+                                                                            </p>
+                                                                        </div>
+                                                                    </div>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                         
                                         {/* Show sources if available (fallback or additional) */}
                                         {(message.sources || message.metadata?.sources) && 

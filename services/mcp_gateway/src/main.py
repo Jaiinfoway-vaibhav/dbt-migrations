@@ -148,11 +148,35 @@ async def list_servers():
 
 @app.get("/api/mcp/servers/{server_name}")
 async def get_server(server_name: str):
-    """Get details of a specific MCP server."""
+    """Get details of a specific MCP server with dynamically discovered tools."""
     server = await registry.get_server(server_name)
     if not server:
         raise HTTPException(status_code=404, detail=f"Server {server_name} not found")
-    return server
+    
+    # server is already a dict from registry.get_server()
+    server_dict = server.copy()
+    
+    # Do dynamic discovery to get latest tools (like /api/mcp/tools does)
+    try:
+        discovered_tools = await asyncio.wait_for(
+            router.list_tools(server_name),
+            timeout=2.0  # 2 second timeout per server
+        )
+        # Update server dict with discovered tools
+        server_dict["tools"] = discovered_tools
+        logger.info(f"✅ [get_server] Discovered {len(discovered_tools)} tools for {server_name}")
+    except asyncio.TimeoutError:
+        logger.warning(f"⏱️ [get_server] Timeout discovering tools from {server_name}")
+        # No fallback - if server is unreachable, return empty tools
+        server_dict["tools"] = []
+        server_dict["status"] = "unavailable"
+    except Exception as e:
+        logger.warning(f"⚠️ [get_server] Failed to discover tools for {server_name}: {e}")
+        # No fallback - if server is unreachable, return empty tools
+        server_dict["tools"] = []
+        server_dict["status"] = "unavailable"
+    
+    return server_dict
 
 
 # Tool Discovery

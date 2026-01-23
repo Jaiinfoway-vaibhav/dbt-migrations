@@ -80,7 +80,7 @@ class MCPResponse(BaseModel):
 TOOLS = [
     {
         "name": "list_messages",
-        "description": "List Gmail messages with snippets. Returns message metadata (id, subject, from, date) and snippets for each message. The snippets contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. All parameters are OPTIONAL except 'user_id' which is auto-provided by the system. Use 'query' for search filters (e.g., 'is:unread from:example@gmail.com'), 'max_results' to limit count (default: 10). IMPORTANT: When user asks for 'all emails' or 'past X hours/days/weeks', use a high max_results value (e.g., 100-500) to ensure all matching emails are returned. The tool automatically handles pagination when max_results > 100. Use 'label_ids' to filter by labels.",
+        "description": "List Gmail messages with snippets. Returns message metadata including 'id' (message_id), 'subject', 'from', 'date', and 'snippet'. The 'id' (message_id) field is REQUIRED for operations like get_message, reply_to_email, archive_email, or modify_message. The snippets contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. All parameters are OPTIONAL except 'user_id' which is auto-provided by the system. Use 'query' for search filters (e.g., 'is:unread from:example@gmail.com'), 'max_results' to limit count (default: 10). IMPORTANT: When user asks for 'all emails' or 'past X hours/days/weeks', use a high max_results value (e.g., 100-500) to ensure all matching emails are returned. The tool automatically handles pagination when max_results > 100. Use 'label_ids' to filter by labels.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -94,7 +94,7 @@ TOOLS = [
     },
     {
         "name": "get_message",
-        "description": "Get full email body content for a specific Gmail message by ID. Use this ONLY when you need the complete email body text - it's slower and should be avoided if snippets from list_messages are sufficient. For summarization tasks, the snippets from list_messages usually contain enough information. REQUIRED: 'message_id' (the Gmail message ID). OPTIONAL: 'format' ('full', 'metadata', or 'minimal', default: 'full'). Note: 'user_id' is automatically provided by the system.",
+        "description": "Get full email body content for a specific Gmail message by ID. Use this ONLY when you need the complete email body text - it's slower and should be avoided if snippets from list_messages are sufficient. For summarization tasks, the snippets from list_messages usually contain enough information. REQUIRED: 'message_id' (obtain from list_messages or search_emails tool - use the 'id' field from message objects). OPTIONAL: 'format' ('full', 'metadata', or 'minimal', default: 'full'). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -107,7 +107,7 @@ TOOLS = [
     },
     {
         "name": "search_emails",
-        "description": "Search emails using Gmail query syntax. Returns message metadata (id, subject, from, date) and snippets for each matching message. The snippets contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. REQUIRED: 'query' parameter with Gmail search syntax. Use this tool for date-based queries like 'newer_than:30d' (past 30 days), 'after:2026/01/09', or 'newer_than:15m'. Examples: 'after:2026/01/09', 'newer_than:30d', 'newer_than:15m', 'is:unread from:sender@example.com'. OPTIONAL: 'max_results' (default: 20). Note: 'user_id' is automatically provided by the system.",
+        "description": "Search emails using Gmail query syntax. Returns message metadata including 'id' (message_id), 'subject', 'from', 'date', and 'snippet' for each matching message. The 'id' (message_id) field is REQUIRED for operations like get_message, reply_to_email, archive_email, or modify_message. The snippets contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. REQUIRED: 'query' parameter with Gmail search syntax. Use this tool for date-based queries like 'newer_than:30d' (past 30 days), 'after:2026/01/09', or 'newer_than:15m'. Examples: 'after:2026/01/09', 'newer_than:30d', 'newer_than:15m', 'is:unread from:sender@example.com'. OPTIONAL: 'max_results' (default: 20). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -147,7 +147,7 @@ TOOLS = [
     },
     {
         "name": "reply_to_email",
-        "description": "Reply to a specific Gmail message. REQUIRED: 'message_id' (the Gmail message ID to reply to), 'body' (reply body in plain text or HTML). OPTIONAL: 'cc', 'bcc' (comma-separated email addresses). Note: 'user_id' is automatically provided by the system.",
+        "description": "Reply to a specific Gmail message. REQUIRED: 'message_id' (obtain from list_messages or search_emails tool - use the 'id' field from message objects), 'body' (reply body in plain text or HTML). OPTIONAL: 'cc', 'bcc' (comma-separated email addresses). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -162,7 +162,7 @@ TOOLS = [
     },
     {
         "name": "archive_email",
-        "description": "Archive a Gmail message by removing it from the INBOX. REQUIRED: 'message_id' (the Gmail message ID to archive). Note: 'user_id' is automatically provided by the system.",
+        "description": "Archive a Gmail message by removing it from the INBOX. REQUIRED: 'message_id' (obtain from list_messages or search_emails tool - use the 'id' field from message objects). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -174,7 +174,7 @@ TOOLS = [
     },
     {
         "name": "modify_message",
-        "description": "Modify a Gmail message's labels or read status. REQUIRED: 'message_id' (the Gmail message ID). OPTIONAL: 'add_label_ids' (array of label IDs to add), 'remove_label_ids' (array of label IDs to remove). To mark as read, remove 'UNREAD' label. To mark as unread, add 'UNREAD' label. To archive, remove 'INBOX' label. Note: 'user_id' is automatically provided by the system.",
+        "description": "Modify a Gmail message's labels or read status. REQUIRED: 'message_id' (obtain from list_messages or search_emails tool - use the 'id' field from message objects). OPTIONAL: 'add_label_ids' (array of label IDs to add), 'remove_label_ids' (array of label IDs to remove). To mark as read, remove 'UNREAD' label. To mark as unread, add 'UNREAD' label. To archive, remove 'INBOX' label. Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {

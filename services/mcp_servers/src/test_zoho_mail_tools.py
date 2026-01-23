@@ -375,59 +375,59 @@ async def test_search_emails():
         raise
 
 
-async def test_send_email():
-    """Test sending an email."""
-    logger.info("=" * 80)
-    logger.info("TEST 6: send_email - Send an email")
-    logger.info("=" * 80)
-    
-    if not ACCOUNT_EMAIL:
-        logger.warning("⚠️  Skipping test - Account email not discovered")
-        return
-    
-    # Use account email as recipient (sending to self for testing)
-    TEST_RECIPIENT_EMAIL = ACCOUNT_EMAIL
-    
-    try:
-        from services.mcp_servers.src.zoho_mail_server import send_email
-        
-        test_subject = f"Test Email from Zoho Mail MCP Tools - {asyncio.get_event_loop().time()}"
-        test_content = "This is a test email sent from the Zoho Mail MCP tools test script. If you receive this, the send_email tool is working correctly!"
-        
-        logger.info(f"   📋 Calling send_email with:")
-        logger.info(f"      user_id={TEST_USER_ID}")
-        logger.info(f"      to_address={TEST_RECIPIENT_EMAIL}")
-        logger.info(f"      subject={test_subject}")
-        
-        result = await send_email(
-            user_id=TEST_USER_ID,
-            to_address=TEST_RECIPIENT_EMAIL,
-            subject=test_subject,
-            content=test_content
-        )
-        
-        logger.info(f"   📋 API Response received: {result}")
-        
-        if "error" in result:
-            logger.error(f"❌ Test failed: {result['error']}")
-            return
-        
-        # Validations
-        logger.info("   🔍 Validating response structure...")
-        assert "messageId" in result or "success" in result, "Response should contain 'messageId' or 'success'"
-        logger.info(f"   ✅ Operation completed")
-        
-        logger.info("✅ Test passed")
-        logger.info(f"   📋 Send Email Details:")
-        logger.info(f"      - Message ID: {result.get('messageId', 'N/A')}")
-        logger.info(f"      - Status: {result.get('status', 'N/A')}")
-        logger.info(f"      - To: {TEST_RECIPIENT_EMAIL}")
-        logger.info(f"   💡 Note: Check your inbox for the test email")
-        logger.info(f"   📋 Full response keys: {list(result.keys())}")
-        
-    except Exception as e:
-        logger.error(f"❌ Test failed: {e}")
-        raise
+# async def test_send_email():
+#     """Test sending an email - REMOVED: send_email tool no longer available in zoho-mail-mcp."""
+#     logger.info("=" * 80)
+#     logger.info("TEST 6: send_email - Send an email")
+#     logger.info("=" * 80)
+#     
+#     if not ACCOUNT_EMAIL:
+#         logger.warning("⚠️  Skipping test - Account email not discovered")
+#         return
+#     
+#     # Use account email as recipient (sending to self for testing)
+#     TEST_RECIPIENT_EMAIL = ACCOUNT_EMAIL
+#     
+#     try:
+#         from services.mcp_servers.src.zoho_mail_server import send_email
+#         
+#         test_subject = f"Test Email from Zoho Mail MCP Tools - {asyncio.get_event_loop().time()}"
+#         test_content = "This is a test email sent from the Zoho Mail MCP tools test script. If you receive this, the send_email tool is working correctly!"
+#         
+#         logger.info(f"   📋 Calling send_email with:")
+#         logger.info(f"      user_id={TEST_USER_ID}")
+#         logger.info(f"      to_address={TEST_RECIPIENT_EMAIL}")
+#         logger.info(f"      subject={test_subject}")
+#         
+#         result = await send_email(
+#             user_id=TEST_USER_ID,
+#             to_address=TEST_RECIPIENT_EMAIL,
+#             subject=test_subject,
+#             content=test_content
+#         )
+#         
+#         logger.info(f"   📋 API Response received: {result}")
+#         
+#         if "error" in result:
+#             logger.error(f"❌ Test failed: {result['error']}")
+#             return
+#         
+#         # Validations
+#         logger.info("   🔍 Validating response structure...")
+#         assert "messageId" in result or "success" in result, "Response should contain 'messageId' or 'success'"
+#         logger.info(f"   ✅ Operation completed")
+#         
+#         logger.info("✅ Test passed")
+#         logger.info(f"   📋 Send Email Details:")
+#         logger.info(f"      - Message ID: {result.get('messageId', 'N/A')}")
+#         logger.info(f"      - Status: {result.get('status', 'N/A')}")
+#         logger.info(f"      - To: {TEST_RECIPIENT_EMAIL}")
+#         logger.info(f"   💡 Note: Check your inbox for the test email")
+#         logger.info(f"   📋 Full response keys: {list(result.keys())}")
+#         
+#     except Exception as e:
+#         logger.error(f"❌ Test failed: {e}")
+#         raise
 
 
 async def run_all_tests():
@@ -464,7 +464,7 @@ async def run_all_tests():
     await test_list_messages()
     await test_get_message()
     await test_search_emails()
-    await test_send_email()
+    # await test_send_email()  # Removed - send_email tool no longer available in zoho-mail-mcp
     
     logger.info("\n" + "=" * 80)
     logger.info("All tests completed!")

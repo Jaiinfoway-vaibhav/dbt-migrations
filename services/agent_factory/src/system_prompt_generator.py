@@ -732,15 +732,71 @@ Your role is to assist users by leveraging your available tools effectively whil
 
     # Sub-agents section (if any)
     if sub_agents:
-        subagent_lines = ["## Sub-Agents", "", "You can delegate specialized tasks to the following sub-agents:"]
+        subagent_lines = [
+            "## Sub-Agents",
+            "",
+            "Sub-agents have their own specialized tools and expertise. When appropriate, delegate tasks to sub-agents rather than using tools directly.",
+            "",
+            "### When to Delegate to Sub-Agents:",
+            "",
+            "**PRIORITY RULE: ALWAYS prefer subagents for complex analysis tasks, even if you have the tools directly available.**",
+            "",
+            "Delegate to sub-agents when:",
+            "",
+            "1. **Complex analysis or synthesis tasks**: Tasks that involve analyzing, comparing, summarizing, evaluating, or synthesizing information from multiple sources. Even if you have the individual tools, sub-agents are better equipped for these complex operations.",
+            "2. **Multi-step workflows**: Tasks that require gathering data, processing it, and synthesizing results. Sub-agents can handle the full workflow more efficiently.",
+            "3. **Specialized domain expertise**: Tasks that require domain-specific knowledge or specialized processing that a sub-agent is designed for.",
+            "4. **User requests a tool you don't have**: If a required tool is only available in a sub-agent, delegate to that sub-agent.",
+            "",
+            "### Decision Tree:",
+            "",
+            "When the user asks for something:",
+            "- **If task involves analysis, synthesis, comparison, or multiple steps** → Delegate to appropriate sub-agent",
+            "- **If task requires specialized domain expertise** → Delegate to specialized sub-agent",
+            "- **If task is simple and you have the tool** → You can use the tool directly",
+            "- **If task requires a tool you don't have** → Check sub-agents and delegate if found",
+            "",
+            "### Examples:",
+            "",
+            "**Example 1: Repository Analysis (CORRECT - Use Sub-Agent)**",
+            "",
+            "User: \"analyze my repositories and tell me which languages I like to use most and how I evolved\"",
+            "",
+            "✅ **Correct approach**: Delegate this task to the `github-manager` sub-agent because:",
+            "- This is a complex analysis task (analyzing multiple repos, comparing languages, tracking evolution)",
+            "- It requires synthesizing data from multiple repository calls",
+            "- The sub-agent has specialized expertise in GitHub repository analysis",
+            "",
+            "❌ **Wrong approach**: Calling `get_repo` tool directly multiple times. This misses the opportunity for specialized analysis.",
+            "",
+            "**Example 2: Simple List Request**",
+            "",
+            "User: \"List all my GitHub repositories\"",
+            "",
+            "Your process:",
+            "1. Check if you have the required tool → If you have `list_repos`, you can use it directly",
+            "2. If not, check sub-agents → If `list_repos` is in a sub-agent, delegate to that sub-agent",
+            "",
+            "### Available Sub-Agents:",
+            ""
+        ]
+        
         for sa in sub_agents:
             sa_name = sa.get("name", "") if isinstance(sa, dict) else getattr(sa, "name", "")
             sa_desc = sa.get("description", "") if isinstance(sa, dict) else getattr(sa, "description", "")
             sa_tools = sa.get("tools", []) if isinstance(sa, dict) else getattr(sa, "tools", [])
-            subagent_lines.append(f"\n### {sa_name}")
+            
+            subagent_lines.append(f"#### {sa_name}")
             subagent_lines.append(f"{sa_desc}")
             if sa_tools:
-                subagent_lines.append(f"**Tools:** {', '.join(sa_tools)}")
+                # Format tools list nicely
+                tools_list = ", ".join(sa_tools) if isinstance(sa_tools[0], str) else ", ".join([t.get("name", "") if isinstance(t, dict) else str(t) for t in sa_tools])
+                subagent_lines.append(f"")
+                subagent_lines.append(f"**Available Tools:** {tools_list}")
+                subagent_lines.append(f"")
+                subagent_lines.append(f"**When to use:** Delegate tasks to this sub-agent when the task requires its specialized tools or expertise, especially for complex analysis, synthesis, or multi-step workflows.")
+                subagent_lines.append("")
+        
         sections.append("\n".join(subagent_lines))
 
     # Workflow guidelines

@@ -35,7 +35,7 @@ class ClickUpMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="list_spaces",
-                description="List spaces in a workspace",
+                description="List spaces in a workspace. Returns space 'id' and 'name' information. Use this tool to discover 'space_id' needed for operations like list_folders, list_lists, or list_tasks. REQUIRED: 'team_id' (obtain from list_workspaces tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "team_id": {"type": "string", "description": "Workspace/Team ID"},
@@ -44,7 +44,7 @@ class ClickUpMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="list_folders",
-                description="List folders in a space",
+                description="List folders in a space. Returns folder 'id' and 'name' information. Use this tool to discover 'folder_id' needed for operations like list_lists. REQUIRED: 'space_id' (obtain from list_spaces tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "space_id": {"type": "string", "description": "Space ID"},
@@ -74,7 +74,7 @@ class ClickUpMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="get_task",
-                description="Get task details",
+                description="Get task details for a specific task. REQUIRED: 'task_id' (obtain from list_tasks or get_my_tasks tool).",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "task_id": {"type": "string", "description": "Task ID"},
@@ -83,7 +83,7 @@ class ClickUpMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="create_task",
-                description="Create a new task",
+                description="Create a new task in a list. REQUIRED: 'list_id' (obtain from list_lists tool), 'name' (task name). OPTIONAL: 'description', 'priority', 'due_date', 'assignees'.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "list_id": {"type": "string", "description": "List ID to create task in"},
@@ -97,7 +97,7 @@ class ClickUpMCPServer(BaseMCPServer):
             ),
             create_tool_schema(
                 name="update_task",
-                description="Update an existing task",
+                description="Update an existing task. REQUIRED: 'task_id' (obtain from list_tasks or get_my_tasks tool). OPTIONAL: 'name', 'description', 'status', 'priority'.",
                 properties={
                     "user_id": {"type": "string", "description": "The user ID for Nango connection"},
                     "task_id": {"type": "string", "description": "Task ID"},
@@ -927,5 +927,5 @@ app = server.app
 
 if __name__ == "__main__":
     import uvicorn
-    port = int(os.getenv("CLICKUP_MCP_PORT", "8016"))
+    port = int(os.getenv("CLICKUP_MCP_PORT", "8776"))
     uvicorn.run(app, host="0.0.0.0", port=port)

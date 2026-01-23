@@ -118,7 +118,7 @@ class MCPResponse(BaseModel):
 TOOLS = [
     {
         "name": "list_messages",
-        "description": "List Zoho Mail messages from inbox or specified folder. Returns message metadata (id, subject, from, receivedTime) and summary for each message. The summaries contain enough information for most tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. Use 'limit' and 'start' parameters for pagination. For 'all emails' or large result sets, use a high limit value (e.g., 100-500) and increment 'start' to fetch more pages. REQUIRED: 'user_id'. OPTIONAL: 'folder_id' (default: 'inbox' - will be automatically resolved to numeric folder ID), 'limit' (default: 20), 'start' (default: 0 for pagination offset). Note: If you need to specify a folder other than inbox, use get_folders first to get the numeric folder ID, or pass the folder name (e.g., 'inbox', 'sent') and it will be automatically resolved.",
+        "description": "List Zoho Mail messages from inbox or specified folder. Returns message metadata including 'id' (message_id) and 'folderId' fields. The 'id' (message_id) field is REQUIRED for operations like get_message. The 'folderId' field is REQUIRED for operations like get_message. The summaries contain enough information for most tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. Use 'limit' and 'start' parameters for pagination. For 'all emails' or large result sets, use a high limit value (e.g., 100-500) and increment 'start' to fetch more pages. REQUIRED: 'user_id'. OPTIONAL: 'folder_id' (default: 'inbox' - will be automatically resolved to numeric folder ID, obtain from get_folders tool), 'limit' (default: 20), 'start' (default: 0 for pagination offset). Note: If you need to specify a folder other than inbox, use get_folders first to get the numeric folder ID, or pass the folder name (e.g., 'inbox', 'sent') and it will be automatically resolved.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -132,7 +132,7 @@ TOOLS = [
     },
     {
         "name": "get_message",
-        "description": "Get full email body content for a specific Zoho Mail message by ID. Use this ONLY when you need the complete email body text - it's slower and should be avoided if summaries from list_messages are sufficient. For summarization tasks, the summaries from list_messages usually contain enough information. REQUIRED: 'message_id' (the Zoho Mail message ID), 'folder_id' (the folder ID where the message is located). To find folder IDs, use the 'get_folders' tool first. Note: 'user_id' is automatically provided by the system.",
+        "description": "Get full email body content for a specific Zoho Mail message by ID. Use this ONLY when you need the complete email body text - it's slower and should be avoided if summaries from list_messages are sufficient. For summarization tasks, the summaries from list_messages usually contain enough information. REQUIRED: 'message_id' (obtain from list_messages or search_emails tool - use the 'id' field from message objects), 'folder_id' (obtain from get_folders tool, or use the 'folderId' field from list_messages or search_emails results). Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -145,7 +145,7 @@ TOOLS = [
     },
     {
         "name": "search_emails",
-        "description": "Search emails in Zoho Mail using a search query. Returns message metadata (id, subject, from, receivedTime) and summaries for each matching message. The summaries contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. REQUIRED: 'search_key' parameter with search text. OPTIONAL: 'limit' (default: 20, use higher values like 100-500 for comprehensive searches). Note: 'user_id' is automatically provided by the system. Search syntax: Plain text (e.g., 'test') will automatically search in email content. For advanced searches, use 'subject:keyword', 'sender:email@example.com', or 'content:keyword'. The tool automatically formats plain text searches to use 'content:' prefix.",
+        "description": "Search emails in Zoho Mail using a search query. Returns message metadata including 'id' (message_id) and 'folderId' fields. The 'id' (message_id) field is REQUIRED for operations like get_message. The 'folderId' field is REQUIRED for operations like get_message. The summaries contain enough information for summarization tasks - you typically don't need to call get_message for each message unless the user specifically requests full email body content. REQUIRED: 'search_key' parameter with search text. OPTIONAL: 'limit' (default: 20, use higher values like 100-500 for comprehensive searches). Note: 'user_id' is automatically provided by the system. Search syntax: Plain text (e.g., 'test') will automatically search in email content. For advanced searches, use 'subject:keyword', 'sender:email@example.com', or 'content:keyword'. The tool automatically formats plain text searches to use 'content:' prefix.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -157,24 +157,8 @@ TOOLS = [
         },
     },
     {
-        "name": "send_email",
-        "description": "Send an email via Zoho Mail. REQUIRED: 'to_address' (recipient email address), 'subject' (email subject line), 'content' (email body in plain text or HTML). OPTIONAL: 'cc_address', 'bcc_address' (comma-separated email addresses). Note: 'user_id' is automatically provided by the system.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "user_id": {"type": "string", "description": "[AUTO-PROVIDED] User ID - automatically handled by the system, do not specify"},
-                "to_address": {"type": "string", "description": "REQUIRED: Recipient email address"},
-                "subject": {"type": "string", "description": "REQUIRED: Email subject line"},
-                "content": {"type": "string", "description": "REQUIRED: Email body content (plain text or HTML)"},
-                "cc_address": {"type": "string", "description": "OPTIONAL: CC recipients (comma-separated email addresses)"},
-                "bcc_address": {"type": "string", "description": "OPTIONAL: BCC recipients (comma-separated email addresses)"},
-            },
-            "required": ["user_id", "to_address", "subject", "content"],
-        },
-    },
-    {
         "name": "get_folders",
-        "description": "Get all Zoho Mail folders. Use this tool to discover folder IDs needed for operations like list_messages (to specify a folder other than inbox) or get_message (which requires a folder_id). Returns folder 'id' field which is required for folder-specific operations. Note: 'user_id' is automatically provided by the system.",
+        "description": "Get all Zoho Mail folders. Returns folder 'id' field which is REQUIRED for operations like list_messages (to specify a folder other than inbox) or get_message (which requires a folder_id). Use this tool to discover folder IDs needed for folder-specific operations. Note: 'user_id' is automatically provided by the system.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -720,7 +704,6 @@ TOOL_HANDLERS = {
     "list_messages": list_messages,
     "get_message": get_message,
     "search_emails": search_emails,
-    "send_email": send_email,
     "get_folders": get_folders,
     "get_account_info": get_account_info,
 }
