@@ -51,23 +51,47 @@ ResearchAgent = None
 AnalyticsAgent = None
 IntelligenceQueryAgent = None
 
+# Try unified agents first (after consolidation: 14 agents → 4 agents)
 try:
-    from services.agents.src.agents.chat_agent import ChatAgent
+    # Import backward-compatible ChatAgent wrapper (NOT UnifiedChatAgent directly)
+    from services.agents.src.agents.unified_chat_agent import ChatAgent
     CHAT_AGENT_AVAILABLE = True
+    logger.info("✅ Loaded ChatAgent (backward-compatible wrapper from unified module)")
 except Exception as e:
-    logger.warning(f"ChatAgent not available: {e}")
+    logger.warning(f"Unified ChatAgent wrapper not available: {e}")
+    # Fallback to legacy
+    try:
+        from services.agents.src.agents.chat_agent import ChatAgent
+        CHAT_AGENT_AVAILABLE = True
+    except Exception as e2:
+        logger.warning(f"ChatAgent not available: {e2}")
 
 try:
-    from services.agents.src.agents.research_agent import ResearchAgent
+    # Import the backward-compatible ResearchAgent wrapper (NOT UnifiedResearchAgent directly)
+    # The ResearchAgent class accepts session_id, user_id, etc. in __init__
+    from services.agents.src.agents.unified_research_agent import ResearchAgent
     RESEARCH_AGENT_AVAILABLE = True
+    logger.info("✅ Loaded ResearchAgent (backward-compatible wrapper from unified module)")
 except Exception as e:
-    logger.warning(f"ResearchAgent not available: {e}")
+    logger.warning(f"Unified ResearchAgent wrapper not available: {e}")
+    # Fallback to legacy
+    try:
+        from services.agents.src.agents.research_agent import ResearchAgent
+        RESEARCH_AGENT_AVAILABLE = True
+    except Exception as e2:
+        logger.warning(f"ResearchAgent not available: {e2}")
 
+# AnalyticsAgent is now part of UnifiedResearchAgent (backward-compatible wrapper)
 try:
-    from services.agents.src.agents.analytics_agent import AnalyticsAgent
+    from services.agents.src.agents.unified_research_agent import AnalyticsAgent
     ANALYTICS_AGENT_AVAILABLE = True
 except Exception as e:
-    logger.warning(f"AnalyticsAgent not available: {e}")
+    # Fallback to legacy
+    try:
+        from services.agents.src.agents.analytics_agent import AnalyticsAgent
+        ANALYTICS_AGENT_AVAILABLE = True
+    except Exception as e2:
+        logger.warning(f"AnalyticsAgent not available: {e2}")
 
 try:
     from services.agents.src.agents.intelligence_query_agent import IntelligenceQueryAgent

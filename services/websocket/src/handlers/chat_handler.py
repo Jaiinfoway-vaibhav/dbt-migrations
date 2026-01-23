@@ -14,8 +14,22 @@ from dotenv import load_dotenv
 
 from ..models.messages import ChatMessage, ChatResponse
 from ..models.db import SessionLocal, Conversation, Message
-from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
-from services.agents.src.agents.chat_agent import ChatAgent
+
+# Import unified agents (after consolidation: 14 agents → 4 agents)
+# Use the backward-compatible wrapper classes, NOT the unified classes directly
+try:
+    from services.agents.src.agents.unified_chat_agent import ChatAgent, MCPChatAgent
+    UNIFIED_AGENTS_AVAILABLE = True
+except ImportError as e:
+    # Fallback - try legacy imports
+    try:
+        from services.agents.src.agents.mcp_chat_agent import MCPChatAgent
+        from services.agents.src.agents.chat_agent import ChatAgent
+        UNIFIED_AGENTS_AVAILABLE = False
+    except ImportError:
+        MCPChatAgent = None
+        ChatAgent = None
+        UNIFIED_AGENTS_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 

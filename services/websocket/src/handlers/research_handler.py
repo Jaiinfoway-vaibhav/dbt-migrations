@@ -29,8 +29,17 @@ def _lazy_import_research_agent():
     if _ResearchAgent_import_failed:
         return
     
+    # Try unified agents first (after consolidation: 14 agents → 4 agents)
+    # Import the backward-compatible ResearchAgent wrapper class
     try:
-        # First try: If services are installed as editable packages
+        from services.agents.src.agents.unified_research_agent import ResearchAgent
+        logger.info("✅ Imported ResearchAgent (backward-compatible wrapper) from unified module")
+        return
+    except (ImportError, AttributeError) as e:
+        logger.debug(f"Could not import unified ResearchAgent wrapper: {e}")
+    
+    # Fallback to legacy imports
+    try:
         from services.agents.src.agents.research_agent import ResearchAgent
         logger.debug("Imported ResearchAgent from installed package")
     except (ImportError, AttributeError) as e:
@@ -44,13 +53,18 @@ def _lazy_import_research_agent():
             if str(project_root) not in sys.path:
                 sys.path.insert(0, str(project_root))
             try:
-                from services.agents.src.agents.research_agent import ResearchAgent
-                logger.info(f"Imported ResearchAgent by adding project root to path: {project_root}")
-            except (ImportError, AttributeError) as e:
-                logger.error(f"Failed to import ResearchAgent: {e}")
-                logger.warning("ResearchAgent not available. Using demo responses.")
-                ResearchAgent = None
-                _ResearchAgent_import_failed = True
+                # Try unified first
+                from services.agents.src.agents.unified_research_agent import ResearchAgent
+                logger.info(f"✅ Imported ResearchAgent (unified) by adding project root to path")
+            except (ImportError, AttributeError):
+                try:
+                    from services.agents.src.agents.research_agent import ResearchAgent
+                    logger.info(f"Imported ResearchAgent by adding project root to path: {project_root}")
+                except (ImportError, AttributeError) as e:
+                    logger.error(f"Failed to import ResearchAgent: {e}")
+                    logger.warning("ResearchAgent not available. Using demo responses.")
+                    ResearchAgent = None
+                    _ResearchAgent_import_failed = True
 
 # Initialize as None - will be imported lazily when needed
 ResearchAgent = None
