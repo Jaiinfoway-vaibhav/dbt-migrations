@@ -203,6 +203,7 @@ class ExecuteAgentRequest(BaseModel):
     task: str
     context: Dict[str, Any] = {}
     session_id: Optional[str] = None
+    use_stale_data: Optional[bool] = Field(default=False, description="Use stored data from knowledge base instead of real-time MCP calls")
 
 
 class AgentExecutionResult(BaseModel):

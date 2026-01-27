@@ -225,7 +225,7 @@ class AgentPlanGenerator:
             logger.info(f"[LLM] LLM settings: provider={provider}, model={model}, base_url={base_url}")
             logger.debug(f"[LLM] API key present: {bool(api_key)}")
             
-            if not api_key:
+            if not api_key and provider != "ollama":
                 logger.error(f"[LLM] API key not configured for provider: {provider}")
                 raise ValueError(f"API key not configured for provider: {provider}")
             
@@ -249,6 +249,18 @@ class AgentPlanGenerator:
                         api_key=api_key,
                         temperature=0.3,
                     )
+                elif provider == "ollama":
+                    from langchain_ollama import ChatOllama
+                    base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+                    model = os.getenv("OLLAMA_MODEL", "llama3.2:1b-instruct")
+                    logger.info(f"[LLM] Creating ChatOllama client for Ollama with base_url: {base_url}")
+                    logger.info(f"[LLM] Using model: {model} for Ollama")
+                    self._llm = ChatOllama(
+                        model=model,
+                        base_url=base_url,
+                        temperature=0.3,
+                    )
+                    logger.info(f"[LLM] ChatOllama client created with model: {model}")
                 else:  # openrouter
                     logger.info(f"[LLM] Creating ChatOpenAI client for OpenRouter with base_url: {base_url or 'https://openrouter.ai/api/v1'}")
                     logger.info(f"[LLM] Using model: {model} for OpenRouter")
@@ -273,7 +285,7 @@ class AgentPlanGenerator:
                 logger.info("[LLM] LLM client created successfully")
             except ImportError as e:
                 logger.error(f"[LLM] Failed to import LangChain clients: {e}")
-                raise RuntimeError("langchain-openai or langchain-anthropic not installed")
+                raise RuntimeError("langchain-openai, langchain-anthropic, or langchain-ollama not installed")
         
         logger.info("[LLM] Returning LLM client")
         return self._llm

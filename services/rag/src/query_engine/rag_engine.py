@@ -69,6 +69,13 @@ Answer:"""),
                 api_key=self.settings.anthropic_api_key,
                 temperature=0.3,
             )
+        elif provider == "ollama":
+            from langchain_ollama import ChatOllama
+            return ChatOllama(
+                model=self.settings.ollama_model,
+                base_url=self.settings.ollama_base_url,
+                temperature=0.3,
+            )
         else:  # openrouter
             return ChatOpenAI(
                 model=self.settings.openrouter_model,

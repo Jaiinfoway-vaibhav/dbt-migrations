@@ -17,7 +17,7 @@ interface ProcessingStatus {
 interface WebSocketContextValue {
   status: WebSocketStatus;
   error: string | null;
-  sendMessage: (content: string, sessionId?: string, metadata?: { agent_id?: string; document_id?: string }) => boolean;
+  sendMessage: (content: string, sessionId?: string, metadata?: { agent_id?: string; document_id?: string; use_stale_data?: boolean }) => boolean;
   // Keep sendResearchMessage for backwards compatibility - now just calls sendMessage
   sendResearchMessage: (content: string, sessionId?: string, researchParams?: { top_k?: number; filters?: Record<string, unknown>; use_rag?: boolean }) => boolean;
   messages: Message[];
@@ -349,7 +349,7 @@ export function WebSocketProvider({
   });
 
   const sendMessage = useCallback(
-    (content: string, targetSessionId?: string, metadata?: { agent_id?: string; document_id?: string }) => {
+    (content: string, targetSessionId?: string, metadata?: { agent_id?: string; document_id?: string; use_stale_data?: boolean }) => {
       const targetId = targetSessionId || sessionId;
       if (!targetId) {
         console.error("No session ID available");
@@ -368,7 +368,7 @@ export function WebSocketProvider({
         timestamp: userMessageTimestamp,
         metadata: {
           localMessage: true, // Mark as locally added message
-          ...metadata, // Include agent_id and document_id if provided
+          ...metadata, // Include agent_id, document_id, and use_stale_data if provided
         },
       };
 
@@ -406,7 +406,7 @@ export function WebSocketProvider({
         session_id: targetId,
         user_id: currentUserId, // ✅ CRITICAL: Include user_id for MCP integrations
         message_id: messageId, // Include message_id so backend can use it
-        metadata: metadata || {}, // Include metadata (agent_id) if provided
+        metadata: metadata || {}, // Include metadata (agent_id, document_id, use_stale_data) if provided
       });
 
       return success;

@@ -48,6 +48,7 @@ export interface StudioAgentsState {
   suggestedAgentConfig: SuggestedAgentConfig | null;
   selectedAgentId: string | null;
   selectedAgentMetadata: SelectedAgentMetadata | null;
+  useStaleData: boolean; // Toggle for using stale data from knowledge base
 }
 
 const initialState: StudioAgentsState = {
@@ -61,6 +62,7 @@ const initialState: StudioAgentsState = {
   suggestedAgentConfig: null,
   selectedAgentId: null,
   selectedAgentMetadata: null,
+  useStaleData: false, // Default to realtime data
 };
 
 const studioAgentsSlice = createSlice({
@@ -248,6 +250,9 @@ const studioAgentsSlice = createSlice({
     setSelectedAgentMetadata: (state, action: PayloadAction<SelectedAgentMetadata | null>) => {
       state.selectedAgentMetadata = action.payload;
     },
+    setUseStaleData: (state, action: PayloadAction<boolean>) => {
+      state.useStaleData = action.payload;
+    },
     resetAgentBuilder: (state) => {
       state.selectedTools = [];
       state.selectedTool = null;
@@ -287,6 +292,7 @@ export const {
   setSuggestedAgentConfig,
   setSelectedAgentId,
   setSelectedAgentMetadata,
+  setUseStaleData,
   resetAgentBuilder,
 } = studioAgentsSlice.actions;
 

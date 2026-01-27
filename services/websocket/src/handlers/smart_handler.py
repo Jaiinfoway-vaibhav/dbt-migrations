@@ -10,6 +10,7 @@ Based on the user's message content and context.
 
 import asyncio
 import logging
+import os
 import re
 import sys
 import time
@@ -89,12 +90,25 @@ def _init_intent_llm():
         LLM_SETTINGS = create_llm_settings()
         
         # Import LLM classes
-        provider = LLM_SETTINGS.get("provider", "openrouter")
+        # Use provider from settings (respects DEFAULT_LLM_PROVIDER env var)
+        provider = LLM_SETTINGS.get("provider")
+        if not provider:
+            # Fallback: check environment variable
+            from services.agents.src.config import get_settings, LLMProvider
+            settings = get_settings()
+            provider_map = {
+                LLMProvider.OPENAI: "openai",
+                LLMProvider.ANTHROPIC: "anthropic",
+                LLMProvider.OPENROUTER: "openrouter",
+                LLMProvider.OLLAMA: "ollama",
+            }
+            provider = provider_map.get(settings.default_llm_provider, "openrouter")
+        
         api_key = LLM_SETTINGS.get("api_key", "")
         model_name = LLM_SETTINGS.get("model", "anthropic/claude-sonnet-4")
         base_url = LLM_SETTINGS.get("base_url")
         
-        if not api_key:
+        if not api_key and provider != "ollama":
             logger.warning("No API key found for LLM, intent detection will use regex fallback")
             INTENT_LLM_AVAILABLE = False
             return None
@@ -111,6 +125,15 @@ def _init_intent_llm():
             llm = ChatAnthropic(
                 model=model_name,
                 api_key=api_key,
+                temperature=0.0,
+            )
+        elif provider == "ollama":
+            from langchain_ollama import ChatOllama
+            base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+            model_name = os.getenv("OLLAMA_MODEL", "llama3.2:1b-instruct")
+            llm = ChatOllama(
+                model=model_name,
+                base_url=base_url,
                 temperature=0.0,
             )
         else:  # openrouter or default

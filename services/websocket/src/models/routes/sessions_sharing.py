@@ -57,7 +57,7 @@ class SessionResponse(BaseModel):
 async def get_db_pool_safe():
     """Safely get database pool from intellibooks_db."""
     try:
-        from intellibooks_db.database import get_db_pool
+        from services.intellibooks_db.database import get_db_pool
         pool = await get_db_pool()
         return pool
     except Exception as e:

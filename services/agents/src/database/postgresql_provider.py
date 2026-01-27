@@ -94,12 +94,16 @@ class PostgreSQLProvider(DatabaseProvider):
         conn = None
         try:
             conn = await self._get_connection()
-            # Set timeout if provided
+            
+            # Execute query with timeout if provided
             if timeout:
-                conn._timeout = timeout
-
-            # Execute query
-            rows = await conn.fetch(query, *params)
+                import asyncio
+                rows = await asyncio.wait_for(
+                    conn.fetch(query, *params),
+                    timeout=timeout
+                )
+            else:
+                rows = await conn.fetch(query, *params)
 
             # Get column names from first row
             columns = list(rows[0].keys()) if rows else []

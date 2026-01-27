@@ -29,7 +29,7 @@ from uuid import uuid4
 from datetime import datetime
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Body, Header
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from contextlib import asynccontextmanager
 
 from .config import get_settings
@@ -78,7 +78,7 @@ class DatabaseConfigRequest(BaseModel):
     database: str
     user: str
     password: str
-    schema: Optional[str] = None
+    db_schema: Optional[str] = Field(None, alias="schema")
     ssl_mode: Optional[str] = None
     pool_size: int = 10
     max_overflow: int = 20
@@ -738,7 +738,7 @@ async def configure_database(session_id: str, request: DatabaseConfigRequest):
             "database": request.database,
             "user": request.user,
             "password": request.password,
-            "schema": request.schema,
+            "schema": request.db_schema,
             "ssl_mode": request.ssl_mode,
             "pool_size": request.pool_size,
             "max_overflow": request.max_overflow,

@@ -28,6 +28,7 @@ class LLMProvider(str, Enum):
     OPENAI = "openai"
     ANTHROPIC = "anthropic"
     OPENROUTER = "openrouter"
+    OLLAMA = "ollama"
 
 
 class Settings(BaseSettings):
@@ -69,6 +70,10 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     default_llm_provider: LLMProvider = LLMProvider.OPENROUTER
     openrouter_model: str = "anthropic/claude-sonnet-4"
+    
+    # Ollama Configuration (for local LLM)
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2:1b-instruct"
 
     # Deepgram for audio transcription
     deepgram_api_key: str = ""

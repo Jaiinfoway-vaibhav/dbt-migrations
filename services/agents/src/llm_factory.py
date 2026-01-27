@@ -19,6 +19,7 @@ def create_llm_settings() -> Dict[str, Any]:
         LLMProvider.OPENAI: "openai",
         LLMProvider.ANTHROPIC: "anthropic",
         LLMProvider.OPENROUTER: "openrouter",
+        LLMProvider.OLLAMA: "ollama",
     }
     
     provider = provider_map.get(settings.default_llm_provider, "openrouter")
@@ -28,11 +29,13 @@ def create_llm_settings() -> Dict[str, Any]:
         "model": _get_model_for_provider(settings, provider),
     }
     
-    # Add API key based on provider
+    # Add API key based on provider (Ollama doesn't need API key)
     if provider == "openai":
         llm_settings["api_key"] = settings.openai_api_key
     elif provider == "anthropic":
         llm_settings["api_key"] = settings.anthropic_api_key
+    elif provider == "ollama":
+        llm_settings["base_url"] = settings.ollama_base_url
     else:  # openrouter
         llm_settings["api_key"] = settings.openrouter_api_key
         llm_settings["base_url"] = "https://openrouter.ai/api/v1"
@@ -46,6 +49,8 @@ def _get_model_for_provider(settings, provider: str) -> str:
         return "gpt-4o"
     elif provider == "anthropic":
         return "claude-sonnet-4-20250514"
+    elif provider == "ollama":
+        return settings.ollama_model
     else:  # openrouter
         return settings.openrouter_model
 

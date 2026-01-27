@@ -239,6 +239,51 @@ class GuardrailsMiddleware(AgentMiddleware):
         
         return violations
     
+    async def check(self, message: Any) -> Dict[str, Any]:
+        """
+        Standalone check for unified_chat_agent and other callers.
+        Validates a raw message string and returns {blocked, reason?, sanitized_text}.
+        """
+        content = (
+            message if isinstance(message, str)
+            else (message.get("message") or message.get("text") or "") if isinstance(message, dict)
+            else str(message) if message is not None else ""
+        )
+        modified_content = content
+        blocked = False
+        reason: Optional[str] = None
+
+        # 1. PII
+        if self.detect_pii:
+            pii_v = self._detect_pii(content)
+            if pii_v:
+                if self.pii_strategy == "block" and self.block_on_violation:
+                    blocked, reason = True, "pii_detected"
+                else:
+                    modified_content = self._redact_pii(modified_content, pii_v)
+        if blocked:
+            return {"blocked": True, "reason": reason, "sanitized_text": content}
+
+        # 2. Prompt injection
+        if self.detect_prompt_injection:
+            inj_v = self._detect_prompt_injection(modified_content)
+            if inj_v and self.block_on_violation:
+                return {"blocked": True, "reason": "prompt_injection", "sanitized_text": content}
+
+        # 3. Toxic content
+        if self.detect_toxic_content:
+            tox_v = self._detect_toxic_content(modified_content)
+            if tox_v and self.block_on_violation:
+                return {"blocked": True, "reason": "toxic_content", "sanitized_text": content}
+
+        # 4. Banned keywords
+        if self.banned_keywords:
+            kw_v = self._check_banned_keywords(modified_content)
+            if kw_v and self.block_on_violation:
+                return {"blocked": True, "reason": "banned_keyword", "sanitized_text": content}
+
+        return {"blocked": False, "reason": None, "sanitized_text": modified_content}
+
     def before_model(
         self,
         state: Dict[str, Any],

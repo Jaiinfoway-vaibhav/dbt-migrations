@@ -12,7 +12,8 @@ import {
     selectActiveSessionGlobalChat, 
     selectActiveSessionId, 
     selectChatMessagesForAgent,
-    selectSelectedAgentId 
+    selectSelectedAgentId,
+    selectUseStaleData
 } from "@/lib/store/selectors/studioSelectors";
 
 interface Message {
@@ -144,6 +145,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
 
     // Redux selectors
     const reduxSelectedAgentId = useAppSelector(selectSelectedAgentId);
+    const useStaleData = useAppSelector(selectUseStaleData);
     const effectiveSelectedAgentId = selectedAgentId || reduxSelectedAgentId;
     const globalChatMessages = useAppSelector(selectActiveSessionGlobalChat);
     const agentChatMessages = useAppSelector(selectChatMessagesForAgent(effectiveSelectedAgentId));
@@ -302,19 +304,21 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
         setInput("");
 
         if (shouldUseWebSocket && wsContext?.sessionId) {
-            // Include user_id in metadata for shared sessions
-            const metadata: { agent_id?: string; user_id?: string } = {};
+            // Include user_id and use_stale_data in metadata for shared sessions
+            const metadata: { agent_id?: string; user_id?: string; use_stale_data?: boolean } = {};
             if (selectedAgentId) {
                 metadata.agent_id = selectedAgentId;
             }
             if (isShared && effectiveUserId) {
                 metadata.user_id = effectiveUserId;
             }
+            // Include use_stale_data from Redux state
+            metadata.use_stale_data = useStaleData;
             wsContext.sendMessage(trimmedInput, wsContext.sessionId, metadata);
         } else if (onSendMessage) {
             onSendMessage(trimmedInput);
         }
-    }, [input, isQuerying, shouldUseWebSocket, wsContext, selectedAgentId, onSendMessage]);
+    }, [input, isQuerying, shouldUseWebSocket, wsContext, selectedAgentId, onSendMessage, useStaleData, isShared, effectiveUserId]);
 
     // Handle query click
     const handleQueryClick = useCallback((query: string) => {
@@ -341,7 +345,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
         if (!trimmed) return;
 
         if (shouldUseWebSocket && wsContext) {
-            wsContext.sendMessage(trimmed, effectiveSessionId || undefined, selectedAgentId ? { agent_id: selectedAgentId } : undefined);
+            wsContext.sendMessage(trimmed, effectiveSessionId || undefined, selectedAgentId ? { agent_id: selectedAgentId, use_stale_data: useStaleData } : { use_stale_data: useStaleData });
             setInput("");
         } else if (onSendMessage) {
             onSendMessage(trimmed);

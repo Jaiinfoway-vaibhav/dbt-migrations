@@ -604,15 +604,17 @@ Remember: Justifications should read like a natural explanation of your reasonin
         model_name = llm_config.get("model", "anthropic/claude-sonnet-4")
         temperature = llm_config.get("temperature", 0.7)
 
-        # Get API key
-        api_key = os.getenv("OPENROUTER_API_KEY")
-        if provider == "openai":
-            api_key = os.getenv("OPENAI_API_KEY")
-        elif provider == "anthropic":
-            api_key = os.getenv("ANTHROPIC_API_KEY")
+        # Get API key (Ollama doesn't need API key)
+        api_key = None
+        if provider != "ollama":
+            api_key = os.getenv("OPENROUTER_API_KEY")
+            if provider == "openai":
+                api_key = os.getenv("OPENAI_API_KEY")
+            elif provider == "anthropic":
+                api_key = os.getenv("ANTHROPIC_API_KEY")
 
-        if not api_key:
-            raise ValueError(f"API key not configured for provider: {provider}")
+            if not api_key:
+                raise ValueError(f"API key not configured for provider: {provider}")
 
         try:
             from langchain_openai import ChatOpenAI
@@ -630,6 +632,14 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     api_key=api_key,
                     temperature=temperature,
                 )
+            elif provider == "ollama":
+                from langchain_ollama import ChatOllama
+                base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+                return ChatOllama(
+                    model=model_name,
+                    base_url=base_url,
+                    temperature=temperature,
+                )
             else:  # openrouter
                 return ChatOpenAI(
                     model=model_name,
@@ -638,7 +648,7 @@ Remember: Justifications should read like a natural explanation of your reasonin
                     temperature=temperature,
                 )
         except ImportError:
-            raise RuntimeError("langchain-openai or langchain-anthropic not installed")
+            raise RuntimeError("langchain-openai, langchain-anthropic, or langchain-ollama not installed")
 
     async def _build_tools_list(
         self,

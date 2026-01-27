@@ -24,6 +24,7 @@
     "ray": 10001
   },
   "mcp": {
+    "database-mcp": 8783,
     "gmail-mcp": 8771,
     "github-mcp": 8772,
     "slack-mcp": 8773,

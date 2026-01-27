@@ -145,6 +145,20 @@ class PostgresStorage:
                 count = 0
                 for activity in activities:
                     try:
+                        # Get sentiment - keep as string if it's a string, convert to string if it's a number
+                        sentiment_value = activity.get("sentiment", "neutral")
+                        if isinstance(sentiment_value, (int, float)):
+                            # If sentiment is a number, convert to string representation
+                            # Map common float values to string sentiment
+                            if sentiment_value >= 0.5:
+                                sentiment_value = "positive"
+                            elif sentiment_value <= -0.5:
+                                sentiment_value = "negative"
+                            else:
+                                sentiment_value = "neutral"
+                        elif not isinstance(sentiment_value, str):
+                            sentiment_value = "neutral"
+                        
                         await conn.execute(
                             query,
                             user_id,
@@ -156,7 +170,7 @@ class PostgresStorage:
                             json.dumps(activity.get("entities", {}), default=serialize_for_json),
                             activity["timestamp"],
                             activity.get("priority", "normal"),
-                            convert_sentiment_to_float(activity.get("sentiment", "neutral")),
+                            str(sentiment_value),  # Store as string to match database column type
                             activity.get("searchable_content", ""),
                         )
                         count += 1
@@ -182,6 +196,7 @@ class PostgresStorage:
         since: Optional[datetime] = None,
         until: Optional[datetime] = None,
         activity_type: Optional[str] = None,
+        source: Optional[str] = None,
         limit: int = 100,
     ) -> List[Dict]:
         """Get activities from database.
@@ -191,6 +206,7 @@ class PostgresStorage:
             since: Start datetime
             until: End datetime
             activity_type: Filter by activity type
+            source: Filter by source (github, gmail, slack, etc.)
             limit: Max number of results
 
         Returns:
@@ -222,6 +238,11 @@ class PostgresStorage:
             param_count += 1
             query += f" AND activity_type = ${param_count}"
             params.append(activity_type)
+
+        if source:
+            param_count += 1
+            query += f" AND source = ${param_count}"
+            params.append(source)
 
         query += f" ORDER BY timestamp DESC LIMIT {limit}"
 

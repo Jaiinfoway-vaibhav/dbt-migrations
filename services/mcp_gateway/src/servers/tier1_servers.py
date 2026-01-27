@@ -19,7 +19,7 @@ TIER1_SERVERS = [
         "name": "database-mcp",
         "version": "1.0.0",
         "description": "Database operations MCP server - execute queries and generate SQL from natural language",
-        "endpoint": os.getenv("DATABASE_MCP_URL", "http://localhost:8010"),
+        "endpoint": os.getenv("DATABASE_MCP_URL", "http://localhost:8783"),
         "transport": "http",
         "tools": [
             {

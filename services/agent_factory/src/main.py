@@ -1896,9 +1896,11 @@ async def execute_agent(
     """
     Execute a task with a specific dynamic agent.
     Uses user's specific credentials if available.
+    Supports using stale data from knowledge base when use_stale_data=True.
     """
     logger.info(f"🚀 [Execute Agent] Agent ID: {agent_id}, User ID: {user_id}")
     logger.info(f"   📋 Task: {request.task}")
+    logger.info(f"   📊 Use Stale Data: {request.use_stale_data}")
     
     trace_id = str(uuid4())
     start_time = datetime.utcnow()
@@ -1908,18 +1910,76 @@ async def execute_agent(
         logger.info(f"   📥 Loading agent from DB for user: {user_id}")
         agent_config = await load_agent_from_db(agent_id, user_id)
 
+        # Handle stale data mode
+        query = request.task
+        if request.use_stale_data:
+            try:
+                from .knowledge_context import fetch_agent_activities, format_activities_as_context
+                from .agent_source_mapper import get_agent_sources
+                
+                logger.info(f"   📚 Fetching stale data for agent {agent_id}")
+                
+                # Fetch agent-specific activities
+                activities = await fetch_agent_activities(
+                    user_id=user_id,
+                    agent_id=agent_id,
+                    hours=24,
+                    force_refresh=False
+                )
+                
+                # Get agent sources and name for context formatting
+                sources = await get_agent_sources(agent_id, user_id)
+                agent_name = agent_config.get("name", "Agent")
+                
+                # Format activities as context
+                if activities:
+                    formatted_context = format_activities_as_context(
+                        activities=activities,
+                        agent_name=agent_name,
+                        sources=sources
+                    )
+                    
+                    # Prepend context to query
+                    query = f"""Context from last 24 hours for {agent_name} ({', '.join(sources) if sources else 'all sources'}):
+
+{formatted_context}
+
+User Query: {request.task}"""
+                    
+                    logger.info(f"   ✓ Added {len(activities)} activities as context")
+                else:
+                    logger.info(f"   ⚠ No activities found for agent {agent_id}")
+                    query = f"""No recent activities found for {agent_name} in the last 24 hours.
+
+User Query: {request.task}"""
+                
+            except Exception as e:
+                error_msg = str(e)
+                logger.warning(f"   ⚠ Failed to fetch stale data, falling back to realtime: {error_msg}")
+                
+                # Check if it's a service unavailable error
+                if "unavailable" in error_msg.lower() or "connection" in error_msg.lower():
+                    logger.error(f"   ❌ Daily briefing service is unavailable. Using realtime data instead.")
+                else:
+                    logger.error(f"   ❌ Error fetching stale data: {error_msg}. Using realtime data instead.")
+                
+                # Fallback to normal execution with realtime data
+                if request.context:
+                    import json
+                    context_str = json.dumps(request.context, indent=2)
+                    query = f"{request.task}\n\nContext: {context_str}"
+        else:
+            # Normal mode - use provided context if available
+            if request.context:
+                import json
+                context_str = json.dumps(request.context, indent=2)
+                query = f"{request.task}\n\nContext: {context_str}"
+
         # Recreate Deep Agent instance
         from .factory import DeepAgentFactory
         factory = DeepAgentFactory()
         creation_result = await factory.create_agent(agent_config, user_id)
         deep_agent = creation_result["deep_agent"]
-
-        # Execute agent - Deep Agents expect dict format with messages
-        query = request.task
-        if request.context:
-            import json
-            context_str = json.dumps(request.context, indent=2)
-            query = f"{request.task}\n\nContext: {context_str}"
 
         # Deep Agents use LangGraph format: {"messages": [{"role": "user", "content": query}]}
         agent_result = await deep_agent.ainvoke({
@@ -2361,6 +2421,13 @@ async def startup():
     logger.info("Agent Factory starting up...")
     # Initialize database schema
     await init_schema()
+    
+    # Initialize knowledge fetch tracking table
+    try:
+        from .knowledge_fetch_tracker import init_fetch_tracking_table
+        await init_fetch_tracking_table()
+    except Exception as e:
+        logger.warning(f"Failed to initialize fetch tracking table: {e}")
     
     # Initialize Phoenix tracing
     try:

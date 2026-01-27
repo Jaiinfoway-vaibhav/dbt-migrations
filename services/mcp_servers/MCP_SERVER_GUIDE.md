@@ -196,7 +196,7 @@ if __name__ == "__main__":
 | zoom-mcp | 8018 | zoom | Zoom meetings |
 | neo4j-mcp | 8019 | - | Neo4j graph (no OAuth) |
 | chromadb-mcp | 8020 | - | ChromaDB vectors (no OAuth) |
-| database-mcp | 8010 | - | Database queries (no OAuth) |
+| database-mcp | 8783 | - | Database queries (no OAuth) |
 
 ## Port Assignment
 

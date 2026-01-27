@@ -48,6 +48,7 @@ export const selectSelectedSubagents = (state: RootState) => state.studioAgents.
 export const selectIsProcessingChat = (state: RootState) => state.studioAgents.isProcessingChat;
 export const selectSuggestedAgentConfig = (state: RootState) => state.studioAgents.suggestedAgentConfig;
 export const selectSelectedAgentId = (state: RootState) => state.studioAgents.selectedAgentId;
+export const selectUseStaleData = (state: RootState) => state.studioAgents.useStaleData;
 
 // Message Selectors - Agent-Isolated
 // Get messages for a specific agent (or 'none' if agentId is null)

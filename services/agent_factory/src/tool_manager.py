@@ -65,12 +65,13 @@ class ToolManager:
             
             # ALLOWED servers for tool suggestions (only these will be included)
             ALLOWED_SERVERS = {
+                "database-mcp",
                 "github-mcp",
-                "gmail-mcp", 
+                "gmail-mcp",
                 "zoho-mail-mcp",
                 "slack-mcp",
                 "zoom-mcp",
-                "clickup-mcp"
+                "clickup-mcp",
             }
             
             # Add type field to MCP tools and ensure server field is present

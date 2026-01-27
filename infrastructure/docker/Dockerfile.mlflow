@@ -5,5 +5,9 @@ FROM ghcr.io/mlflow/mlflow:v2.10.0
 # This is required for MLflow to connect to PostgreSQL backend store
 RUN pip install --no-cache-dir psycopg2-binary
 
+# Create artifacts directory with proper permissions
+# This ensures the directory exists and is writable when volume is mounted
+RUN mkdir -p /mlflow/artifacts && chmod -R 777 /mlflow/artifacts
+
 # The base image already has MLflow installed
 # We just need the PostgreSQL driver

@@ -497,6 +497,7 @@ export async function executeAgent(
     task: string,
     context?: Record<string, any>,
     userId?: string,
+    useStaleData?: boolean,
 ): Promise<{
     agent_id: string;
     task: string;
@@ -510,7 +511,11 @@ export async function executeAgent(
     const config = userId ? {
         headers: { "X-User-ID": userId }
     } : {};
-    const response = await agentFactoryClient.post(`/api/agents/${agentId}/execute`, { task, context }, config);
+    const response = await agentFactoryClient.post(
+        `/api/agents/${agentId}/execute`,
+        { task, context, use_stale_data: useStaleData },
+        config
+    );
     return response.data;
 }
 

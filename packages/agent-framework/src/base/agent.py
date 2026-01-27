@@ -136,10 +136,10 @@ class BaseAgent(ABC):
             dna_blueprint: Optional DNA blueprint (uses standard if not provided)
             llm_instance: Optional pre-configured LLM instance to use
             llm_settings: Optional dict with LLM configuration:
-                - provider: "openai", "anthropic", or "openrouter"
-                - api_key: API key for the provider
+                - provider: "openai", "anthropic", "openrouter", or "ollama"
+                - api_key: API key for the provider (not required for Ollama)
                 - model: Model name
-                - base_url: Optional base URL (for OpenRouter)
+                - base_url: Optional base URL (for OpenRouter or Ollama)
             default_temperature: Default temperature for LLM (can be overridden per agent)
         """
         self.name = name
@@ -239,7 +239,12 @@ class BaseAgent(ABC):
                 "Either pass llm_instance or llm_settings to __init__."
             )
         
-        provider = self._llm_settings.get("provider", "openrouter")
+        # Get provider from settings, with fallback
+        provider = self._llm_settings.get("provider")
+        if not provider:
+            # Fallback: try to get from environment or use openrouter as last resort
+            import os
+            provider = os.getenv("DEFAULT_LLM_PROVIDER", "openrouter")
         api_key = self._llm_settings.get("api_key", "")
         model = self._llm_settings.get("model", "gpt-4o")
         base_url = self._llm_settings.get("base_url")
@@ -261,6 +266,13 @@ class BaseAgent(ABC):
                     api_key=api_key,
                     temperature=temp,
                 )
+            elif provider == "ollama":
+                from langchain_ollama import ChatOllama  # type: ignore
+                llm = ChatOllama(
+                    model=model,
+                    base_url=base_url or "http://localhost:11434",
+                    temperature=temp,
+                )
             else:  # openrouter or default
                 from langchain_openai import ChatOpenAI  # type: ignore
                 llm = ChatOpenAI(
@@ -278,7 +290,7 @@ class BaseAgent(ABC):
             
         except ImportError as e:
             raise ImportError(
-                f"Failed to import LLM library. Make sure langchain-openai or langchain-anthropic is installed. {e}"
+                f"Failed to import LLM library. Make sure langchain-openai, langchain-anthropic, or langchain-ollama is installed. {e}"
             )
 
     @property

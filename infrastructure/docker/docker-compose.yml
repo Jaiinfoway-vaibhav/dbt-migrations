@@ -60,7 +60,13 @@ services:
   ray:
     image: rayproject/ray:latest
     container_name: intellibooks-ray
-    command: ray start --head --port=6379 --redis-password="" --node-ip-address=0.0.0.0 --dashboard-host=0.0.0.0 --block
+    # Run as root to avoid permission issues with mounted volumes
+    # Ray will create session directories in /tmp/ray which needs write access
+    user: "0:0"
+    # Use custom temp directory that we can control permissions for
+    environment:
+      - RAY_TMPDIR=/tmp/ray
+    command: sh -c "mkdir -p /tmp/ray && chown -R root:root /tmp/ray && chmod -R 777 /tmp/ray && ray start --head --port=6379 --redis-password='' --node-ip-address=0.0.0.0 --dashboard-host=0.0.0.0 --block"
     volumes:
       - ray_data:/tmp/ray
     ports:
@@ -142,6 +148,10 @@ services:
       context: .
       dockerfile: Dockerfile.mlflow
     container_name: intellibooks-mlflow
+    # Run as root to avoid permission issues with mounted volumes
+    user: "0:0"
+    # Fix permissions: ensure artifacts directory is writable before starting MLflow
+    command: sh -c "mkdir -p /mlflow/artifacts && chown -R root:root /mlflow/artifacts && chmod -R 777 /mlflow/artifacts && mlflow server --host 0.0.0.0 --port 5000 --serve-artifacts --artifacts-destination /mlflow/artifacts"
     ports:
       - "5000:5000"  # MLflow UI and API
     environment:
@@ -153,9 +163,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # MLflow server reads from environment variables or command-line args
-    # Using environment variables is more reliable with Docker Compose
-    command: mlflow server --host 0.0.0.0 --port 5000 --serve-artifacts --artifacts-destination /mlflow/artifacts
     healthcheck:
       test: [ "CMD", "wget", "-q", "--spider", "http://localhost:5000/health" ]
       interval: 30s
@@ -203,14 +210,16 @@ services:
     networks:
       - intellibooks-network
     restart: unless-stopped
-    # GPU support (optional - uncomment if you have NVIDIA GPU)
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: 1
-    #           capabilities: [gpu]
+    # GPU support enabled for NVIDIA GPUs (RTX 3050, etc.)
+    # Requires: nvidia-docker2 and NVIDIA Container Toolkit installed
+    # Test with: docker run --rm --gpus all nvidia/cuda:12.3.0-base-ubuntu nvidia-smi
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
 
   # ============================================
   # Development Tools (profile: tools)

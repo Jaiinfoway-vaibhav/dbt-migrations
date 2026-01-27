@@ -44,25 +44,51 @@ def _create_resolver_llm() -> BaseChatModel:
         from langchain_openai import ChatOpenAI
         from langchain_anthropic import ChatAnthropic
         
-        # Get LLM settings from environment or defaults
-        provider = os.getenv("LLM_PROVIDER", "openrouter")
-        api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
-        model_name = os.getenv("LLM_MODEL", "anthropic/claude-sonnet-4")
-        base_url = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+        # Get LLM settings - prefer llm_factory (respects DEFAULT_LLM_PROVIDER)
+        provider = None
+        api_key = None
+        model_name = None
+        base_url = None
         
-        if not api_key:
-            # Try to get from llm_factory as fallback
-            try:
-                from services.agents.src.llm_factory import create_llm_settings
-                llm_settings = create_llm_settings()
-                provider = llm_settings.get("provider", "openrouter")
-                api_key = llm_settings.get("api_key", "")
-                model_name = llm_settings.get("model", "anthropic/claude-sonnet-4")
-                base_url = llm_settings.get("base_url", "https://openrouter.ai/api/v1")
-            except Exception as e:
-                logger.warning(f"Failed to load LLM settings from llm_factory: {e}")
+        # First, try to get from llm_factory (respects DEFAULT_LLM_PROVIDER env var)
+        try:
+            from services.agents.src.llm_factory import create_llm_settings
+            llm_settings = create_llm_settings()
+            provider = llm_settings.get("provider")
+            api_key = llm_settings.get("api_key", "")
+            model_name = llm_settings.get("model", "anthropic/claude-sonnet-4")
+            base_url = llm_settings.get("base_url")
+        except Exception as e:
+            logger.warning(f"Failed to load LLM settings from llm_factory: {e}")
         
-        if not api_key:
+        # Fallback to environment variables if llm_factory didn't provide settings
+        if not provider:
+            provider = os.getenv("LLM_PROVIDER")
+            if not provider:
+                # Final fallback: check DEFAULT_LLM_PROVIDER
+                from services.agents.src.config import get_settings, LLMProvider
+                settings = get_settings()
+                provider_map = {
+                    LLMProvider.OPENAI: "openai",
+                    LLMProvider.ANTHROPIC: "anthropic",
+                    LLMProvider.OPENROUTER: "openrouter",
+                    LLMProvider.OLLAMA: "ollama",
+                }
+                provider = provider_map.get(settings.default_llm_provider, "openrouter")
+        
+        if not api_key and provider != "ollama":
+            api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or os.getenv("ANTHROPIC_API_KEY")
+        
+        if not model_name:
+            model_name = os.getenv("LLM_MODEL", "anthropic/claude-sonnet-4")
+        
+        if not base_url:
+            if provider == "openrouter":
+                base_url = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
+            elif provider == "ollama":
+                base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+        
+        if not api_key and provider != "ollama":
             raise ValueError("No API key found. Please set OPENROUTER_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY")
         
         # Create LLM based on provider
@@ -76,6 +102,15 @@ def _create_resolver_llm() -> BaseChatModel:
             _resolver_llm = ChatAnthropic(
                 model=model_name,
                 api_key=api_key,
+                temperature=0.3,
+            )
+        elif provider == "ollama":
+            from langchain_ollama import ChatOllama
+            base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+            model_name = os.getenv("OLLAMA_MODEL", "llama3.2:1b-instruct")
+            _resolver_llm = ChatOllama(
+                model=model_name,
+                base_url=base_url,
                 temperature=0.3,
             )
         else:  # openrouter or default

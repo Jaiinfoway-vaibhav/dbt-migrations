@@ -313,6 +313,7 @@ async def get_activities(
     user_id: str = Query(..., description="User ID from Clerk"),
     hours: int = Query(24, ge=1, le=168, description="Number of hours to look back"),
     activity_type: Optional[str] = Query(None, description="Filter by activity type (email, message, task, etc.)"),
+    source: Optional[str] = Query(None, description="Filter by source (github, gmail, slack, etc.)"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of activities to return")
 ):
     """
@@ -322,13 +323,14 @@ async def get_activities(
         user_id: User ID from Clerk authentication
         hours: Number of hours to look back (1-168)
         activity_type: Optional filter by type
+        source: Optional filter by source (github, gmail, slack, etc.)
         limit: Maximum results to return
 
     Returns:
         List of activities with metadata
     """
     try:
-        logger.info(f"Fetching activities for user {user_id}, hours={hours}, type={activity_type}")
+        logger.info(f"Fetching activities for user {user_id}, hours={hours}, type={activity_type}, source={source}")
 
         until = datetime.now()
         since = until - timedelta(hours=hours)
@@ -338,6 +340,7 @@ async def get_activities(
             since=since,
             until=until,
             activity_type=activity_type,
+            source=source,
             limit=limit
         )
 
@@ -703,6 +706,156 @@ async def generate_synthetic_activities(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to generate synthetic activities: {str(e)}"
+        )
+
+
+@app.post("/api/activities/sync")
+async def sync_activities(
+    user_id: str = Query(..., description="User ID from Clerk (required for user isolation)"),
+    agent_id: Optional[str] = Query(None, description="Optional agent ID to sync only relevant sources"),
+    hours: int = Query(24, ge=1, le=168, description="Number of hours to sync (default 24)")
+):
+    """
+    Sync last N hours of data from MCP servers to knowledge base.
+    
+    This endpoint:
+    1. Gets agent sources (if agent_id provided) to determine which MCP servers to sync
+    2. Calls context-aggregator to fetch last N hours of data from relevant MCP servers
+    3. Stores activities in knowledge base with user_id for isolation
+    4. Returns sync status and count of activities synced
+    
+    User Isolation:
+    - All activities are filtered by user_id
+    - MCP server calls use user-specific connection_id (handled by context-aggregator)
+    - Only activities for the specified user are stored
+    
+    Args:
+        user_id: User ID from Clerk authentication (REQUIRED for user isolation)
+        agent_id: Optional agent ID to sync only sources relevant to this agent
+        hours: Number of hours to look back (1-168, default 24)
+    
+    Returns:
+        Sync status with count of activities synced
+    """
+    try:
+        logger.info(f"Syncing activities for user {user_id}, agent_id={agent_id}, hours={hours}")
+        
+        # Get agent sources if agent_id is provided
+        sources_to_sync = None
+        if agent_id:
+            try:
+                from services.agent_factory.src.agent_source_mapper import get_agent_sources
+                sources_to_sync = await get_agent_sources(agent_id, user_id)
+                logger.info(f"Agent {agent_id} has {len(sources_to_sync)} sources: {sources_to_sync}")
+            except Exception as e:
+                logger.warning(f"Failed to get agent sources for {agent_id}: {e}, will sync all sources")
+        
+        # Collect activities using ContextAggregatorCollector
+        # This handles user isolation automatically via user_id
+        async with ContextAggregatorCollector(
+            nango_secret_key=settings.nango_secret_key,
+            context_aggregator_url=settings.context_aggregator_url,
+            mcp_gateway_url=settings.mcp_gateway_url,
+            rag_service_url=settings.rag_service_url,
+            attachment_storage_path=settings.attachment_storage_path,
+            anthropic_api_key=settings.anthropic_api_key,
+            openrouter_api_key=settings.openrouter_api_key,
+            openrouter_model=settings.openrouter_model,
+            use_synthetic_data=settings.use_synthetic_data
+        ) as collector:
+            # Collect activities (user isolation handled by collector via user_id)
+            result = await collector.collect_and_process(user_id, hours)
+        
+        activities = result.get("activities", [])
+        
+        # Store activities in knowledge base (with user_id for isolation)
+        stored_count = 0
+        if activities:
+            # Filter by sources if agent_id was provided
+            if sources_to_sync:
+                filtered_activities = [
+                    act for act in activities 
+                    if act.get("source") in sources_to_sync
+                ]
+                logger.info(f"Filtered {len(filtered_activities)} activities from {len(activities)} total (sources: {sources_to_sync})")
+                activities = filtered_activities
+            
+            # Store activities (storage.store_activities handles user_id isolation)
+            stored_count = await storage.store_activities(user_id, activities)
+            logger.info(f"Stored {stored_count} activities for user {user_id}")
+            
+            # Ingest into knowledge graph (with user_id for isolation)
+            if stored_count > 0:
+                logger.info("📊 Ingesting activities into knowledge graph...")
+                graph_result = await ingest_to_knowledge_graph(user_id, activities)
+                if graph_result.get("success"):
+                    logger.info("✓ Knowledge graph ingestion complete")
+                else:
+                    logger.warning(f"⚠ Knowledge graph ingestion incomplete: {graph_result.get('message')}")
+            
+            # Update last fetch time if agent_id is provided
+            if agent_id and stored_count > 0:
+                try:
+                    from services.agent_factory.src.knowledge_fetch_tracker import update_last_fetch_time
+                    await update_last_fetch_time(user_id, agent_id)
+                    logger.info(f"Updated last fetch time for user {user_id}, agent {agent_id}")
+                except Exception as e:
+                    logger.warning(f"Failed to update last fetch time: {e}")
+        
+        return {
+            "success": True,
+            "user_id": user_id,
+            "agent_id": agent_id,
+            "hours": hours,
+            "activities_synced": stored_count,
+            "sources": sources_to_sync if agent_id else "all",
+            "message": f"Successfully synced {stored_count} activities for user {user_id}"
+        }
+        
+    except Exception as e:
+        logger.error(f"Error syncing activities: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to sync activities: {str(e)}"
+        )
+
+
+@app.get("/api/activities/last-sync")
+async def get_last_sync_time(
+    user_id: str = Query(..., description="User ID from Clerk (required for user isolation)"),
+    agent_id: str = Query(..., description="Agent ID to check last sync time")
+):
+    """
+    Get the last sync time for a user+agent combination.
+    
+    This is used to check if data needs to be refreshed when toggling to stale data mode.
+    
+    Args:
+        user_id: User ID from Clerk authentication (REQUIRED for user isolation)
+        agent_id: Agent ID to check
+    
+    Returns:
+        Last sync timestamp or None if never synced
+    """
+    try:
+        from services.agent_factory.src.knowledge_fetch_tracker import get_last_fetch_time, should_fetch_data
+        
+        last_fetch = await get_last_fetch_time(user_id, agent_id)
+        should_fetch = await should_fetch_data(user_id, agent_id, cache_hours=1)
+        
+        return {
+            "success": True,
+            "user_id": user_id,
+            "agent_id": agent_id,
+            "last_sync_time": last_fetch.isoformat() if last_fetch else None,
+            "should_sync": should_fetch,
+            "message": "Never synced" if last_fetch is None else f"Last synced: {last_fetch.isoformat()}"
+        }
+    except Exception as e:
+        logger.error(f"Error getting last sync time: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to get last sync time: {str(e)}"
         )
 
 

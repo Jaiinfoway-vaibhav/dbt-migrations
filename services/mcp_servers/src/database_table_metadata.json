@@ -1,0 +1,298 @@
+{
+  "chat_sessions": {
+    "description": "Stores chat session metadata including session IDs, user IDs, titles, context, and activity timestamps. Tracks conversation sessions for users.",
+    "key_columns": ["session_id", "user_id", "title", "created_at", "last_activity_at", "is_public", "share_token"],
+    "common_queries": [
+      "What sessions did [user] create?",
+      "Show recent chat sessions",
+      "Find sessions by title",
+      "What sessions were active today?"
+    ]
+  },
+  "chat_messages": {
+    "description": "Stores individual messages within chat sessions. Contains message content, role (user/assistant/system), tool calls, metadata, and links to sessions and agents.",
+    "key_columns": ["message_id", "session_id", "agent_id", "user_id", "role", "content", "created_at", "intent_confidence"],
+    "common_queries": [
+      "What did [person] say in messages?",
+      "Show messages from [session]",
+      "What messages were created today?",
+      "Find messages by agent",
+      "What did [user] work on based on messages?"
+    ]
+  },
+  "documents": {
+    "description": "Stores uploaded documents and their metadata including filenames, file paths, processing status, chunk counts, and entity extraction counts.",
+    "key_columns": ["document_id", "session_id", "user_id", "filename", "status", "chunks_count", "created_at"],
+    "common_queries": [
+      "What documents did [user] upload?",
+      "Show documents uploaded today",
+      "Find documents by filename",
+      "What documents are processing?",
+      "Show documents for [session]"
+    ]
+  },
+  "document_chunks": {
+    "description": "Stores vector embeddings for RAG (Retrieval Augmented Generation). Contains chunked document content with embeddings for semantic search.",
+    "key_columns": ["chunk_id", "document_id", "session_id", "user_id", "chunk_index", "content", "created_at"],
+    "common_queries": [
+      "What chunks belong to [document]?",
+      "Show chunks for [session]",
+      "Find chunks by content"
+    ]
+  },
+  "dynamic_agents": {
+    "description": "Stores dynamically created AI agents with their configuration, system prompts, tools, capabilities, and status. Tracks agent creation and usage.",
+    "key_columns": ["agent_id", "created_by", "name", "description", "status", "created_at", "last_used_at", "workflow_id"],
+    "common_queries": [
+      "What agents did [user] create?",
+      "Show active agents",
+      "What agents were used today?",
+      "Find agent by name",
+      "What did [user] work on with agents?"
+    ]
+  },
+  "activity_stream": {
+    "description": "Stores all user activities from various sources (Gmail, Calendar, Slack, GitHub, etc.). Contains detailed activity information. The 'data' column (JSONB) contains source-specific details: for 'message' type it has 'sender', 'channel', 'content', 'project'; for 'email' type it has 'subject', 'snippet', 'sender'. The 'entities' column (JSONB) contains extracted information: 'people' array with objects like {\"name\": \"Rahul Sharma\", \"role\": \"\", \"email\": \"\", \"mention_count\": 2}, 'topics' array, 'projects' array. The 'searchable_content' column contains full-text searchable content. When querying for a person's work, search in: entities->'people' (for person mentions), data->'sender' (for messages/emails from them), searchable_content (for full-text).",
+    "key_columns": ["activity_id", "user_id", "source", "activity_type", "category", "title", "description", "data", "entities", "timestamp", "created_at", "status", "priority", "searchable_content"],
+    "common_queries": [
+      "What did [person name] work on today?",
+      "What did [person name] do this week?",
+      "Show activities from [source] (slack, gmail, github, etc.)",
+      "What activities happened today?",
+      "Find activities by type (message, email, task, meeting)",
+      "Show activities for [user email]",
+      "What did [person name] communicate about?",
+      "What projects did [person name] work on?",
+      "Show messages from [person name]",
+      "What did [person name] mention in slack/gmail?"
+    ]
+  },
+  "insights": {
+    "description": "Stores AI-generated insights about user activities including patterns, anomalies, recommendations, and summaries with confidence scores.",
+    "key_columns": ["insight_id", "user_id", "insight_type", "category", "title", "confidence", "status", "generated_at"],
+    "common_queries": [
+      "What insights were generated for [user]?",
+      "Show active insights",
+      "What insights were created today?",
+      "Find insights by type"
+    ]
+  },
+  "daily_briefings": {
+    "description": "Stores daily compiled summaries and insights for users. Contains overall summaries, data snapshots, and key insights for specific date ranges.",
+    "key_columns": ["user_id", "briefing_date", "time_range_start", "time_range_end", "status", "created_at"],
+    "common_queries": [
+      "What was the briefing for [date]?",
+      "Show briefings for [user]",
+      "What briefings were created today?"
+    ]
+  },
+  "activity_context_aggregations": {
+    "description": "Stores pre-computed context aggregations for faster queries. Contains activity counts, sources, types, and metrics for different time periods.",
+    "key_columns": ["user_id", "aggregation_key", "aggregation_period", "period_start", "period_end", "activity_count"],
+    "common_queries": [
+      "Show activity aggregations for [user]",
+      "What activities were aggregated this week?",
+      "Find aggregations by period"
+    ]
+  },
+  "agent_skills": {
+    "description": "Stores agent skills with confidence scores, input/output types. Links skills to specific agents.",
+    "key_columns": ["agent_id", "skill_name", "skill_description", "confidence_score"],
+    "common_queries": [
+      "What skills does [agent] have?",
+      "Show skills by name",
+      "Find agents with [skill]"
+    ]
+  },
+  "agent_tools": {
+    "description": "Stores tools available to agents including MCP tools, custom tools, and generated tools. Links tools to agents.",
+    "key_columns": ["agent_id", "tool_name", "tool_type", "tool_server", "requires_credentials"],
+    "common_queries": [
+      "What tools does [agent] have?",
+      "Show tools by type",
+      "Find agents with [tool]"
+    ]
+  },
+  "generated_tools": {
+    "description": "Stores AI-generated tools with their code, dependencies, and sharing status. Tracks tool creation and usage.",
+    "key_columns": ["tool_id", "tool_name", "tool_description", "created_by", "is_shared", "status", "created_at"],
+    "common_queries": [
+      "What tools did [user] create?",
+      "Show shared tools",
+      "Find tools by name",
+      "What tools were created today?"
+    ]
+  },
+  "agent_tool_usage": {
+    "description": "Links agents to generated tools, tracking which agents use which tools and whether tools are forked.",
+    "key_columns": ["agent_id", "tool_id", "tool_name", "is_forked"],
+    "common_queries": [
+      "What tools does [agent] use?",
+      "Show tool usage for [agent]",
+      "Find agents using [tool]"
+    ]
+  },
+  "agent_workflows": {
+    "description": "Stores agent workflow states including planning, generation, and completion status. Tracks workflow creation and execution.",
+    "key_columns": ["workflow_id", "user_id", "state", "original_prompt", "agent_id", "created_at"],
+    "common_queries": [
+      "What workflows did [user] create?",
+      "Show workflows by state",
+      "What workflows are in progress?",
+      "Find workflow by ID"
+    ]
+  },
+  "agent_subagents": {
+    "description": "Stores subagents linked to parent agents, tracking agent hierarchies and roles.",
+    "key_columns": ["agent_id", "subagent_id", "subagent_name", "subagent_role"],
+    "common_queries": [
+      "What subagents does [agent] have?",
+      "Show subagents by role",
+      "Find parent agent for [subagent]"
+    ]
+  },
+  "user_agent_mappings": {
+    "description": "Maps users to agents for agent reuse and sharing. Tracks ownership and custom credentials.",
+    "key_columns": ["user_id", "agent_id", "is_owner", "has_custom_credentials"],
+    "common_queries": [
+      "What agents does [user] have access to?",
+      "Show agents owned by [user]",
+      "Find users with access to [agent]"
+    ]
+  },
+  "agent_credentials": {
+    "description": "Stores encrypted credentials for agents including MCP credentials, API keys, and OAuth tokens.",
+    "key_columns": ["agent_id", "user_id", "credential_type", "credential_name"],
+    "common_queries": [
+      "What credentials does [agent] have?",
+      "Show credentials by type",
+      "Find credentials for [user]"
+    ]
+  },
+  "agent_connections": {
+    "description": "Stores Nango integration mappings for agents, linking agents to MCP servers and OAuth connections.",
+    "key_columns": ["agent_id", "user_id", "mcp_server_name", "nango_connection_id", "is_active"],
+    "common_queries": [
+      "What connections does [agent] have?",
+      "Show connections by server",
+      "Find active connections"
+    ]
+  },
+  "agent_files": {
+    "description": "Stores files associated with agents including documents, images, and code files.",
+    "key_columns": ["agent_id", "user_id", "file_id", "file_name", "file_type", "created_at"],
+    "common_queries": [
+      "What files does [agent] have?",
+      "Show files by type",
+      "Find files for [user]"
+    ]
+  },
+  "integration_connections": {
+    "description": "Stores OAuth connections via Nango for various integrations (Gmail, Calendar, Slack, GitHub, etc.). Tracks connection status and sync information.",
+    "key_columns": ["connection_id", "user_id", "provider", "status", "last_sync_at", "created_at"],
+    "common_queries": [
+      "What integrations does [user] have?",
+      "Show connections by provider",
+      "What connections are active?",
+      "Find connections by status"
+    ]
+  },
+  "integration_sync_history": {
+    "description": "Tracks data synchronization history from integrations including sync status, items synced, and error messages.",
+    "key_columns": ["sync_id", "connection_id", "user_id", "provider", "sync_type", "status", "items_synced", "started_at"],
+    "common_queries": [
+      "What syncs happened for [user]?",
+      "Show sync history by provider",
+      "What syncs failed?",
+      "Show recent syncs"
+    ]
+  },
+  "integration_webhooks": {
+    "description": "Stores webhook events from integrations including event types, payloads, and processing status.",
+    "key_columns": ["webhook_id", "connection_id", "user_id", "provider", "event_type", "processed", "created_at"],
+    "common_queries": [
+      "What webhooks were received?",
+      "Show unprocessed webhooks",
+      "Find webhooks by event type",
+      "Show webhooks for [provider]"
+    ]
+  },
+  "mcp_user_connections": {
+    "description": "Stores per-user MCP server connections with OAuth credentials isolation. Links users to their specific connections for each MCP server.",
+    "key_columns": ["user_id", "server_name", "provider_key", "nango_connection_id", "status", "last_used_at"],
+    "common_queries": [
+      "What MCP connections does [user] have?",
+      "Show connections by server",
+      "What connections are active?",
+      "Find connections by status"
+    ]
+  },
+  "mcp_custom_servers": {
+    "description": "Stores custom MCP servers added by users including server definitions, transport methods, and authentication.",
+    "key_columns": ["owner_id", "name", "display_name", "transport", "is_active", "is_verified", "created_at"],
+    "common_queries": [
+      "What custom servers did [user] create?",
+      "Show active custom servers",
+      "Find servers by name"
+    ]
+  },
+  "entities": {
+    "description": "Stores extracted entities from documents including people, projects, documents, and topics. Contains entity attributes, aliases, and statistics.",
+    "key_columns": ["entity_id", "entity_type", "name", "display_name", "aliases", "attributes"],
+    "common_queries": [
+      "Find entity by name",
+      "Show entities by type",
+      "Find entities for [person]",
+      "What entities were mentioned?"
+    ]
+  },
+  "document_embeddings": {
+    "description": "Stores document embeddings for RAG service with vector embeddings for semantic search. Contains chunked content and metadata.",
+    "key_columns": ["document_id", "chunk_id", "session_id", "content", "created_at"],
+    "common_queries": [
+      "What embeddings exist for [document]?",
+      "Show embeddings for [session]",
+      "Find chunks by content"
+    ]
+  },
+  "chat_session_permissions": {
+    "description": "Stores permissions for chat sessions including owner, editor, and viewer roles. Tracks who has access to which sessions.",
+    "key_columns": ["session_id", "user_id", "role", "granted_by", "created_at"],
+    "common_queries": [
+      "Who has access to [session]?",
+      "Show permissions for [user]",
+      "Find sessions with [role] permission"
+    ]
+  },
+  "knowledge_graph_snapshots": {
+    "description": "Stores historical versions of generated knowledge graphs/mind maps. Contains graph data, node/edge counts, and source tracking.",
+    "key_columns": ["snapshot_id", "session_id", "user_id", "title", "nodes_count", "edges_count", "created_at"],
+    "common_queries": [
+      "What knowledge graphs were created?",
+      "Show snapshots for [session]",
+      "What graphs were created today?",
+      "Find snapshots by title"
+    ]
+  },
+  "entity_extraction_history": {
+    "description": "Tracks when entities were extracted from documents including extraction status, counts, processing metrics, and extracted entities/relationships.",
+    "key_columns": ["extraction_id", "document_id", "session_id", "user_id", "entities_extracted", "extraction_status", "completed_at"],
+    "common_queries": [
+      "What extractions happened for [document]?",
+      "Show extraction history",
+      "What extractions were completed today?",
+      "Find extractions by status"
+    ]
+  },
+  "rag_query_history": {
+    "description": "Tracks all RAG queries with documents used, results, performance metrics, LLM usage, and user feedback.",
+    "key_columns": ["query_id", "session_id", "user_id", "query_text", "query_type", "documents_used", "total_time_ms", "created_at"],
+    "common_queries": [
+      "What queries did [user] make?",
+      "Show query history",
+      "What queries were made today?",
+      "Find queries by type",
+      "Show queries for [session]"
+    ]
+  }
+}
