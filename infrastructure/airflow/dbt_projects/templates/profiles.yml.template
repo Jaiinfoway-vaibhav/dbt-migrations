@@ -1,0 +1,84 @@
+# DBT Profiles Configuration Template
+# ====================================
+# This template defines database connection profiles for DBT.
+# Variables in {{variable}} format should be replaced during project creation.
+
+{{profile_name}}:
+  target: '{{target_env}}'
+  outputs:
+    # Development environment
+    dev:
+      type: '{{db_type}}'
+      host: '{{db_host}}'
+      port: {{db_port}}
+      user: '{{db_user}}'
+      password: '{{db_password}}'
+      dbname: '{{db_name}}'
+      schema: '{{db_schema}}'
+      threads: 4
+      keepalives_idle: 0
+      connect_timeout: 10
+      # PostgreSQL specific
+      {% if db_type == 'postgres' %}
+      sslmode: prefer
+      {% endif %}
+      # MySQL specific
+      {% if db_type == 'mysql' %}
+      charset: utf8mb4
+      {% endif %}
+    
+    # Production environment
+    prod:
+      type: '{{db_type}}'
+      host: '{{prod_db_host}}'
+      port: {{prod_db_port}}
+      user: '{{prod_db_user}}'
+      password: '{{prod_db_password}}'
+      dbname: '{{prod_db_name}}'
+      schema: '{{prod_db_schema}}'
+      threads: 8
+      keepalives_idle: 0
+      connect_timeout: 10
+
+# Example PostgreSQL profile
+postgres_migration:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: localhost
+      port: 5432
+      user: postgres
+      password: postgres
+      dbname: migration_target
+      schema: public
+      threads: 4
+
+# Example MySQL profile (for source connections)
+mysql_source:
+  target: dev
+  outputs:
+    dev:
+      type: mysql
+      host: localhost
+      port: 3306
+      user: root
+      password: root
+      dbname: source_db
+      schema: source_db
+      threads: 4
+      charset: utf8mb4
+
+# Example BigQuery profile (for future use)
+bigquery_migration:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: '{{gcp_project}}'
+      dataset: '{{bq_dataset}}'
+      threads: 4
+      timeout_seconds: 300
+      location: US
+      priority: interactive

@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 # Try to import MySQL connector
 _mysql_module = None
 _mysql_is_connector = False
+_mysql_dict_cursor = None
 MYSQL_AVAILABLE = False
 
 try:
@@ -19,13 +20,16 @@ try:
     from mysql.connector import Error as MySQLError
     MYSQL_AVAILABLE = True
     _mysql_is_connector = True
+    _mysql_dict_cursor = None  # mysql-connector-python uses dictionary=True arg
 except ImportError:
     try:
         import pymysql
+        import pymysql.cursors
         _mysql_module = pymysql
         MySQLError = Exception
         MYSQL_AVAILABLE = True
         _mysql_is_connector = False
+        _mysql_dict_cursor = pymysql.cursors.DictCursor  # pymysql uses cursor class
     except ImportError:
         MYSQL_AVAILABLE = False
         logger.warning("MySQL connector not available. Install mysql-connector-python or pymysql")
@@ -248,7 +252,12 @@ class MCPDatabaseConnector:
                             pass
                     
                     # Use buffered cursor to avoid unread result issues
-                    cursor = conn.cursor(dictionary=True, buffered=True)
+                    if _mysql_is_connector:
+                        # mysql-connector-python uses dictionary=True argument
+                        cursor = conn.cursor(dictionary=True, buffered=True)
+                    else:
+                        # pymysql uses cursor class
+                        cursor = conn.cursor(_mysql_dict_cursor)
                     
                     try:
                         cursor.execute(query)
@@ -331,7 +340,10 @@ class MCPDatabaseConnector:
                 # Use direct MySQL query for schema extraction
                 if connection_id and connection_id in _mysql_connections:
                     conn = _mysql_connections[connection_id]["connection"]
-                    cursor = conn.cursor(dictionary=True)
+                    if _mysql_is_connector:
+                        cursor = conn.cursor(dictionary=True)
+                    else:
+                        cursor = conn.cursor(_mysql_dict_cursor)
                     
                     # Get tables
                     cursor.execute("""

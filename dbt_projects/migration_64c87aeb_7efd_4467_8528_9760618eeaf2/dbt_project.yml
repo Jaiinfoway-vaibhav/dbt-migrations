@@ -1,0 +1,24 @@
+name: 'migration_64c87aeb_7efd_4467_8528_9760618eeaf2'
+version: '1.0.0'
+config-version: 2
+
+profile: 'migration_profile'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  migration_64c87aeb_7efd_4467_8528_9760618eeaf2:
+    staging:
+      +materialized: table
+    marts:
+      +materialized: table

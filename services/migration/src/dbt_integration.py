@@ -25,23 +25,30 @@ class DBTIntegration:
         profiles_dir: Optional[str] = None,
         user_id: Optional[str] = None,
         session_id: Optional[str] = None,
+        migration_id: Optional[str] = None,
     ):
         """Initialize dbt Integration.
         
         Args:
-            project_dir: dbt project directory (default: temp directory)
-            profiles_dir: dbt profiles directory (default: temp directory)
+            project_dir: dbt project directory (default: persistent directory)
+            profiles_dir: dbt profiles directory (default: project directory)
             user_id: User ID for operations
             session_id: Session ID for WebSocket updates
+            migration_id: Migration ID for creating project directory
         """
         self.user_id = user_id
         self.session_id = session_id
+        self.migration_id = migration_id
         
-        # Set up project directory
+        # Set up project directory - use persistent location, not temp
         if project_dir:
             self.project_dir = Path(project_dir)
+        elif migration_id:
+            # Use a persistent directory based on migration ID
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            self.project_dir = base_dir / f"migration_{migration_id.replace('-', '_')}"
         else:
-            # Use temp directory for migrations
+            # Fallback to temp directory (legacy behavior)
             self.project_dir = Path(tempfile.mkdtemp(prefix="dbt_migration_"))
         
         self.profiles_dir = profiles_dir or str(self.project_dir / "profiles")
@@ -148,6 +155,29 @@ FROM {{{{ ref('stg_{source_tables[0] if source_tables else "unknown"}') }}}}
         
         return model_sql
     
+    def _sanitize_project_name(self, name: str) -> str:
+        """Sanitize project name for dbt.
+        
+        DBT project names must match: ^[^\d\W]\w*$
+        - Must start with a letter or underscore (not a digit)
+        - Can only contain alphanumeric characters and underscores
+        
+        Args:
+            name: Raw project name
+            
+        Returns:
+            Sanitized project name
+        """
+        import re
+        # Replace hyphens and other non-alphanumeric chars with underscores
+        sanitized = re.sub(r'[^a-zA-Z0-9_]', '_', name)
+        # Ensure it starts with a letter (prefix with 'dbt_' if it starts with digit)
+        if sanitized and sanitized[0].isdigit():
+            sanitized = 'dbt_' + sanitized
+        # Remove consecutive underscores
+        sanitized = re.sub(r'_+', '_', sanitized)
+        return sanitized or 'migration_project'
+    
     def create_dbt_project(self, project_name: str = "migration_project") -> bool:
         """Create a dbt project structure.
         
@@ -158,6 +188,9 @@ FROM {{{{ ref('stg_{source_tables[0] if source_tables else "unknown"}') }}}}
             True if successful
         """
         try:
+            # Sanitize project name for dbt compatibility
+            project_name = self._sanitize_project_name(project_name)
+            
             # Create dbt_project.yml
             project_yml = f"""name: '{project_name}'
 version: '1.0.0'
@@ -238,12 +271,14 @@ models:
     
     async def run_dbt_models(
         self,
+        project_name: Optional[str] = None,
         models: Optional[List[str]] = None,
         full_refresh: bool = False,
     ) -> Dict[str, Any]:
         """Run dbt models.
         
         Args:
+            project_name: Optional project name (ignored, uses self.project_dir)
             models: Optional list of specific models to run (None = all)
             full_refresh: Whether to do a full refresh
             
@@ -388,6 +423,102 @@ models:
                 "success": False,
                 "error": str(e),
             }
+    
+    async def run_dbt_tests(
+        self,
+        project_name: Optional[str] = None,
+        models: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Run dbt tests - alias for test_dbt_models.
+        
+        Args:
+            project_name: Optional project name (ignored, uses self.project_dir)
+            models: Optional list of specific models to test (None = all)
+            
+        Returns:
+            Test results
+        """
+        return await self.test_dbt_models(models=models)
+    
+    async def generate_dbt_docs(
+        self,
+        project_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Generate dbt documentation.
+        
+        Args:
+            project_name: Optional project name (ignored, uses self.project_dir)
+            
+        Returns:
+            Generation results
+        """
+        # Check if dbt is available
+        if not _check_dbt_available():
+            logger.warning("⚠️ dbt is not installed or not in PATH. Skipping dbt docs.")
+            return {
+                "success": False,
+                "error": "dbt is not installed. Install with: pip install dbt-core dbt-postgres",
+                "skipped": True,
+            }
+        
+        try:
+            original_dir = os.getcwd()
+            os.chdir(self.project_dir)
+            
+            try:
+                cmd = ["dbt", "docs", "generate"]
+                
+                env = os.environ.copy()
+                env["DBT_PROFILES_DIR"] = self.profiles_dir
+                
+                result = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    timeout=300,
+                )
+                
+                success = result.returncode == 0
+                
+                return {
+                    "success": success,
+                    "stdout": result.stdout,
+                    "stderr": result.stderr,
+                    "returncode": result.returncode,
+                    "docs_dir": str(self.project_dir / "target"),
+                }
+                
+            finally:
+                os.chdir(original_dir)
+                
+        except FileNotFoundError:
+            logger.warning("⚠️ dbt command not found. Skipping dbt docs.")
+            return {
+                "success": False,
+                "error": "dbt command not found. Install with: pip install dbt-core dbt-postgres",
+                "skipped": True,
+            }
+        except Exception as e:
+            logger.exception(f"Error generating dbt docs: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+            }
+    
+    async def generate_docs(
+        self,
+        project_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Generate dbt documentation - alias for generate_dbt_docs.
+        
+        Args:
+            project_name: Optional project name (ignored, uses self.project_dir)
+            
+        Returns:
+            Generation results
+        """
+        return await self.generate_dbt_docs(project_name=project_name)
     
     def cleanup(self):
         """Clean up temporary files."""

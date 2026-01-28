@@ -287,23 +287,40 @@ class MigrationOrchestrator:
                     user_id=request.user_id or self.user_id,
                 )
                 
+                # Create a new DBT integration instance with the migration ID for persistent storage
+                dbt_for_migration = DBTIntegration(
+                    user_id=request.user_id or self.user_id,
+                    session_id=request.session_id,
+                    migration_id=migration_id,
+                )
+                
                 # Create dbt project
-                self.dbt_integration.create_dbt_project(f"migration_{migration_id}")
+                dbt_for_migration.create_dbt_project(f"migration_{migration_id}")
+                
+                # Store the DBT project path in migration data
+                migrations_store[migration_id]["dbt_project_dir"] = str(dbt_for_migration.project_dir)
                 
                 # Run dbt models
-                dbt_results = await self.dbt_integration.run_dbt_models(
+                dbt_results = await dbt_for_migration.run_dbt_models(
                     models=plan.dbt_models,
                 )
                 
                 if dbt_results.get("success"):
                     logger.info(f"[{migration_id}] ✅ dbt transformations completed")
+                    if dbt_results.get("stdout"):
+                        logger.debug(f"[{migration_id}] dbt stdout: {dbt_results.get('stdout')[:500]}")
                 elif dbt_results.get("skipped"):
                     # dbt not installed - this is OK for POC, just log info
                     logger.info(f"[{migration_id}] ℹ️ dbt transformations skipped: {dbt_results.get('error')}")
                 else:
                     # Get error message from stderr or error field
-                    error_msg = dbt_results.get('error') or dbt_results.get('stderr') or f"dbt failed with return code {dbt_results.get('returncode', 'unknown')}"
+                    error_msg = dbt_results.get('error') or f"dbt failed with return code {dbt_results.get('returncode', 'unknown')}"
                     logger.warning(f"[{migration_id}] ⚠️ dbt transformations had issues: {error_msg}")
+                    # Log detailed output for debugging
+                    if dbt_results.get("stderr"):
+                        logger.warning(f"[{migration_id}] dbt stderr: {dbt_results.get('stderr')[:1000]}")
+                    if dbt_results.get("stdout"):
+                        logger.info(f"[{migration_id}] dbt stdout: {dbt_results.get('stdout')[:1000]}")
             
             # Step 8: Validate migrated data
             logger.info(f"[{migration_id}] Validating migrated data...")

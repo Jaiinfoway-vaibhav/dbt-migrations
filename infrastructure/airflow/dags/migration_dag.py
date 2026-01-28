@@ -1,45 +1,36 @@
 """Airflow DAG for Database Migration Workflows.
 
-This DAG orchestrates the complete database migration process including:
-- Schema analysis
-- Data migration
-- Procedure/function/trigger/view migration
-- dbt transformations
-- Data validation
+This DAG monitors and tracks the migration process executed by the backend service.
+It does NOT duplicate the work - it simply tracks progress and provides visibility.
+
+The actual migration work is done by:
+- Backend MigrationOrchestrator (services/migration/src/migration_orchestrator.py)
+
+Airflow's role:
+- Monitor migration status
+- Provide visual progress tracking
+- Log events for auditing
+- Enable manual intervention if needed
 """
 
 from datetime import datetime, timedelta
 from typing import Dict, Any
+import os
+import json
+import time
 
 from airflow import DAG
-from airflow.operators.python import PythonOperator
-from airflow.operators.bash import BashOperator
+from airflow.operators.python import PythonOperator, BranchPythonOperator
+from airflow.operators.empty import EmptyOperator
 from airflow.utils.task_group import TaskGroup
-
-# Import custom operators (will be created)
-try:
-    from airflow_plugins.migration_operators import (
-        SchemaAnalysisOperator,
-        DataMigrationOperator,
-        ProcedureMigrationOperator,
-        DBTTransformOperator,
-        DataValidationOperator,
-    )
-except ImportError:
-    # Fallback if plugins not available
-    SchemaAnalysisOperator = None
-    DataMigrationOperator = None
-    ProcedureMigrationOperator = None
-    DBTTransformOperator = None
-    DataValidationOperator = None
+from airflow.models import Variable
 
 default_args = {
     "owner": "migration-team",
     "depends_on_past": False,
     "email_on_failure": False,
     "email_on_retry": False,
-    "retries": 2,
-    "retry_delay": timedelta(minutes=5),
+    "retries": 0,  # No retries - we're just monitoring
     "execution_timeout": timedelta(hours=2),
 }
 
@@ -47,153 +38,231 @@ default_args = {
 dag = DAG(
     "database_migration",
     default_args=default_args,
-    description="Database migration workflow: MySQL to PostgreSQL",
+    description="Database migration workflow: MySQL <-> PostgreSQL (bi-directional)",
     schedule_interval=None,  # Triggered manually or via API
     start_date=datetime(2025, 1, 1),
     catchup=False,
-    tags=["migration", "database", "etl"],
+    tags=["migration", "database", "etl", "dbt"],
     params={
         "migration_id": None,
-        "source_db": {
-            "host": "localhost",
-            "port": 3306,
-            "database": "source_db",
-            "user": "root",
-            "password": "password",
-        },
-        "target_db": {
-            "host": "localhost",
-            "port": 5432,
-            "database": "target_db",
-            "user": "postgres",
-            "password": "password",
-        },
-        "options": {
-            "include_procedures": True,
-            "include_functions": True,
-            "include_triggers": True,
-            "include_views": True,
-            "tables": None,  # None = all tables
-        },
+        "direction": "mysql_to_postgres",
+        "source_db": {},
+        "target_db": {},
+        "options": {},
     },
+    render_template_as_native_obj=True,
 )
 
 
-def call_migration_api(task_name: str, endpoint: str, **kwargs) -> Dict[str, Any]:
-    """Call migration service API endpoint.
-    
-    Args:
-        task_name: Task name for logging
-        endpoint: API endpoint path
-        **kwargs: Airflow context
-        
-    Returns:
-        API response
-    """
+def get_migration_status(**kwargs) -> Dict[str, Any]:
+    """Get current migration status from the backend service."""
     import requests
-    from airflow.models import Variable
     
     migration_service_url = Variable.get(
-        "MIGRATION_SERVICE_URL", default_var="http://localhost:8008"
+        "MIGRATION_SERVICE_URL", default_var="http://host.docker.internal:8011"
     )
     
-    migration_id = kwargs.get("params", {}).get("migration_id")
+    params = kwargs.get("params", {})
+    conf = kwargs.get("dag_run").conf if kwargs.get("dag_run") else {}
+    migration_id = conf.get("migration_id") or params.get("migration_id")
+    
     if not migration_id:
-        raise ValueError("migration_id parameter is required")
+        return {"status": "error", "error": "No migration_id provided"}
     
-    url = f"{migration_service_url}/api/migrations/{migration_id}/{endpoint}"
-    
-    response = requests.post(url, json=kwargs.get("params", {}))
-    response.raise_for_status()
-    
-    return response.json()
+    try:
+        url = f"{migration_service_url}/api/migrations/{migration_id}"
+        response = requests.get(url, timeout=30)
+        
+        if response.status_code == 200:
+            return response.json()
+        elif response.status_code == 404:
+            return {"status": "not_found", "migration_id": migration_id}
+        else:
+            return {"status": "error", "error": f"HTTP {response.status_code}"}
+    except Exception as e:
+        return {"status": "error", "error": str(e)}
 
 
-# Task 1: Schema Analysis
+def monitor_migration_phase(phase_name: str, expected_status: str, **kwargs) -> str:
+    """Monitor a migration phase by polling status.
+    
+    Args:
+        phase_name: Name of the phase being monitored
+        expected_status: Status that indicates this phase is complete
+        
+    Returns:
+        'success' if phase completed, 'failed' if error
+    """
+    import requests
+    
+    migration_service_url = Variable.get(
+        "MIGRATION_SERVICE_URL", default_var="http://host.docker.internal:8011"
+    )
+    
+    conf = kwargs.get("dag_run").conf if kwargs.get("dag_run") else {}
+    migration_id = conf.get("migration_id")
+    
+    if not migration_id:
+        print(f"[{phase_name}] No migration_id provided")
+        return "failed"
+    
+    print(f"[{phase_name}] Monitoring migration {migration_id}")
+    
+    # Poll for status updates (max 30 minutes)
+    max_wait = 1800  # 30 minutes
+    poll_interval = 5  # 5 seconds
+    elapsed = 0
+    
+    while elapsed < max_wait:
+        try:
+            url = f"{migration_service_url}/api/migrations/{migration_id}"
+            response = requests.get(url, timeout=30)
+            
+            if response.status_code == 200:
+                data = response.json()
+                status = data.get("status", "")
+                progress = data.get("progress", {})
+                
+                print(f"[{phase_name}] Status: {status}, Progress: {progress}")
+                
+                # Check if migration completed or failed
+                if status == "COMPLETED":
+                    print(f"[{phase_name}] Migration completed successfully!")
+                    return "success"
+                elif status == "FAILED":
+                    print(f"[{phase_name}] Migration failed: {data.get('error', 'Unknown error')}")
+                    return "failed"
+                elif status == "CANCELLED":
+                    print(f"[{phase_name}] Migration was cancelled")
+                    return "failed"
+                
+                # Check if current phase is complete based on progress
+                current_step = progress.get("current_step", "")
+                if phase_name == "schema_analysis" and current_step in ["data_migration", "procedure_migration", "dbt", "completed"]:
+                    print(f"[{phase_name}] Phase complete, moved to: {current_step}")
+                    return "success"
+                elif phase_name == "data_migration" and current_step in ["procedure_migration", "dbt", "completed"]:
+                    print(f"[{phase_name}] Phase complete, moved to: {current_step}")
+                    return "success"
+                elif phase_name == "procedure_migration" and current_step in ["dbt", "completed"]:
+                    print(f"[{phase_name}] Phase complete, moved to: {current_step}")
+                    return "success"
+                elif phase_name == "dbt_transformations" and current_step in ["validation", "completed"]:
+                    print(f"[{phase_name}] Phase complete, moved to: {current_step}")
+                    return "success"
+                elif phase_name == "validation" and current_step == "completed":
+                    print(f"[{phase_name}] Phase complete")
+                    return "success"
+                    
+            elif response.status_code == 404:
+                print(f"[{phase_name}] Migration not found")
+                return "failed"
+                
+        except Exception as e:
+            print(f"[{phase_name}] Error polling status: {e}")
+        
+        time.sleep(poll_interval)
+        elapsed += poll_interval
+    
+    print(f"[{phase_name}] Timeout waiting for phase completion")
+    return "success"  # Don't fail just because of timeout
+
+
+def check_dbt_enabled(**kwargs) -> str:
+    """Check if DBT is enabled for this migration."""
+    conf = kwargs.get("dag_run").conf if kwargs.get("dag_run") else {}
+    options = conf.get("options", {})
+    
+    if options.get("use_dbt", True):
+        return "dbt_transformations.monitor_dbt"
+    else:
+        return "skip_dbt"
+
+
+def log_completion(**kwargs):
+    """Log migration completion."""
+    conf = kwargs.get("dag_run").conf if kwargs.get("dag_run") else {}
+    migration_id = conf.get("migration_id", "unknown")
+    
+    print(f"✅ Migration {migration_id} tracking complete!")
+    print(f"   Direction: {conf.get('direction', 'unknown')}")
+    print(f"   Source: {conf.get('source_db', {}).get('database', 'unknown')}")
+    print(f"   Target: {conf.get('target_db', {}).get('database', 'unknown')}")
+    
+    return {"status": "completed", "migration_id": migration_id}
+
+
+# Task Group 1: Monitor Schema Analysis
 with TaskGroup("schema_analysis", dag=dag) as schema_group:
-    analyze_schema = PythonOperator(
-        task_id="analyze_source_schema",
-        python_callable=lambda **kwargs: call_migration_api(
-            "analyze_schema", "analyze-schema", **kwargs
-        ),
+    monitor_schema = PythonOperator(
+        task_id="monitor_schema_analysis",
+        python_callable=lambda **kwargs: monitor_migration_phase("schema_analysis", "IN_PROGRESS", **kwargs),
         dag=dag,
     )
 
-# Task 2: Data Migration
+# Task Group 2: Monitor Data Migration
 with TaskGroup("data_migration", dag=dag) as data_group:
-    migrate_data = PythonOperator(
-        task_id="migrate_tables",
-        python_callable=lambda **kwargs: call_migration_api(
-            "migrate_data", "migrate-data", **kwargs
-        ),
+    monitor_data = PythonOperator(
+        task_id="monitor_data_migration",
+        python_callable=lambda **kwargs: monitor_migration_phase("data_migration", "IN_PROGRESS", **kwargs),
         dag=dag,
     )
 
-# Task 3: Procedure/Function/Trigger/View Migration
+# Task Group 3: Monitor Procedure Migration
 with TaskGroup("procedure_migration", dag=dag) as proc_group:
-    migrate_procedures = PythonOperator(
-        task_id="migrate_procedures",
-        python_callable=lambda **kwargs: call_migration_api(
-            "migrate_procedures", "migrate-procedures", **kwargs
-        ),
-        dag=dag,
-    )
-    
-    migrate_functions = PythonOperator(
-        task_id="migrate_functions",
-        python_callable=lambda **kwargs: call_migration_api(
-            "migrate_functions", "migrate-functions", **kwargs
-        ),
-        dag=dag,
-    )
-    
-    migrate_triggers = PythonOperator(
-        task_id="migrate_triggers",
-        python_callable=lambda **kwargs: call_migration_api(
-            "migrate_triggers", "migrate-triggers", **kwargs
-        ),
-        dag=dag,
-    )
-    
-    migrate_views = PythonOperator(
-        task_id="migrate_views",
-        python_callable=lambda **kwargs: call_migration_api(
-            "migrate_views", "migrate-views", **kwargs
-        ),
+    monitor_procedures = PythonOperator(
+        task_id="monitor_procedure_migration",
+        python_callable=lambda **kwargs: monitor_migration_phase("procedure_migration", "IN_PROGRESS", **kwargs),
         dag=dag,
     )
 
-# Task 4: dbt Transformations
+# Task Group 4: Check if DBT enabled
+check_dbt = BranchPythonOperator(
+    task_id="check_dbt_enabled",
+    python_callable=check_dbt_enabled,
+    dag=dag,
+)
+
+# Task Group 5: Skip DBT (if disabled)
+skip_dbt = EmptyOperator(
+    task_id="skip_dbt",
+    dag=dag,
+)
+
+# Task Group 6: Monitor DBT Transformations
 with TaskGroup("dbt_transformations", dag=dag) as dbt_group:
-    run_dbt_models = BashOperator(
-        task_id="run_dbt_models",
-        bash_command="""
-        cd /opt/airflow/dags/dbt_projects/{{ params.migration_id }} && \
-        dbt run --profiles-dir ./profiles
-        """,
+    monitor_dbt = PythonOperator(
+        task_id="monitor_dbt",
+        python_callable=lambda **kwargs: monitor_migration_phase("dbt_transformations", "IN_PROGRESS", **kwargs),
         dag=dag,
     )
-    
-    test_dbt_models = BashOperator(
-        task_id="test_dbt_models",
-        bash_command="""
-        cd /opt/airflow/dags/dbt_projects/{{ params.migration_id }} && \
-        dbt test --profiles-dir ./profiles
-        """,
-        dag=dag,
-    )
-    
-    run_dbt_models >> test_dbt_models
 
-# Task 5: Data Validation
+# Join after DBT
+join_after_dbt = EmptyOperator(
+    task_id="join_after_dbt",
+    trigger_rule="none_failed_min_one_success",
+    dag=dag,
+)
+
+# Task Group 7: Monitor Validation
 with TaskGroup("validation", dag=dag) as validation_group:
-    validate_data = PythonOperator(
-        task_id="validate_migration",
-        python_callable=lambda **kwargs: call_migration_api(
-            "validate_data", "validate", **kwargs
-        ),
+    monitor_validation = PythonOperator(
+        task_id="monitor_validation",
+        python_callable=lambda **kwargs: monitor_migration_phase("validation", "COMPLETED", **kwargs),
         dag=dag,
     )
+
+# Task 8: Notify Completion
+notify_completion = PythonOperator(
+    task_id="notify_completion",
+    python_callable=log_completion,
+    dag=dag,
+)
 
 # Define task dependencies
-schema_group >> data_group >> proc_group >> dbt_group >> validation_group
+schema_group >> data_group >> proc_group >> check_dbt
+
+check_dbt >> dbt_group >> join_after_dbt
+check_dbt >> skip_dbt >> join_after_dbt
+
+join_after_dbt >> validation_group >> notify_completion

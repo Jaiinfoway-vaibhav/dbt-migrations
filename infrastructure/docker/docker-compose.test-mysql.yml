@@ -1,0 +1,32 @@
+# Test MySQL Database for Migration Testing
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.airflow.yml -f docker-compose.test-mysql.yml up -d
+
+services:
+  test-mysql:
+    image: mysql:8.0
+    container_name: intellibooks-test-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+      MYSQL_DATABASE: source_db
+      MYSQL_USER: testuser
+      MYSQL_PASSWORD: testpassword
+    ports:
+      - "3307:3306"  # Using 3307 to avoid conflicts
+    volumes:
+      - test-mysql-data:/var/lib/mysql
+      - ./init-test-mysql.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - intellibooks-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-prootpassword"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  test-mysql-data:
+
+networks:
+  intellibooks-network:
+    external: true

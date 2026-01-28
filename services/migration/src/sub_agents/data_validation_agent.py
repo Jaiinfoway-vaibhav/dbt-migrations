@@ -234,9 +234,14 @@ class DataValidationAgent(BaseAgent):
             )
             
             if result.get("success"):
-                rows = result.get("result", {}).get("rows", [])
-                if rows:
-                    return int(rows[0].get("count", 0))
+                # result["result"] is a list of dicts directly, not {"rows": [...]}
+                rows = result.get("result", [])
+                if isinstance(rows, list) and len(rows) > 0:
+                    first_row = rows[0]
+                    if isinstance(first_row, dict):
+                        # Try different key names for count
+                        count = first_row.get("count") or first_row.get("COUNT") or first_row.get("COUNT(*)") or 0
+                        return int(count)
             
             return 0
             

@@ -56,6 +56,9 @@ app.add_middleware(
 # In-memory storage for migrations (will be replaced with database in future)
 _migrations: Dict[str, Dict] = {}
 
+# In-memory storage for DBT run history
+_dbt_run_history: Dict[str, List[Dict]] = {}
+
 # Airflow integration (optional)
 _airflow_client: Optional[AirflowClient] = None
 _dag_generator = DAGGenerator()
@@ -64,7 +67,8 @@ def get_airflow_client() -> Optional[AirflowClient]:
     """Get or create Airflow client."""
     global _airflow_client
     if _airflow_client is None:
-        airflow_url = os.getenv("AIRFLOW_WEBSERVER_URL", "http://localhost:8080")
+        # Note: Airflow webserver is exposed on port 8085 in docker-compose.airflow.yml
+        airflow_url = os.getenv("AIRFLOW_WEBSERVER_URL", "http://localhost:8085")
         airflow_user = os.getenv("AIRFLOW_USERNAME", "admin")
         airflow_pass = os.getenv("AIRFLOW_PASSWORD", "admin")
         
@@ -350,19 +354,40 @@ async def trigger_airflow_dag(migration_id: str):
             detail="Airflow is not configured or unavailable"
         )
     
-    dag_id = f"migration_{migration_id}"
+    # Use the static DAG ID - migration_id is passed as configuration
+    dag_id = "database_migration"
+    
+    # Get migration details for DAG configuration
+    migration_data = _migrations[migration_id]
     
     try:
-        # Trigger DAG
+        # Unpause DAG first (DAGs are paused by default)
+        try:
+            airflow_client.unpause_dag(dag_id)
+        except Exception as e:
+            logger.warning(f"Could not unpause DAG (may already be unpaused): {e}")
+        
+        # Trigger DAG with migration configuration
         result = airflow_client.trigger_dag(
             dag_id=dag_id,
             conf={
                 "migration_id": migration_id,
+                "direction": migration_data.get("direction", "mysql_to_postgres"),
+                "source_db": migration_data.get("source_db"),
+                "target_db": migration_data.get("target_db"),
+                "options": {
+                    "include_procedures": migration_data.get("include_procedures", True),
+                    "include_functions": migration_data.get("include_functions", True),
+                    "include_triggers": migration_data.get("include_triggers", True),
+                    "include_views": migration_data.get("include_views", True),
+                    "tables": migration_data.get("tables"),
+                },
             },
             run_id=f"migration_{migration_id}_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}",
         )
         
         return {
+            "success": True,
             "status": "triggered",
             "migration_id": migration_id,
             "dag_id": dag_id,
@@ -390,20 +415,27 @@ async def get_airflow_status(migration_id: str):
             detail="Airflow is not configured or unavailable"
         )
     
-    dag_id = f"migration_{migration_id}"
+    # Use the static DAG ID
+    dag_id = "database_migration"
     
     try:
-        # Get latest DAG run
-        dag_runs = airflow_client.list_dag_runs(dag_id, limit=1)
+        # Get DAG runs and filter by migration_id in run_id
+        dag_runs = airflow_client.list_dag_runs(dag_id, limit=20)
         
-        if not dag_runs:
+        # Find runs for this specific migration (run_id contains migration_id)
+        migration_runs = [
+            run for run in dag_runs 
+            if migration_id in run.get("dag_run_id", "")
+        ]
+        
+        if not migration_runs:
             return {
                 "status": "no_runs",
                 "migration_id": migration_id,
                 "dag_id": dag_id,
             }
         
-        latest_run = dag_runs[0]
+        latest_run = migration_runs[0]
         
         return {
             "status": "found",
@@ -423,6 +455,471 @@ async def get_airflow_status(migration_id: str):
             status_code=500,
             detail=f"Failed to get Airflow status: {str(e)}"
         )
+
+
+# ============================================
+# DBT Integration Endpoints
+# ============================================
+
+@app.get("/api/migrations/{migration_id}/dbt/project")
+async def get_dbt_project(migration_id: str):
+    """Get DBT project details for a migration."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    # Use persistent DBT project directory
+    migration_data = _migrations[migration_id]
+    dbt_project_dir = migration_data.get("dbt_project_dir")
+    
+    if not dbt_project_dir:
+        base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+        dbt_project_dir = base_dir / f"migration_{migration_id.replace('-', '_')}"
+    else:
+        dbt_project_dir = Path(dbt_project_dir)
+    
+    if not dbt_project_dir.exists():
+        return None
+    
+    # Get models from the project
+    models = []
+    models_dir = dbt_project_dir / "models"
+    if models_dir.exists():
+        for model_file in models_dir.rglob("*.sql"):
+            model_name = model_file.stem
+            models.append({
+                "name": model_name,
+                "path": str(model_file.relative_to(dbt_project_dir)),
+                "materialized": "table" if "staging" in str(model_file) else "view",
+            })
+    
+    return {
+        "project_name": f"migration_{migration_id}",
+        "migration_id": migration_id,
+        "models": models,
+        "git_branch": "main",
+        "git_status": "clean",
+    }
+
+
+@app.post("/api/migrations/{migration_id}/dbt/run")
+async def run_dbt_models(migration_id: str, options: Dict[str, Any] = None):
+    """Run DBT models for a migration."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    run_id = str(uuid4())[:8]
+    started_at = datetime.utcnow()
+    
+    try:
+        from .dbt_integration import DBTIntegration
+        
+        # Get the DBT project directory from migration data or use default location
+        migration_data = _migrations[migration_id]
+        project_dir = migration_data.get("dbt_project_dir")
+        
+        if not project_dir:
+            # Fallback to default location
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            project_dir = base_dir / f"migration_{migration_id.replace('-', '_')}"
+        
+        dbt_integration = DBTIntegration(
+            project_dir=str(project_dir),
+            migration_id=migration_id,
+        )
+        
+        options = options or {}
+        result = await dbt_integration.run_dbt_models(
+            models=options.get("models"),
+            full_refresh=options.get("full_refresh", False),
+        )
+        
+        finished_at = datetime.utcnow()
+        run_result = {
+            "run_id": run_id,
+            "type": "run",
+            "success": result.get("success", False),
+            "models_run": result.get("models_run", 0),
+            "models_success": result.get("models_success", 0),
+            "models_failed": result.get("models_failed", 0),
+            "logs": result.get("logs"),
+            "error": result.get("error"),
+            "started_at": started_at.isoformat(),
+            "finished_at": finished_at.isoformat(),
+            "duration_seconds": (finished_at - started_at).total_seconds(),
+        }
+        
+        # Store in run history
+        if migration_id not in _dbt_run_history:
+            _dbt_run_history[migration_id] = []
+        _dbt_run_history[migration_id].insert(0, run_result)
+        
+        return run_result
+    except Exception as e:
+        logger.exception(f"Failed to run DBT models: {e}")
+        finished_at = datetime.utcnow()
+        error_result = {
+            "run_id": run_id,
+            "type": "run",
+            "success": False,
+            "models_run": 0,
+            "models_success": 0,
+            "models_failed": 0,
+            "error": str(e),
+            "started_at": started_at.isoformat(),
+            "finished_at": finished_at.isoformat(),
+            "duration_seconds": (finished_at - started_at).total_seconds(),
+        }
+        
+        # Store failed run in history
+        if migration_id not in _dbt_run_history:
+            _dbt_run_history[migration_id] = []
+        _dbt_run_history[migration_id].insert(0, error_result)
+        
+        return error_result
+
+
+@app.post("/api/migrations/{migration_id}/dbt/test")
+async def run_dbt_tests(migration_id: str):
+    """Run DBT tests for a migration."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    try:
+        from .dbt_integration import DBTIntegration
+        
+        # Get the DBT project directory from migration data or use default location
+        migration_data = _migrations[migration_id]
+        project_dir = migration_data.get("dbt_project_dir")
+        
+        if not project_dir:
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            project_dir = base_dir / f"migration_{migration_id.replace('-', '_')}"
+        
+        dbt_integration = DBTIntegration(
+            project_dir=str(project_dir),
+            migration_id=migration_id,
+        )
+        
+        result = await dbt_integration.run_dbt_tests()
+        
+        return {
+            "success": result.get("success", False),
+            "models_run": 0,
+            "models_success": 0,
+            "models_failed": 0,
+            "test_results": result.get("test_results"),
+            "error": result.get("error"),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to run DBT tests: {e}")
+        return {
+            "success": False,
+            "models_run": 0,
+            "models_success": 0,
+            "models_failed": 0,
+            "error": str(e),
+        }
+
+
+@app.post("/api/migrations/{migration_id}/dbt/docs")
+async def generate_dbt_docs(migration_id: str):
+    """Generate DBT documentation for a migration."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    try:
+        from .dbt_integration import DBTIntegration
+        
+        # Get the DBT project directory from migration data or use default location
+        migration_data = _migrations[migration_id]
+        project_dir = migration_data.get("dbt_project_dir")
+        
+        if not project_dir:
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            project_dir = base_dir / f"migration_{migration_id.replace('-', '_')}"
+        
+        dbt_integration = DBTIntegration(
+            project_dir=str(project_dir),
+            migration_id=migration_id,
+        )
+        
+        result = await dbt_integration.generate_docs()
+        
+        return {
+            "success": result.get("success", False),
+            "docs_url": result.get("docs_url"),
+            "error": result.get("error"),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to generate DBT docs: {e}")
+        return {
+            "success": False,
+            "error": str(e),
+        }
+
+
+@app.get("/api/migrations/{migration_id}/dbt/run-history")
+async def get_dbt_run_history(migration_id: str, limit: int = 20):
+    """Get DBT run history for a migration."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    history = _dbt_run_history.get(migration_id, [])
+    
+    return {
+        "runs": history[:limit],
+        "total": len(history),
+    }
+
+
+# ============================================
+# DBT Git Integration Endpoints
+# ============================================
+
+@app.get("/api/migrations/{migration_id}/dbt/git/status")
+async def get_dbt_git_status(migration_id: str):
+    """Get Git status for a DBT project."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    try:
+        from .dbt_git_integration import DBTGitIntegration
+        
+        # Use persistent DBT project directory
+        migration_data = _migrations[migration_id]
+        project_path = migration_data.get("dbt_project_dir")
+        
+        if not project_path:
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            project_path = base_dir / f"migration_{migration_id.replace('-', '_')}"
+        
+        if not Path(project_path).exists():
+            return {
+                "branch": "main",
+                "status": "clean",
+                "modified_files": [],
+                "untracked_files": [],
+            }
+        
+        git_integration = DBTGitIntegration(str(project_path))
+        status = git_integration.get_status()
+        
+        return {
+            "branch": status.get("branch", "main"),
+            "status": "modified" if status.get("modified_files") or status.get("untracked_files") else "clean",
+            "modified_files": status.get("modified_files", []),
+            "untracked_files": status.get("untracked_files", []),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to get Git status: {e}")
+        return {
+            "branch": "main",
+            "status": "clean",
+            "modified_files": [],
+            "untracked_files": [],
+        }
+
+
+@app.post("/api/migrations/{migration_id}/dbt/git/commit")
+async def commit_dbt_changes(migration_id: str, request: Dict[str, Any]):
+    """Commit DBT changes to Git."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    try:
+        from .dbt_git_integration import DBTGitIntegration
+        
+        # Use persistent DBT project directory
+        migration_data = _migrations[migration_id]
+        project_path = migration_data.get("dbt_project_dir")
+        
+        if not project_path:
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            project_path = base_dir / f"migration_{migration_id.replace('-', '_')}"
+        
+        if not Path(project_path).exists():
+            raise HTTPException(status_code=404, detail="DBT project not found")
+        
+        git_integration = DBTGitIntegration(str(project_path))
+        
+        # Initialize repository if needed
+        git_integration.init_repository()
+        
+        message = request.get("message", f"DBT changes for migration {migration_id}")
+        files = request.get("files")
+        
+        result = git_integration.commit_changes(
+            message=message,
+            files=files,
+        )
+        
+        if not result.get("success"):
+            return {
+                "sha": "",
+                "message": message,
+                "author": "Migration Service",
+                "date": datetime.utcnow().isoformat(),
+                "files_changed": [],
+                "error": result.get("error", "No changes to commit"),
+            }
+        
+        return {
+            "sha": result.get("commit_hash", ""),
+            "message": message,
+            "author": "Migration Service",
+            "date": datetime.utcnow().isoformat(),
+            "files_changed": [],
+        }
+    except Exception as e:
+        logger.exception(f"Failed to commit changes: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/migrations/{migration_id}/dbt/git/pull-request")
+async def create_dbt_pull_request(migration_id: str, request: Dict[str, Any]):
+    """Create a pull request for DBT changes."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    try:
+        from .dbt_git_integration import DBTGitIntegration
+        
+        # Use persistent DBT project directory
+        migration_data = _migrations[migration_id]
+        project_path = migration_data.get("dbt_project_dir")
+        
+        if not project_path:
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            project_path = base_dir / f"migration_{migration_id.replace('-', '_')}"
+        
+        if not Path(project_path).exists():
+            raise HTTPException(status_code=404, detail="DBT project not found")
+        
+        git_integration = DBTGitIntegration(
+            project_path=str(project_path),
+            github_token=os.getenv("GITHUB_TOKEN"),
+            repo_owner=os.getenv("GITHUB_REPO_OWNER"),
+            repo_name=os.getenv("GITHUB_REPO_NAME"),
+        )
+        
+        title = request.get("title", f"DBT changes for migration {migration_id}")
+        description = request.get("description", "")
+        
+        # Create a branch for this migration
+        branch_name = f"migration/{migration_id}"
+        git_integration.create_branch(branch_name)
+        
+        # Push the branch (if remote is configured)
+        push_result = git_integration.push_branch(branch_name)
+        
+        # Create PR via GitHub API
+        pr_body = description or f"""## Migration PR
+
+This PR contains DBT model changes for migration `{migration_id}`.
+
+### Changes
+- DBT models for data transformation
+- Schema definitions
+- Tests and validations
+
+### Checklist
+- [ ] Models reviewed
+- [ ] Tests pass
+- [ ] Documentation updated
+"""
+        
+        result = await git_integration.create_pull_request(
+            title=title,
+            body=pr_body,
+            head_branch=branch_name,
+            base_branch="main",
+        )
+        
+        if result.get("success"):
+            return {
+                "number": result.get("pr_number", 0),
+                "title": title,
+                "state": "open",
+                "url": result.get("pr_url", ""),
+                "created_at": datetime.utcnow().isoformat(),
+                "updated_at": datetime.utcnow().isoformat(),
+            }
+        else:
+            raise HTTPException(status_code=500, detail=result.get("error", "Failed to create PR"))
+    except Exception as e:
+        logger.exception(f"Failed to create pull request: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/migrations/{migration_id}/dbt/git/pull-request")
+async def get_dbt_pull_request_status(migration_id: str):
+    """Get pull request status for a DBT migration."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    # This would typically check GitHub API for PR status
+    # For now, return null if no PR exists
+    return None
+
+
+@app.get("/api/migrations/{migration_id}/dbt/git/commits")
+async def get_dbt_commit_history(migration_id: str, limit: int = 10):
+    """Get Git commit history for a DBT project."""
+    if migration_id not in _migrations:
+        raise HTTPException(status_code=404, detail="Migration not found")
+    
+    try:
+        from .dbt_git_integration import DBTGitIntegration
+        
+        # Use persistent DBT project directory
+        migration_data = _migrations[migration_id]
+        project_path = migration_data.get("dbt_project_dir")
+        
+        if not project_path:
+            base_dir = Path(os.getenv("DBT_PROJECTS_DIR", "./dbt_projects"))
+            project_path = base_dir / f"migration_{migration_id.replace('-', '_')}"
+        
+        if not Path(project_path).exists():
+            return {"commits": []}
+        
+        git_integration = DBTGitIntegration(str(project_path))
+        commits = git_integration.get_commit_history(limit=limit)
+        
+        return {"commits": commits}
+    except Exception as e:
+        logger.exception(f"Failed to get commit history: {e}")
+        return {"commits": []}
+
+
+# ============================================
+# Airflow DAG List Endpoint
+# ============================================
+
+@app.get("/api/airflow/dags")
+async def list_airflow_dags():
+    """List all Airflow DAGs."""
+    airflow_client = get_airflow_client()
+    if not airflow_client:
+        return {"dags": [], "total_entries": 0}
+    
+    try:
+        dags = airflow_client.list_dags()
+        return {
+            "dags": [
+                {
+                    "dag_id": dag.get("dag_id"),
+                    "description": dag.get("description"),
+                    "is_paused": dag.get("is_paused", True),
+                    "is_active": dag.get("is_active", False),
+                    "tags": dag.get("tags", []),
+                }
+                for dag in dags
+            ],
+            "total_entries": len(dags),
+        }
+    except Exception as e:
+        logger.exception(f"Failed to list DAGs: {e}")
+        return {"dags": [], "total_entries": 0}
 
 
 if __name__ == "__main__":

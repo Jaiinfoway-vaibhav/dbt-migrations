@@ -10,6 +10,11 @@ import {
   Settings,
   Play,
   X,
+  Activity,
+  FileCode,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
 } from "lucide-react";
 import {
   MigrationProgress as MigrationProgressType,
@@ -18,12 +23,15 @@ import {
   getMigrationStatus,
   cancelMigration,
 } from "@/lib/api/migration";
+import AirflowPanel from "./AirflowPanel";
+import DBTPanel from "./DBTPanel";
 
 interface MigrationProgressProps {
   migrationId: string;
   onCancel?: () => void;
   onComplete?: () => void;
   refreshInterval?: number; // milliseconds
+  showPipelines?: boolean; // Show Airflow and DBT panels
 }
 
 const MigrationProgress: FC<MigrationProgressProps> = ({
@@ -31,10 +39,12 @@ const MigrationProgress: FC<MigrationProgressProps> = ({
   onCancel,
   onComplete,
   refreshInterval = 2000, // 2 seconds default
+  showPipelines = true,
 }) => {
   const [progress, setProgress] = useState<MigrationProgressType | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [expandedPanel, setExpandedPanel] = useState<"airflow" | "dbt" | null>(null);
 
   const fetchStatus = async () => {
     try {
@@ -364,6 +374,86 @@ const MigrationProgress: FC<MigrationProgressProps> = ({
                     All data has been migrated to the target database.
                   </p>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* Pipeline Management Panels */}
+          {showPipelines && (
+            <div className="space-y-4 mt-8 pt-6 border-t border-gray-200">
+              <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                <Activity className="w-5 h-5" />
+                Pipeline Management
+              </h3>
+              
+              {/* Airflow Panel Toggle */}
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+                <button
+                  onClick={() => setExpandedPanel(expandedPanel === "airflow" ? null : "airflow")}
+                  className="w-full flex items-center justify-between p-4 bg-gradient-to-r from-orange-50 to-amber-50 dark:from-orange-900/20 dark:to-amber-900/20 hover:from-orange-100 hover:to-amber-100 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-orange-100 dark:bg-orange-900/40 rounded-lg">
+                      <Activity className="w-5 h-5 text-orange-600 dark:text-orange-400" />
+                    </div>
+                    <div className="text-left">
+                      <h4 className="font-semibold text-gray-900 dark:text-white">Apache Airflow</h4>
+                      <p className="text-sm text-gray-500">View and manage pipeline orchestration</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href="http://localhost:8085"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="px-3 py-1 text-xs bg-orange-600 text-white rounded hover:bg-orange-700"
+                    >
+                      <ExternalLink className="w-3 h-3 inline mr-1" />
+                      Open UI
+                    </a>
+                    {expandedPanel === "airflow" ? (
+                      <ChevronUp className="w-5 h-5 text-gray-400" />
+                    ) : (
+                      <ChevronDown className="w-5 h-5 text-gray-400" />
+                    )}
+                  </div>
+                </button>
+                {expandedPanel === "airflow" && (
+                  <div className="border-t border-gray-200 dark:border-gray-700">
+                    <AirflowPanel migrationId={migrationId} />
+                  </div>
+                )}
+              </div>
+
+              {/* DBT Panel Toggle */}
+              <div className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
+                <button
+                  onClick={() => setExpandedPanel(expandedPanel === "dbt" ? null : "dbt")}
+                  className="w-full flex items-center justify-between p-4 bg-gradient-to-r from-purple-50 to-indigo-50 dark:from-purple-900/20 dark:to-indigo-900/20 hover:from-purple-100 hover:to-indigo-100 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-purple-100 dark:bg-purple-900/40 rounded-lg">
+                      <FileCode className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+                    </div>
+                    <div className="text-left">
+                      <h4 className="font-semibold text-gray-900 dark:text-white">DBT (Data Build Tool)</h4>
+                      <p className="text-sm text-gray-500">Manage models, run transformations, Git commits & approvals</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {expandedPanel === "dbt" ? (
+                      <ChevronUp className="w-5 h-5 text-gray-400" />
+                    ) : (
+                      <ChevronDown className="w-5 h-5 text-gray-400" />
+                    )}
+                  </div>
+                </button>
+                {expandedPanel === "dbt" && (
+                  <div className="border-t border-gray-200 dark:border-gray-700">
+                    <DBTPanel migrationId={migrationId} />
+                  </div>
+                )}
               </div>
             </div>
           )}

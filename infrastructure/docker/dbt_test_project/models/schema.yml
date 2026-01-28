@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: stg_sample_users
+    description: "Staging table for sample users"
+    columns:
+      - name: id
+        description: "Primary key"
+        tests:
+          - unique
+          - not_null
+      - name: email
+        description: "User email address"
+        tests:
+          - not_null
+          - unique
+      - name: name
+        description: "User full name"
+        tests:
+          - not_null
+
+  - name: dim_users
+    description: "User dimension table with transformations"
+    columns:
+      - name: id
+        description: "Primary key"
+        tests:
+          - not_null
+      - name: user_category
+        description: "Derived user category"
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['verified_active', 'active_unverified', 'inactive', 'pending']

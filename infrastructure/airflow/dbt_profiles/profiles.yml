@@ -1,0 +1,61 @@
+# DBT Profiles Configuration
+# ==========================
+# Default profiles for migration operations.
+# Additional profiles can be added per migration project.
+
+# Default migration profile for PostgreSQL targets
+migration_profile:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('DBT_POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('DBT_POSTGRES_PORT', '5432') | int }}"
+      user: "{{ env_var('DBT_POSTGRES_USER', 'postgres') }}"
+      password: "{{ env_var('DBT_POSTGRES_PASSWORD', 'postgres') }}"
+      dbname: "{{ env_var('DBT_POSTGRES_DATABASE', 'intellibooks') }}"
+      schema: "{{ env_var('DBT_POSTGRES_SCHEMA', 'public') }}"
+      threads: 4
+      keepalives_idle: 0
+      connect_timeout: 10
+    
+    prod:
+      type: postgres
+      host: "{{ env_var('DBT_POSTGRES_HOST_PROD', 'localhost') }}"
+      port: "{{ env_var('DBT_POSTGRES_PORT_PROD', '5432') | int }}"
+      user: "{{ env_var('DBT_POSTGRES_USER_PROD', 'postgres') }}"
+      password: "{{ env_var('DBT_POSTGRES_PASSWORD_PROD', '') }}"
+      dbname: "{{ env_var('DBT_POSTGRES_DATABASE_PROD', 'intellibooks') }}"
+      schema: "{{ env_var('DBT_POSTGRES_SCHEMA_PROD', 'public') }}"
+      threads: 8
+      keepalives_idle: 0
+      connect_timeout: 10
+
+# MySQL source profile (for reading from MySQL)
+mysql_source:
+  target: dev
+  outputs:
+    dev:
+      type: mysql
+      host: "{{ env_var('DBT_MYSQL_HOST', 'localhost') }}"
+      port: "{{ env_var('DBT_MYSQL_PORT', '3306') | int }}"
+      user: "{{ env_var('DBT_MYSQL_USER', 'root') }}"
+      password: "{{ env_var('DBT_MYSQL_PASSWORD', 'root') }}"
+      schema: "{{ env_var('DBT_MYSQL_DATABASE', 'source_db') }}"
+      threads: 4
+      charset: utf8mb4
+
+# BigQuery profile (for future cloud migrations)
+bigquery_target:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: service-account
+      project: "{{ env_var('DBT_BIGQUERY_PROJECT', '') }}"
+      dataset: "{{ env_var('DBT_BIGQUERY_DATASET', 'migration') }}"
+      keyfile: "{{ env_var('DBT_BIGQUERY_KEYFILE', '/opt/airflow/secrets/bigquery-keyfile.json') }}"
+      threads: 4
+      timeout_seconds: 300
+      location: "{{ env_var('DBT_BIGQUERY_LOCATION', 'US') }}"
+      priority: interactive

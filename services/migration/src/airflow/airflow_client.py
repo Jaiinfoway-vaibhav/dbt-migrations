@@ -4,6 +4,7 @@ Allows the migration service to interact with Airflow via REST API.
 """
 
 import logging
+import os
 import requests
 from typing import Any, Dict, Optional
 
@@ -15,10 +16,18 @@ class AirflowClient:
     
     def __init__(
         self,
-        base_url: str = "http://localhost:8080",
-        username: str = "admin",
-        password: str = "admin",
+        base_url: str = None,
+        username: str = None,
+        password: str = None,
     ):
+        # Use environment variables or defaults
+        # Note: Airflow webserver is exposed on port 8085 in docker-compose.airflow.yml
+        if base_url is None:
+            base_url = os.environ.get("AIRFLOW_BASE_URL", "http://localhost:8085")
+        if username is None:
+            username = os.environ.get("AIRFLOW_USERNAME", "admin")
+        if password is None:
+            password = os.environ.get("AIRFLOW_PASSWORD", "admin")
         """Initialize Airflow Client.
         
         Args:
@@ -210,3 +219,81 @@ class AirflowClient:
         except Exception as e:
             logger.exception(f"Failed to unpause DAG {dag_id}: {e}")
             return False
+    
+    def list_dags(
+        self,
+        limit: int = 100,
+        only_active: bool = False,
+    ) -> list:
+        """List all DAGs.
+        
+        Args:
+            limit: Maximum number of DAGs to return
+            only_active: If True, only return active (unpaused) DAGs
+            
+        Returns:
+            List of DAGs
+        """
+        url = f"{self.base_url}/api/v1/dags"
+        params = {"limit": limit}
+        if only_active:
+            params["only_active"] = "true"
+        
+        try:
+            response = self.session.get(url, params=params)
+            response.raise_for_status()
+            result = response.json()
+            return result.get("dags", [])
+            
+        except Exception as e:
+            logger.exception(f"Failed to list DAGs: {e}")
+            return []
+    
+    def get_dag(
+        self,
+        dag_id: str,
+    ) -> dict:
+        """Get details of a specific DAG.
+        
+        Args:
+            dag_id: DAG ID
+            
+        Returns:
+            DAG details
+        """
+        url = f"{self.base_url}/api/v1/dags/{dag_id}"
+        
+        try:
+            response = self.session.get(url)
+            response.raise_for_status()
+            return response.json()
+            
+        except Exception as e:
+            logger.exception(f"Failed to get DAG {dag_id}: {e}")
+            return {}
+    
+    def get_task_instances(
+        self,
+        dag_id: str,
+        dag_run_id: str,
+    ) -> list:
+        """Get task instances for a DAG run.
+        
+        Args:
+            dag_id: DAG ID
+            dag_run_id: DAG run ID
+            
+        Returns:
+            List of task instances
+        """
+        url = f"{self.base_url}/api/v1/dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances"
+        
+        try:
+            response = self.session.get(url)
+            response.raise_for_status()
+            result = response.json()
+            return result.get("task_instances", [])
+            
+        except Exception as e:
+            logger.exception(f"Failed to get task instances for {dag_id}/{dag_run_id}: {e}")
+            return []

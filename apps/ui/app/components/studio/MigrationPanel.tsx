@@ -68,6 +68,14 @@ const MigrationPanel: FC<MigrationPanelProps> = ({
         ) {
           setView("progress");
         }
+        // If migration completed/failed and we're still in wizard, go to progress
+        else if (
+          (status.status === MigrationStatus.COMPLETED ||
+            status.status === MigrationStatus.FAILED) &&
+          (view === "wizard" || view === "plan_review")
+        ) {
+          setView("progress");
+        }
       } catch (error) {
         console.error("Failed to fetch migration status:", error);
       }
@@ -119,8 +127,8 @@ const MigrationPanel: FC<MigrationPanelProps> = ({
           userId
         );
         setMigrationId(response.migration_id);
-        // Don't switch view yet - wait for plan generation
-        // The status polling will handle view transitions
+        // Immediately switch to progress view to show the migration
+        setView("progress");
       } catch (error: any) {
         console.error("Failed to start migration:", error);
         alert(

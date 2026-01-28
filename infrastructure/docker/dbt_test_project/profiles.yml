@@ -1,0 +1,12 @@
+test_profile:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: postgres
+      port: 5432
+      user: admin
+      password: devpassword123
+      dbname: intellibooks
+      schema: dbt_test
+      threads: 4

@@ -59,6 +59,11 @@ export interface StartMigrationRequest {
   interface?: string;
   user_id?: string;
   session_id?: string;
+  // Bi-directional migration support
+  direction?: "mysql_to_postgres" | "postgres_to_mysql";
+  // Pipeline options
+  use_dbt?: boolean;
+  use_airflow?: boolean;
 }
 
 export interface MigrationPlan {
@@ -226,5 +231,386 @@ export async function testConnection(
       success: false,
       error: error.response?.data?.error || error.message || "Connection test failed",
     };
+  }
+}
+
+// ============================================
+// Airflow Integration APIs
+// ============================================
+
+export interface AirflowDAGRun {
+  dag_run_id: string;
+  dag_id: string;
+  state: "queued" | "running" | "success" | "failed";
+  execution_date: string;
+  start_date?: string;
+  end_date?: string;
+  conf?: Record<string, any>;
+}
+
+export interface AirflowTaskInstance {
+  task_id: string;
+  state: string;
+  start_date?: string;
+  end_date?: string;
+  duration?: number;
+  try_number?: number;
+}
+
+export interface AirflowStatusResponse {
+  dag_id: string;
+  dag_run?: AirflowDAGRun;
+  task_instances?: AirflowTaskInstance[];
+  error?: string;
+}
+
+export interface AirflowDAGListResponse {
+  dags: {
+    dag_id: string;
+    description?: string;
+    is_paused: boolean;
+    is_active: boolean;
+    tags?: string[];
+  }[];
+  total_entries: number;
+}
+
+/**
+ * Create Airflow DAG for a migration
+ */
+export async function createAirflowDAG(
+  migrationId: string
+): Promise<{ success: boolean; dag_id: string; error?: string }> {
+  try {
+    const response = await migrationClient.post(
+      `/api/migrations/${migrationId}/create-airflow-dag`
+    );
+    return response.data;
+  } catch (error: any) {
+    return {
+      success: false,
+      dag_id: "",
+      error: error.response?.data?.error || error.message,
+    };
+  }
+}
+
+/**
+ * Trigger Airflow DAG for a migration
+ */
+export async function triggerAirflowDAG(
+  migrationId: string,
+  conf?: Record<string, any>
+): Promise<{ success: boolean; dag_run_id?: string; error?: string }> {
+  try {
+    const response = await migrationClient.post(
+      `/api/migrations/${migrationId}/trigger-airflow-dag`,
+      { conf }
+    );
+    return response.data;
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error.response?.data?.error || error.message,
+    };
+  }
+}
+
+/**
+ * Get Airflow DAG status for a migration
+ */
+export async function getAirflowStatus(
+  migrationId: string
+): Promise<AirflowStatusResponse> {
+  const response = await migrationClient.get<AirflowStatusResponse>(
+    `/api/migrations/${migrationId}/airflow-status`
+  );
+  return response.data;
+}
+
+/**
+ * List all Airflow DAGs
+ */
+export async function listAirflowDAGs(): Promise<AirflowDAGListResponse> {
+  try {
+    const response = await migrationClient.get<AirflowDAGListResponse>(
+      "/api/airflow/dags"
+    );
+    return response.data;
+  } catch (error: any) {
+    return { dags: [], total_entries: 0 };
+  }
+}
+
+// ============================================
+// DBT Integration APIs
+// ============================================
+
+export interface DBTModel {
+  name: string;
+  path: string;
+  materialized: "table" | "view" | "incremental" | "ephemeral";
+  description?: string;
+  columns?: { name: string; description?: string; tests?: string[] }[];
+}
+
+export interface DBTProject {
+  project_name: string;
+  migration_id: string;
+  models: DBTModel[];
+  git_branch?: string;
+  git_status?: "clean" | "modified" | "uncommitted";
+  last_run?: string;
+  last_run_status?: "success" | "failed" | "running";
+}
+
+export interface DBTRunResult {
+  success: boolean;
+  models_run: number;
+  models_success: number;
+  models_failed: number;
+  test_results?: {
+    passed: number;
+    failed: number;
+    warnings: number;
+  };
+  logs?: string;
+  error?: string;
+}
+
+export interface DBTGitCommit {
+  sha: string;
+  message: string;
+  author: string;
+  date: string;
+  files_changed: string[];
+}
+
+export interface DBTPullRequest {
+  number: number;
+  title: string;
+  state: "open" | "closed" | "merged";
+  url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Get DBT project for a migration
+ */
+export async function getDBTProject(
+  migrationId: string
+): Promise<DBTProject | null> {
+  try {
+    const response = await migrationClient.get<DBTProject>(
+      `/api/migrations/${migrationId}/dbt/project`
+    );
+    return response.data;
+  } catch (error: any) {
+    return null;
+  }
+}
+
+/**
+ * Run DBT models for a migration
+ */
+export async function runDBTModels(
+  migrationId: string,
+  options?: {
+    models?: string[];
+    full_refresh?: boolean;
+  }
+): Promise<DBTRunResult> {
+  try {
+    const response = await migrationClient.post<DBTRunResult>(
+      `/api/migrations/${migrationId}/dbt/run`,
+      options || {}
+    );
+    return response.data;
+  } catch (error: any) {
+    return {
+      success: false,
+      models_run: 0,
+      models_success: 0,
+      models_failed: 0,
+      error: error.response?.data?.error || error.message,
+    };
+  }
+}
+
+/**
+ * Run DBT tests for a migration
+ */
+export async function runDBTTests(
+  migrationId: string
+): Promise<DBTRunResult> {
+  try {
+    const response = await migrationClient.post<DBTRunResult>(
+      `/api/migrations/${migrationId}/dbt/test`
+    );
+    return response.data;
+  } catch (error: any) {
+    return {
+      success: false,
+      models_run: 0,
+      models_success: 0,
+      models_failed: 0,
+      error: error.response?.data?.error || error.message,
+    };
+  }
+}
+
+/**
+ * Generate DBT documentation
+ */
+export async function generateDBTDocs(
+  migrationId: string
+): Promise<{ success: boolean; docs_url?: string; error?: string }> {
+  try {
+    const response = await migrationClient.post(
+      `/api/migrations/${migrationId}/dbt/docs`
+    );
+    return response.data;
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error.response?.data?.error || error.message,
+    };
+  }
+}
+
+// ============================================
+// DBT Git Integration APIs
+// ============================================
+
+/**
+ * Get Git status for a DBT project
+ */
+export async function getDBTGitStatus(
+  migrationId: string
+): Promise<{
+  branch: string;
+  status: "clean" | "modified" | "uncommitted";
+  modified_files: string[];
+  untracked_files: string[];
+}> {
+  try {
+    const response = await migrationClient.get(
+      `/api/migrations/${migrationId}/dbt/git/status`
+    );
+    return response.data;
+  } catch (error: any) {
+    return {
+      branch: "main",
+      status: "clean",
+      modified_files: [],
+      untracked_files: [],
+    };
+  }
+}
+
+/**
+ * Commit DBT changes to Git
+ */
+export async function commitDBTChanges(
+  migrationId: string,
+  message: string,
+  files?: string[]
+): Promise<DBTGitCommit | null> {
+  try {
+    const response = await migrationClient.post<DBTGitCommit>(
+      `/api/migrations/${migrationId}/dbt/git/commit`,
+      { message, files }
+    );
+    return response.data;
+  } catch (error: any) {
+    return null;
+  }
+}
+
+/**
+ * Create pull request for DBT changes
+ */
+export async function createDBTPullRequest(
+  migrationId: string,
+  title: string,
+  description?: string
+): Promise<DBTPullRequest | null> {
+  try {
+    const response = await migrationClient.post<DBTPullRequest>(
+      `/api/migrations/${migrationId}/dbt/git/pull-request`,
+      { title, description }
+    );
+    return response.data;
+  } catch (error: any) {
+    return null;
+  }
+}
+
+/**
+ * Get pull request status
+ */
+export async function getDBTPullRequestStatus(
+  migrationId: string
+): Promise<DBTPullRequest | null> {
+  try {
+    const response = await migrationClient.get<DBTPullRequest>(
+      `/api/migrations/${migrationId}/dbt/git/pull-request`
+    );
+    return response.data;
+  } catch (error: any) {
+    return null;
+  }
+}
+
+/**
+ * Get Git commit history for DBT project
+ */
+export async function getDBTCommitHistory(
+  migrationId: string,
+  limit: number = 10
+): Promise<DBTGitCommit[]> {
+  try {
+    const response = await migrationClient.get<{ commits: DBTGitCommit[] }>(
+      `/api/migrations/${migrationId}/dbt/git/commits`,
+      { params: { limit } }
+    );
+    return response.data.commits;
+  } catch (error: any) {
+    return [];
+  }
+}
+
+// ============================================
+// DBT Run History APIs
+// ============================================
+
+export interface DBTRunHistoryItem {
+  run_id: string;
+  type: "run" | "test" | "docs";
+  success: boolean;
+  models_run: number;
+  models_success: number;
+  models_failed: number;
+  started_at: string;
+  finished_at: string;
+  duration_seconds: number;
+  logs?: string;
+  error?: string;
+}
+
+/**
+ * Get DBT run history for a migration
+ */
+export async function getDBTRunHistory(
+  migrationId: string
+): Promise<DBTRunHistoryItem[]> {
+  try {
+    const response = await migrationClient.get<{ history: DBTRunHistoryItem[] }>(
+      `/api/migrations/${migrationId}/dbt/run-history`
+    );
+    return response.data.history || [];
+  } catch (error: any) {
+    return [];
   }
 }

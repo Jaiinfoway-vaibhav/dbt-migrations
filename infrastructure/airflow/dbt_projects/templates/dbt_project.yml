@@ -1,0 +1,86 @@
+# DBT Project Configuration Template
+# ===================================
+# This template is used to create new DBT projects for migrations.
+# Variables in {{variable}} format should be replaced during project creation.
+
+name: '{{project_name}}'
+version: '1.0.0'
+config-version: 2
+
+# Connection profile to use
+profile: '{{profile_name}}'
+
+# Paths configuration
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+# Build artifacts
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# Model configurations
+models:
+  {{project_name}}:
+    # Staging models - intermediate transformations
+    staging:
+      +materialized: view
+      +schema: staging
+      +tags: ['staging']
+    
+    # Marts models - final business logic tables
+    marts:
+      +materialized: table
+      +schema: marts
+      +tags: ['marts']
+    
+    # Intermediate models - complex transformations
+    intermediate:
+      +materialized: ephemeral
+      +tags: ['intermediate']
+
+# Seed configurations
+seeds:
+  {{project_name}}:
+    +schema: seeds
+
+# Snapshot configurations  
+snapshots:
+  {{project_name}}:
+    +strategy: timestamp
+    +updated_at: updated_at
+
+# Test configurations
+tests:
+  {{project_name}}:
+    +severity: warn
+
+# Variables for dynamic configuration
+vars:
+  # Source database info
+  source_database: '{{source_database}}'
+  source_schema: '{{source_schema}}'
+  
+  # Target database info
+  target_database: '{{target_database}}'
+  target_schema: '{{target_schema}}'
+  
+  # Migration metadata
+  migration_id: '{{migration_id}}'
+  migration_timestamp: '{{migration_timestamp}}'
+
+# Documentation
+docs-paths: ["docs"]
+asset-paths: ["assets"]
+
+# Hooks for logging
+on-run-start:
+  - "{{ log('Starting DBT run for migration: ' ~ var('migration_id', 'unknown'), info=True) }}"
+
+on-run-end:
+  - "{{ log('Completed DBT run for migration: ' ~ var('migration_id', 'unknown'), info=True) }}"

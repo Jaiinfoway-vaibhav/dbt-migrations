@@ -67,12 +67,16 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
     password: "",
   });
 
+  const [migrationDirection, setMigrationDirection] = useState<"mysql_to_postgres" | "postgres_to_mysql">("mysql_to_postgres");
+  
   const [options, setOptions] = useState({
     include_procedures: true,
     include_functions: true,
     include_triggers: true,
     include_views: true,
     tables: null as string[] | null,
+    use_dbt: true, // Enable DBT by default
+    use_airflow: true, // Enable Airflow orchestration by default
   });
 
   const [migrationPlan, setMigrationPlan] = useState<MigrationPlan | null>(
@@ -114,6 +118,10 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
         interface: "wizard",
         user_id: userId,
         session_id: sessionId,
+        // @ts-ignore - Extended options
+        direction: migrationDirection,
+        use_dbt: options.use_dbt,
+        use_airflow: options.use_airflow,
       };
       await onStartMigration(request);
     } catch (error: any) {
@@ -145,6 +153,10 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
     }
   };
 
+  // Get source and target DB types based on migration direction
+  const getSourceDbType = () => migrationDirection === "mysql_to_postgres" ? "mysql" : "postgresql";
+  const getTargetDbType = () => migrationDirection === "mysql_to_postgres" ? "postgresql" : "mysql";
+
   const handleTestSourceConnection = async () => {
     if (!validateStep("source")) {
       setConnectionErrors({ source: "Please fill in all required fields" });
@@ -156,7 +168,7 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
     setConnectionStatus({ ...connectionStatus, source: null });
 
     try {
-      const result = await testConnection(sourceDb, "mysql");
+      const result = await testConnection(sourceDb, getSourceDbType() as "mysql" | "postgresql");
       if (result.success) {
         setConnectionStatus({ ...connectionStatus, source: "success" });
         setConnectionErrors({ ...connectionErrors, source: undefined });
@@ -189,7 +201,7 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
     setConnectionStatus({ ...connectionStatus, target: null });
 
     try {
-      const result = await testConnection(targetDb, "postgresql");
+      const result = await testConnection(targetDb, getTargetDbType() as "mysql" | "postgresql");
       if (result.success) {
         setConnectionStatus({ ...connectionStatus, target: "success" });
         setConnectionErrors({ ...connectionErrors, target: undefined });
@@ -264,7 +276,56 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
       <div className="flex-1 overflow-y-auto px-6 py-6">
         {currentStep === "source" && (
           <div className="max-w-2xl mx-auto">
-            <h2 className="text-2xl font-semibold mb-6">Source Database (MySQL)</h2>
+            {/* Migration Direction Selector */}
+            <div className="mb-8 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg border border-blue-200">
+              <h3 className="text-sm font-semibold text-gray-700 mb-3">Migration Direction</h3>
+              <div className="flex gap-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMigrationDirection("mysql_to_postgres");
+                    setSourceDb({ ...sourceDb, port: 3306 });
+                    setTargetDb({ ...targetDb, port: 5432 });
+                  }}
+                  className={`flex-1 p-4 rounded-lg border-2 transition-all ${
+                    migrationDirection === "mysql_to_postgres"
+                      ? "border-blue-500 bg-blue-50"
+                      : "border-gray-200 hover:border-gray-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-center gap-3">
+                    <span className="text-lg font-bold text-orange-600">MySQL</span>
+                    <span className="text-gray-400">→</span>
+                    <span className="text-lg font-bold text-blue-600">PostgreSQL</span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2">Migrate from MySQL to PostgreSQL</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMigrationDirection("postgres_to_mysql");
+                    setSourceDb({ ...sourceDb, port: 5432 });
+                    setTargetDb({ ...targetDb, port: 3306 });
+                  }}
+                  className={`flex-1 p-4 rounded-lg border-2 transition-all ${
+                    migrationDirection === "postgres_to_mysql"
+                      ? "border-blue-500 bg-blue-50"
+                      : "border-gray-200 hover:border-gray-300"
+                  }`}
+                >
+                  <div className="flex items-center justify-center gap-3">
+                    <span className="text-lg font-bold text-blue-600">PostgreSQL</span>
+                    <span className="text-gray-400">→</span>
+                    <span className="text-lg font-bold text-orange-600">MySQL</span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2">Migrate from PostgreSQL to MySQL</p>
+                </button>
+              </div>
+            </div>
+
+            <h2 className="text-2xl font-semibold mb-6">
+              Source Database ({migrationDirection === "mysql_to_postgres" ? "MySQL" : "PostgreSQL"})
+            </h2>
             <div className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -377,7 +438,7 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
         {currentStep === "target" && (
           <div className="max-w-2xl mx-auto">
             <h2 className="text-2xl font-semibold mb-6">
-              Target Database (PostgreSQL)
+              Target Database ({migrationDirection === "mysql_to_postgres" ? "PostgreSQL" : "MySQL"})
             </h2>
             <div className="space-y-4">
               <div>
@@ -597,6 +658,69 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
                   rows={3}
                 />
               </div>
+
+              {/* Pipeline Options */}
+              <div className="mt-8 pt-6 border-t border-gray-200">
+                <h3 className="text-lg font-semibold text-gray-900 mb-4">Pipeline & Transformation Options</h3>
+                
+                <div className="space-y-4">
+                  {/* DBT Option */}
+                  <div className="flex items-start p-4 bg-purple-50 rounded-lg border border-purple-200">
+                    <input
+                      type="checkbox"
+                      id="use_dbt"
+                      checked={options.use_dbt}
+                      onChange={(e) =>
+                        setOptions({
+                          ...options,
+                          use_dbt: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 mt-1 text-purple-600 border-gray-300 rounded focus:ring-purple-500"
+                    />
+                    <div className="ml-3">
+                      <label
+                        htmlFor="use_dbt"
+                        className="text-sm font-medium text-gray-900"
+                      >
+                        Enable DBT (Data Build Tool)
+                      </label>
+                      <p className="text-xs text-gray-600 mt-1">
+                        Use DBT for data transformations, data quality tests, and documentation.
+                        Changes will be tracked via Git commits with approval workflow.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Airflow Option */}
+                  <div className="flex items-start p-4 bg-orange-50 rounded-lg border border-orange-200">
+                    <input
+                      type="checkbox"
+                      id="use_airflow"
+                      checked={options.use_airflow}
+                      onChange={(e) =>
+                        setOptions({
+                          ...options,
+                          use_airflow: e.target.checked,
+                        })
+                      }
+                      className="w-4 h-4 mt-1 text-orange-600 border-gray-300 rounded focus:ring-orange-500"
+                    />
+                    <div className="ml-3">
+                      <label
+                        htmlFor="use_airflow"
+                        className="text-sm font-medium text-gray-900"
+                      >
+                        Enable Airflow Orchestration
+                      </label>
+                      <p className="text-xs text-gray-600 mt-1">
+                        Use Apache Airflow to orchestrate the migration pipeline.
+                        View real-time DAG progress and manage pipeline execution.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -607,7 +731,7 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
             <div className="space-y-6">
               <div className="bg-gray-50 rounded-lg p-4">
                 <h3 className="font-semibold text-gray-900 mb-3">
-                  Source Database (MySQL)
+                  Source Database ({migrationDirection === "mysql_to_postgres" ? "MySQL" : "PostgreSQL"})
                 </h3>
                 <div className="text-sm text-gray-600 space-y-1">
                   <div>
@@ -625,7 +749,7 @@ const MigrationWizard: FC<MigrationWizardProps> = ({
               </div>
               <div className="bg-gray-50 rounded-lg p-4">
                 <h3 className="font-semibold text-gray-900 mb-3">
-                  Target Database (PostgreSQL)
+                  Target Database ({migrationDirection === "mysql_to_postgres" ? "PostgreSQL" : "MySQL"})
                 </h3>
                 <div className="text-sm text-gray-600 space-y-1">
                   <div>

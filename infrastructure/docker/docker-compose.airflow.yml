@@ -1,9 +1,64 @@
-# Airflow Services for Migration Orchestration
-# ============================================
+# Airflow Services for Migration Orchestration with DBT
+# ======================================================
 # This file extends the main docker-compose.yml with Airflow services
-# for database migration workflow orchestration.
+# for database migration workflow orchestration and DBT transformations.
+#
+# Usage:
+#   First time setup: ./init-airflow.sh
+#   Start Airflow:    docker-compose -f docker-compose.yml -f docker-compose.airflow.yml up -d
+#   Stop Airflow:     docker-compose -f docker-compose.yml -f docker-compose.airflow.yml down
+#   View logs:        docker-compose -f docker-compose.yml -f docker-compose.airflow.yml logs -f airflow-webserver
 
 version: '3.8'
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile.airflow
+  environment: &airflow-common-env
+    # Core Airflow settings
+    - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
+    - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
+    - AIRFLOW__CELERY__BROKER_URL=redis://:@airflow-redis:6379/0
+    - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
+    - AIRFLOW__CORE__FERNET_KEY=${AIRFLOW_FERNET_KEY:-}
+    - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True
+    - AIRFLOW__CORE__LOAD_EXAMPLES=False
+    - AIRFLOW__API__AUTH_BACKENDS=airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session
+    - AIRFLOW__WEBSERVER__EXPOSE_CONFIG=True
+    - AIRFLOW__WEBSERVER__RBAC=True
+    # API access for MCP integration
+    - AIRFLOW__API__ACCESS_CONTROL_ALLOW_HEADERS=content-type,origin,accept,x-requested-with
+    - AIRFLOW__API__ACCESS_CONTROL_ALLOW_METHODS=POST,GET,OPTIONS,DELETE,PUT,PATCH
+    - AIRFLOW__API__ACCESS_CONTROL_ALLOW_ORIGINS=*
+    # DBT settings
+    - DBT_PROFILES_DIR=/opt/airflow/dags/dbt_profiles
+    - DBT_PROJECT_DIR=/opt/airflow/dags/dbt_projects
+    # Database connections for DBT
+    - DBT_POSTGRES_HOST=${DBT_POSTGRES_HOST:-postgres}
+    - DBT_POSTGRES_PORT=${DBT_POSTGRES_PORT:-5432}
+    - DBT_POSTGRES_USER=${DBT_POSTGRES_USER:-admin}
+    - DBT_POSTGRES_PASSWORD=${DBT_POSTGRES_PASSWORD:-devpassword123}
+    - DBT_POSTGRES_DATABASE=${DBT_POSTGRES_DATABASE:-intellibooks}
+    - DBT_POSTGRES_SCHEMA=${DBT_POSTGRES_SCHEMA:-public}
+    - DBT_MYSQL_HOST=${DBT_MYSQL_HOST:-mysql}
+    - DBT_MYSQL_PORT=${DBT_MYSQL_PORT:-3306}
+    - DBT_MYSQL_USER=${DBT_MYSQL_USER:-root}
+    - DBT_MYSQL_PASSWORD=${DBT_MYSQL_PASSWORD:-root}
+    - DBT_MYSQL_DATABASE=${DBT_MYSQL_DATABASE:-source_db}
+    # Migration service URL
+    - MIGRATION_SERVICE_URL=${MIGRATION_SERVICE_URL:-http://host.docker.internal:8008}
+  volumes: &airflow-common-volumes
+    - ../airflow/dags:/opt/airflow/dags
+    - ../airflow/plugins:/opt/airflow/plugins
+    - ../airflow/logs:/opt/airflow/logs
+    - ../airflow/config:/opt/airflow/config
+    - ../airflow/dbt_projects:/opt/airflow/dags/dbt_projects
+    - ../airflow/dbt_profiles:/opt/airflow/dags/dbt_profiles
+  networks:
+    - intellibooks-network
+  extra_hosts:
+    - "host.docker.internal:host-gateway"
 
 services:
   # Airflow PostgreSQL (metadata database)
@@ -39,134 +94,133 @@ services:
     networks:
       - intellibooks-network
 
+  # Airflow Init (one-time setup)
+  airflow-init:
+    <<: *airflow-common
+    container_name: intellibooks-airflow-init
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        # Initialize the database
+        airflow db init
+        
+        # Create admin user if not exists
+        airflow users create \
+          --username ${AIRFLOW_ADMIN_USER:-admin} \
+          --firstname Admin \
+          --lastname User \
+          --role Admin \
+          --email admin@example.com \
+          --password ${AIRFLOW_ADMIN_PASSWORD:-admin} || true
+        
+        # Set Airflow variables for migration service
+        airflow variables set MIGRATION_SERVICE_URL ${MIGRATION_SERVICE_URL:-http://host.docker.internal:8008}
+        airflow variables set DBT_PROFILES_DIR /opt/airflow/dags/dbt_profiles
+        airflow variables set DBT_PROJECT_DIR /opt/airflow/dags/dbt_projects
+        
+        echo "Airflow initialization completed!"
+    depends_on:
+      airflow-postgres:
+        condition: service_healthy
+      airflow-redis:
+        condition: service_healthy
+    restart: "no"
+
   # Airflow Webserver
   airflow-webserver:
-    image: apache/airflow:2.10.4
+    <<: *airflow-common
     container_name: intellibooks-airflow-webserver
     depends_on:
       airflow-postgres:
         condition: service_healthy
       airflow-redis:
         condition: service_healthy
-    environment:
-      - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
-      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CELERY__BROKER_URL=redis://:@airflow-redis:6379/0
-      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CORE__FERNET_KEY=${AIRFLOW_FERNET_KEY:-}
-      - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-      - AIRFLOW__API__AUTH_BACKENDS=airflow.api.auth.backend.basic_auth
-      - AIRFLOW__WEBSERVER__EXPOSE_CONFIG=True
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-      - ./airflow/plugins:/opt/airflow/plugins
-      - ./airflow/logs:/opt/airflow/logs
-      - ./airflow/config:/opt/airflow/config
+      airflow-init:
+        condition: service_completed_successfully
     ports:
-      - "8080:8080"
+      - "8085:8080"
     command: webserver
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
       interval: 30s
       timeout: 10s
       retries: 5
-    networks:
-      - intellibooks-network
+      start_period: 60s
 
   # Airflow Scheduler
   airflow-scheduler:
-    image: apache/airflow:2.10.4
+    <<: *airflow-common
     container_name: intellibooks-airflow-scheduler
     depends_on:
       airflow-postgres:
         condition: service_healthy
       airflow-redis:
         condition: service_healthy
-      airflow-webserver:
-        condition: service_healthy
-    environment:
-      - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
-      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CELERY__BROKER_URL=redis://:@airflow-redis:6379/0
-      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CORE__FERNET_KEY=${AIRFLOW_FERNET_KEY:-}
-      - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-      - ./airflow/plugins:/opt/airflow/plugins
-      - ./airflow/logs:/opt/airflow/logs
-      - ./airflow/config:/opt/airflow/config
+      airflow-init:
+        condition: service_completed_successfully
     command: scheduler
     healthcheck:
       test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
       interval: 30s
       timeout: 10s
       retries: 5
-    networks:
-      - intellibooks-network
+      start_period: 60s
 
   # Airflow Worker (Celery)
   airflow-worker:
-    image: apache/airflow:2.10.4
+    <<: *airflow-common
     container_name: intellibooks-airflow-worker
     depends_on:
-      airflow-postgres:
-        condition: service_healthy
-      airflow-redis:
-        condition: service_healthy
       airflow-scheduler:
         condition: service_healthy
-    environment:
-      - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
-      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CELERY__BROKER_URL=redis://:@airflow-redis:6379/0
-      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CORE__FERNET_KEY=${AIRFLOW_FERNET_KEY:-}
-      - AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True
-      - AIRFLOW__CORE__LOAD_EXAMPLES=False
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-      - ./airflow/plugins:/opt/airflow/plugins
-      - ./airflow/logs:/opt/airflow/logs
-      - ./airflow/config:/opt/airflow/config
     command: celery worker
     healthcheck:
       test: ["CMD-SHELL", 'celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d "celery@$${HOSTNAME}"']
       interval: 30s
       timeout: 10s
       retries: 5
-    networks:
-      - intellibooks-network
+      start_period: 60s
 
   # Airflow Triggerer (for async triggers)
   airflow-triggerer:
-    image: apache/airflow:2.10.4
+    <<: *airflow-common
     container_name: intellibooks-airflow-triggerer
     depends_on:
-      airflow-postgres:
+      airflow-scheduler:
         condition: service_healthy
-      airflow-redis:
-        condition: service_healthy
-    environment:
-      - AIRFLOW__CORE__EXECUTOR=CeleryExecutor
-      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CELERY__BROKER_URL=redis://:@airflow-redis:6379/0
-      - AIRFLOW__CELERY__RESULT_BACKEND=db+postgresql://airflow:${AIRFLOW_DB_PASSWORD:-airflow}@airflow-postgres/airflow
-      - AIRFLOW__CORE__FERNET_KEY=${AIRFLOW_FERNET_KEY:-}
-    volumes:
-      - ./airflow/dags:/opt/airflow/dags
-      - ./airflow/plugins:/opt/airflow/plugins
-      - ./airflow/logs:/opt/airflow/logs
-      - ./airflow/config:/opt/airflow/config
     command: triggerer
-    networks:
-      - intellibooks-network
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type TriggererJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # Flower - Celery monitoring (optional, useful for debugging)
+  airflow-flower:
+    <<: *airflow-common
+    container_name: intellibooks-airflow-flower
+    depends_on:
+      airflow-worker:
+        condition: service_healthy
+    ports:
+      - "5555:5555"
+    command: celery flower
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:5555/"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    profiles:
+      - flower
 
 volumes:
   airflow_postgres_data:
+    name: intellibooks-airflow-postgres-data
   airflow_redis_data:
+    name: intellibooks-airflow-redis-data
 
 networks:
   intellibooks-network:

@@ -22,7 +22,8 @@
     "redis": 6379,
     "neo4j": 7687,
     "rabbitmq": 5672,
-    "ray": 10001
+    "ray": 10001,
+    "airflow": 8085
   },
   "mcp": {
     "database-mcp": 8783,
@@ -36,6 +37,8 @@
     "jira-mcp": 8778,
     "drive-mcp": 8779,
     "azure-devops-mcp": 8780,
-    "zoho-mail-mcp": 8781
+    "zoho-mail-mcp": 8781,
+    "dbt-mcp": 8031,
+    "airflow-mcp": 8032
   }
 }

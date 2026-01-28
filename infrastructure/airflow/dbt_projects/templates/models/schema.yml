@@ -1,0 +1,46 @@
+# DBT Schema Configuration
+# ========================
+# Define sources, models, and tests here.
+
+version: 2
+
+# Source definitions - define your source databases
+sources:
+  - name: source_db
+    description: "Source database for migration"
+    database: "{{ var('source_database') }}"
+    schema: "{{ var('source_schema') }}"
+    tables:
+      # Tables will be added dynamically during migration setup
+      - name: "{{ var('table_name', 'example_table') }}"
+        description: "Source table"
+        columns:
+          - name: id
+            description: "Primary key"
+            tests:
+              - unique
+              - not_null
+
+# Model definitions
+models:
+  - name: stg_example
+    description: "Staging model example"
+    columns:
+      - name: id
+        description: "Primary key from source"
+        tests:
+          - unique
+          - not_null
+
+# Exposures - for documentation
+exposures:
+  - name: migration_dashboard
+    type: dashboard
+    maturity: medium
+    url: "http://localhost:3000/dashboard"
+    description: "Migration monitoring dashboard"
+    depends_on:
+      - ref('stg_example')
+    owner:
+      name: "Migration Team"
+      email: "migration@example.com"

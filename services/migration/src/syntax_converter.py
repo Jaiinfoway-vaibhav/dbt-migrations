@@ -7,10 +7,10 @@ from openai import AsyncOpenAI
 
 logger = logging.getLogger(__name__)
 
-# Free OpenRouter models for text-to-text conversion
-# Using cypher-alpha as it's free and supports long context
-FREE_MODEL = "nvidia/nemotron-3-nano-30b-a3b:free"  # Free model with 1M token context window
-# Alternative free models: "meta-llama/llama-3.2-3b-instruct:free", "google/gemini-flash-1.5:free"
+# OpenRouter models for text-to-text conversion
+# Using Claude Sonnet 4 for better SQL conversion quality
+DEFAULT_MODEL = "anthropic/claude-sonnet-4"  # High quality model for accurate SQL conversion
+# Alternative models: "nvidia/nemotron-3-nano-30b-a3b:free", "google/gemini-flash-1.5:free"
 
 
 class SyntaxConverter:
@@ -24,7 +24,7 @@ class SyntaxConverter:
             model: Model to use (defaults to FREE_MODEL)
         """
         self.api_key = api_key or os.getenv("OPENROUTER_API_KEY", "")
-        self.model = model or FREE_MODEL
+        self.model = model or DEFAULT_MODEL
         
         if not self.api_key:
             logger.warning(

@@ -7,11 +7,78 @@ These are important but secondary MCP servers to implement after Tier 1:
 - jira-mcp: Jira issue tracking
 - notion-mcp: Notion pages and databases
 - azure-devops-mcp: Azure DevOps integration
+- dbt-mcp: DBT data transformation integration
+- airflow-mcp: Apache Airflow pipeline orchestration
 """
 
 import os
 
 TIER2_SERVERS = [
+    # ============================================
+    # Data Engineering Servers (DBT, Airflow)
+    # ============================================
+    {
+        "name": "dbt-mcp",
+        "version": "1.0.0",
+        "description": "DBT (Data Build Tool) integration for data transformations, model management, and version control",
+        "endpoint": os.getenv("DBT_MCP_URL", "http://localhost:8031"),
+        "transport": "http",
+        "tools": [
+            {"name": "create_dbt_project", "description": "Create a new DBT project for a migration"},
+            {"name": "list_dbt_projects", "description": "List all DBT projects available"},
+            {"name": "list_dbt_models", "description": "List all models in a DBT project"},
+            {"name": "create_dbt_model", "description": "Create a new DBT model (SQL file)"},
+            {"name": "run_dbt_model", "description": "Run DBT models"},
+            {"name": "test_dbt_model", "description": "Run DBT tests on models"},
+            {"name": "compile_dbt", "description": "Compile DBT models without execution"},
+            {"name": "generate_dbt_docs", "description": "Generate DBT documentation"},
+            {"name": "get_dbt_model_lineage", "description": "Get model dependencies/lineage"},
+            {"name": "get_dbt_run_results", "description": "Get last DBT run results"},
+            {"name": "validate_dbt_project", "description": "Validate DBT project configuration"},
+        ],
+        "metadata": {
+            "category": "data-engineering",
+            "requires_auth": False,
+            "tier": 2,
+            "critical": True,
+            "description": "Critical for data transformation workflows"
+        },
+    },
+    {
+        "name": "airflow-mcp",
+        "version": "1.0.0",
+        "description": "Apache Airflow integration for pipeline orchestration, DAG management, and monitoring",
+        "endpoint": os.getenv("AIRFLOW_MCP_URL", "http://localhost:8032"),
+        "transport": "http",
+        "tools": [
+            {"name": "list_dags", "description": "List all available DAGs"},
+            {"name": "get_dag", "description": "Get details of a specific DAG"},
+            {"name": "trigger_dag", "description": "Trigger a DAG run with configuration"},
+            {"name": "get_dag_run", "description": "Get status of a DAG run"},
+            {"name": "list_dag_runs", "description": "List DAG runs for a specific DAG"},
+            {"name": "get_task_instances", "description": "Get task instances for a DAG run"},
+            {"name": "get_task_logs", "description": "Get logs for a task instance"},
+            {"name": "pause_dag", "description": "Pause a DAG"},
+            {"name": "unpause_dag", "description": "Unpause a DAG"},
+            {"name": "clear_dag_run", "description": "Clear a DAG run for re-execution"},
+            {"name": "get_dag_source", "description": "Get DAG source code"},
+            {"name": "set_dag_run_note", "description": "Set a note on a DAG run"},
+            {"name": "get_import_errors", "description": "Get DAG import errors"},
+            {"name": "get_health", "description": "Get Airflow health status"},
+            {"name": "set_variable", "description": "Set an Airflow variable"},
+            {"name": "get_variable", "description": "Get an Airflow variable"},
+        ],
+        "metadata": {
+            "category": "data-engineering",
+            "requires_auth": False,
+            "tier": 2,
+            "critical": True,
+            "description": "Pipeline orchestration for migration workflows"
+        },
+    },
+    # ============================================
+    # Communication Servers
+    # ============================================
     {
         "name": "teams-mcp",
         "version": "1.0.0",
