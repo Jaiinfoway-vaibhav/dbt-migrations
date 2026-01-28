@@ -5,33 +5,42 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { StudioActions, StudioAction } from "./StudioActions";
 import { ActionPanel } from "./ActionPanel";
 import { ChunkingStrategy } from "@/lib/api/rag";
+import { useAppDispatch, useAppSelector } from "@/lib/store/hooks";
+import { openModal } from "@/lib/store/slices/studioModalsSlice";
+import {
+    selectIsMobile,
+    selectIsSidebarCollapsed,
+    selectSidebarMode,
+    selectDocuments,
+    selectIsUploading,
+    selectUploadProgress,
+    selectSelectedTools,
+    selectSelectedTool,
+    selectSelectedSubagents,
+    selectSelectedAgentId,
+    selectSuggestedTools,
+    selectCurrentSessionId,
+} from "@/lib/store/selectors/studioSelectors";
+import { selectUserId } from "@/lib/store/selectors";
+import {
+    setMobileSidebar,
+    setSidebarCollapsed,
+    setSidebarMode,
+} from "@/lib/store/slices/studioLayoutSlice";
+import {
+    setSelectedTools,
+    setSelectedTool,
+    setSelectedSubagents,
+} from "@/lib/store/slices/studioAgentsSlice";
 
 interface UnifiedSidebarProps {
-  isCollapsed: boolean;
-  onToggle: () => void;
-  userId: string;
-  // Source management props
-  sources: Array<{ id: string; title: string; chunks: number; status: string }>;
-  isUploading: boolean;
-  uploadProgress: Array<{ filename: string; progress: number; status: string }>;
-  onAddSource: () => void;
+  // Source management callbacks
   onDeleteSource: (id: string) => void;
   onClearAll: () => void;
   onClearKnowledgeBase: () => void;
   stats?: any;
-  // Mode props
-  mode?: "sources" | "create-agent" | "agents" | "conversations";
-  onModeChange?: (mode: "sources" | "create-agent" | "agents" | "conversations") => void;
-  // Agent props
-  selectedTools?: any[];
-  onToolsChange?: (tools: any[]) => void;
-  selectedTool?: any;
-  onToolSelect?: (tool: any) => void;
-  suggestedTools?: any[];
-  selectedSubagents?: any[];
-  onSubagentsChange?: (subagents: any[]) => void;
+  // Agent callbacks
   onAgentCreated?: (agentId: string) => void;
-  selectedAgentId?: string | null;
   onAgentSelect?: (agentId: string) => void;
   onAgentEdit?: (agentId: string) => void;
   onAgentDelete?: (agentId: string) => void;
@@ -47,7 +56,6 @@ interface UnifiedSidebarProps {
   onRagChunkingStrategyChange?: (strategy: ChunkingStrategy) => void;
   onRagHybridSearchChange?: (enabled: boolean) => void;
   onRagRerankingChange?: (enabled: boolean) => void;
-  activeSessionId?: string;
   activeDocumentId?: string | null;
   // AI context integration
   onOpenInChat?: (feature: import("@/lib/ai-features/types").AIFeatureType, context: import("@/lib/ai-features/types").AIContext) => void;
@@ -55,28 +63,11 @@ interface UnifiedSidebarProps {
 }
 
 export function UnifiedSidebar({
-  isCollapsed,
-  onToggle,
-  userId,
-  sources,
-  isUploading,
-  uploadProgress,
-  onAddSource,
   onDeleteSource,
   onClearAll,
   onClearKnowledgeBase,
   stats,
-  mode,
-  onModeChange,
-  selectedTools,
-  onToolsChange,
-  selectedTool,
-  onToolSelect,
-  suggestedTools,
-  selectedSubagents,
-  onSubagentsChange,
   onAgentCreated,
-  selectedAgentId,
   onAgentSelect,
   onAgentEdit,
   onAgentDelete,
@@ -88,12 +79,64 @@ export function UnifiedSidebar({
   onRagChunkingStrategyChange,
   onRagHybridSearchChange,
   onRagRerankingChange,
-  activeSessionId,
   activeDocumentId,
   onOpenInChat,
   onBackToMain,
   className = "",
 }: UnifiedSidebarProps) {
+  const dispatch = useAppDispatch();
+  
+  // Redux selectors
+  const isMobile = useAppSelector(selectIsMobile);
+  const isSidebarCollapsed = useAppSelector(selectIsSidebarCollapsed);
+  const isCollapsed = isMobile ? false : isSidebarCollapsed;
+  const mode = useAppSelector(selectSidebarMode);
+  const documents = useAppSelector(selectDocuments);
+  const sources = documents.map(doc => ({
+    id: doc.id,
+    title: doc.title || doc.filename || 'Untitled',
+    chunks: doc.chunks || 0,
+    status: doc.status || 'done'
+  }));
+  const isUploading = useAppSelector(selectIsUploading);
+  const uploadProgress = useAppSelector(selectUploadProgress);
+  const userId = useAppSelector(selectUserId) || "user-123";
+  const selectedTools = useAppSelector(selectSelectedTools);
+  const selectedTool = useAppSelector(selectSelectedTool);
+  const selectedSubagents = useAppSelector(selectSelectedSubagents);
+  const selectedAgentId = useAppSelector(selectSelectedAgentId);
+  const suggestedTools = useAppSelector(selectSuggestedTools);
+  const activeSessionId = useAppSelector(selectCurrentSessionId);
+  
+  // Handlers that dispatch Redux actions
+  const handleToggle = () => {
+    if (isMobile) {
+      dispatch(setMobileSidebar(false));
+    } else {
+      dispatch(setSidebarCollapsed(!isSidebarCollapsed));
+    }
+  };
+  
+  const handleModeChange = (newMode: "sources" | "create-agent" | "agents" | "conversations") => {
+    dispatch(setSidebarMode(newMode));
+  };
+  
+  const handleAddSource = () => {
+    dispatch(openModal('showUploadModal'));
+  };
+  
+  const handleToolsChange = (tools: any[]) => {
+    dispatch(setSelectedTools(tools));
+  };
+  
+  const handleToolSelect = (tool: any) => {
+    dispatch(setSelectedTool(tool));
+  };
+  
+  const handleSubagentsChange = (subagents: any[]) => {
+    dispatch(setSelectedSubagents(subagents));
+  };
+
   // Track whether we're showing the action grid or a specific action panel
   const [showActionGrid, setShowActionGrid] = useState(true);
 
@@ -109,6 +152,8 @@ export function UnifiedSidebar({
       "create-agent": "Create Agent",
       "my-agents": "My Agents",
       "rag-settings": "RAG Settings",
+      "integrations": "Integrations",
+      "database-migration": "Database Migration",
       "ai-day-planner": "AI Day Planner",
       "ai-meeting-assistant": "AI Meeting Assistant",
       "ai-calendar-brain": "AI Calendar Brain",
@@ -119,9 +164,15 @@ export function UnifiedSidebar({
     };
     return action ? titles[action] || "Actions" : "Actions";
   };
-
+  
   const setSelectedAction = (action: StudioAction) => {
     console.log("[UnifiedSidebar] Action selected:", action);
+    
+    // For "database-migration" action, open modal instead of showing in sidebar
+    if (action === "database-migration") {
+      dispatch(openModal('showMigrationModal'));
+      return;
+    }
     
     // For "document-history" action, directly call onActionSelect and skip ActionPanel
     // This is a side panel that should open directly, not through ActionPanel
@@ -154,7 +205,7 @@ export function UnifiedSidebar({
     return (
       <div className={`h-full bg-white rounded-2xl shadow-sm border border-gray-200 flex flex-col items-center py-4 ${className}`}>
         <button
-          onClick={onToggle}
+          onClick={handleToggle}
           className="p-2 hover:bg-gray-100 rounded-lg transition-colors mb-4"
         >
           <ChevronRight className="text-gray-600" size={20} />
@@ -205,7 +256,7 @@ export function UnifiedSidebar({
               <ActionPanel
                 action={selectedAction}
                 userId={userId}
-                onUploadClick={onAddSource}
+                onUploadClick={handleAddSource}
                 sources={sources}
                 isUploading={isUploading}
                 uploadProgress={uploadProgress}
@@ -214,12 +265,12 @@ export function UnifiedSidebar({
                 onClearKnowledgeBase={onClearKnowledgeBase}
                 stats={stats}
                 selectedTools={selectedTools}
-                onToolsChange={onToolsChange}
+                onToolsChange={handleToolsChange}
                 selectedTool={selectedTool}
-                onToolSelect={onToolSelect}
+                onToolSelect={handleToolSelect}
                 suggestedTools={suggestedTools}
                 selectedSubagents={selectedSubagents}
-                onSubagentsChange={onSubagentsChange}
+                onSubagentsChange={handleSubagentsChange}
                 onAgentCreated={onAgentCreated}
                 selectedAgentId={selectedAgentId}
                 onAgentSelect={onAgentSelect}

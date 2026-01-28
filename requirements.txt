@@ -30,6 +30,9 @@ asyncpg>=0.29.0
 psycopg2-binary>=2.9.9
 sqlalchemy>=2.0.0
 
+# MySQL (for migration service POC)
+mysql-connector-python>=8.2.0
+
 # Neo4j Graph Database
 neo4j>=5.16.0
 
@@ -192,3 +195,9 @@ opentelemetry-instrumentation-logging>=0.42b0
 # MLflow (Experiment Tracking & Model Registry)
 # ============================================
 mlflow>=2.10.0
+
+# ============================================
+# dbt (Data Build Tool) - For Migration Service
+# ============================================
+dbt-core>=1.7.0  # Uncomment when needed for dbt transformations
+dbt-postgres>=1.7.0  # PostgreSQL adapter for dbt

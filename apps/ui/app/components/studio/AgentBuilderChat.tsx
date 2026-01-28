@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { Send, Loader2, Bot, User } from "lucide-react";
+import { Send, Loader2, Bot, User, ChevronLeft, X } from "lucide-react";
 import { SelectedTool } from "./AgentBuilderExplorer";
 
 interface Message {
@@ -19,6 +19,8 @@ interface AgentBuilderChatProps {
   onSendMessage: (message: string) => void;
   isProcessing?: boolean;
   onToolSuggestion?: (tools: SelectedTool[]) => void;
+  onBack?: () => void;
+  onClose?: () => void;
 }
 
 export default function AgentBuilderChat({
@@ -26,6 +28,8 @@ export default function AgentBuilderChat({
   onSendMessage,
   isProcessing = false,
   onToolSuggestion,
+  onBack,
+  onClose,
 }: AgentBuilderChatProps) {
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -53,9 +57,20 @@ export default function AgentBuilderChat({
     <div className="flex flex-col h-full rounded-br-2xl overflow-hidden">
       {/* Header */}
       <div className="p-4 border-b border-gray-100 shrink-0">
-        <div className="flex items-center gap-2">
-          <Bot size={18} className="text-indigo-600" />
-          <h3 className="font-semibold text-gray-900">Agent Builder</h3>
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <Bot size={18} className="text-indigo-600 shrink-0" />
+            <h3 className="font-semibold text-gray-900 truncate">Agent Builder</h3>
+          </div>
+          {onClose && (
+            <button
+              onClick={onClose}
+              className="p-1.5 bg-red-100  text-red-600 hover:bg-red-50 rounded-full transition-colors shrink-0 ml-2"
+              title="Close Agent Builder"
+            >
+              <X size={18} />
+            </button>
+          )}
         </div>
         <p className="text-xs text-gray-500 mt-1">Describe the agent you want to build</p>
       </div>

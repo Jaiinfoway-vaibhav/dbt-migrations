@@ -58,7 +58,6 @@ import {
 } from "@/lib/store/slices/studioDocumentsSlice";
 import {
   setPersistenceEnabled,
-  setConversationMessages,
   setUserConversationRole,
   setIsLoadingConversation,
   setActiveSessionId,
@@ -70,11 +69,9 @@ import {
   setShareTokenForSession,
 } from "@/lib/store/slices/studioSessionSlice";
 import {
-  setSelectedTool,
   setSelectedTools,
   setSelectedSubagents,
   setSelectedAgentId,
-  setChatMessages, // Deprecated: kept for backward compatibility
   addChatMessageForAgent,
   setChatMessagesForAgent,
   loadChatMessagesForAgent,
@@ -102,9 +99,9 @@ import Header from "@/components/studio/Header";
 import { SessionManagementPanel } from "@/components/studio/chat/SessionManagementPanel";
 import ResizeHandle from "@/components/studio/ResizeHandle";
 import ModalsContainer from "@/components/studio/ModalsContainer";
-import DocumentHistoryPanel from "@/components/studio/DocumentHistoryPanel";
 import UnifiedDocumentsPanel from "@/components/studio/UnifiedDocumentsPanel";
 import MindMapHistoryPanel from "@/components/studio/MindMapHistoryPanel";
+import MigrationPanel from "@/components/studio/MigrationPanel";
 import { useLiveRecording } from "@/lib/useLiveRecording";
 import { WebSocketProvider, useWebSocketContext } from "@/lib/websocket";
 import { SelectedTool } from "@/components/studio/AgentBuilderExplorer";
@@ -203,6 +200,9 @@ function KnowledgePageContent({
 
     // Session panel state - for viewing chat history from header
     const [isSessionPanelOpen, setIsSessionPanelOpen] = useState(false);
+
+    // Migration panel state
+    const [showMigrationPanel, setShowMigrationPanel] = useState(false);
 
     // AI context state - for AI feature integration with chat
     const [aiContext, setAIContext] = useState<import("@/lib/ai-features/types").AIContext | null>(null);
@@ -1093,14 +1093,9 @@ function KnowledgePageContent({
 
         <div className="flex flex-col h-screen bg-[#f8fafc] overflow-hidden text-gray-900 font-sans" ref={containerRef}>
             <Header
-                title={isUploading ? "Uploading..." : notebookTitle}
                 onCreateNotebook={handleCreateNotebook}
-                onShare={() => dispatch(openModal('showShareModal'))}
-                onOpenBriefing={() => dispatch(openModal('showDailyBriefing'))}
-                onMeetings={() => dispatch(openModal('showMeetingsModal'))}
                 onDocumentHistory={toggleDocumentHistory}
                 onMindMapHistory={toggleMindMapHistory}
-                currentUserId={userId || undefined}
                 recordingState={{
                     isRecording: meetingRecordingHook.isRecording,
                     duration: meetingRecordingHook.duration,
@@ -1108,13 +1103,8 @@ function KnowledgePageContent({
                     stopRecording: meetingRecordingHook.stopRecording,
                     formatDuration: meetingRecordingHook.formatDuration,
                 }}
-                onMobileSidebarToggle={() => dispatch(setMobileSidebar(!showMobileSidebar))}
-                onMobileStudioToggle={() => dispatch(setMobileStudio(!showMobileStudio))}
-                showMobileSidebar={showMobileSidebar}
-                showMobileStudio={showMobileStudio}
                 onNewChat={handleNewChat}
                 onViewChatHistory={() => setIsSessionPanelOpen(true)}
-                currentSessionTitle={notebookTitle || "New Chat"}
                 onConversationSelect={async (conversationId) => {
                     console.log(`[Studio] Conversation selected from notification: ${conversationId}`);
                     // Verify access before switching
@@ -1202,45 +1192,12 @@ function KnowledgePageContent({
                         >
                             <div className="flex-1 flex overflow-hidden">
                                 <Sidebar
-                                    isCollapsed={isMobile ? false : isSidebarCollapsed}
-                                    onToggle={() => {
-                                        if (isMobile) {
-                                            dispatch(setMobileSidebar(false));
-                                        } else {
-                                            dispatch(setSidebarCollapsed(!isSidebarCollapsed));
-                                        }
-                                    }}
-                                    sources={sourcesForSidebar}
-                                    isUploading={isUploading}
-                                    onAddSource={() => dispatch(openModal('showUploadModal'))}
-                                    uploadProgress={uploadProgress}
+                                    onOpenMigration={() => setShowMigrationPanel(true)}
                                     onDeleteSource={handleDeleteDocument}
                                     onClearAll={handleClearAll}
                                     onClearKnowledgeBase={handleClearKnowledgeBase}
                                     stats={stats}
-                                    mode={sidebarMode}
-                                    onModeChange={(x:SidebarMode) => {
-                                        dispatch(setSidebarMode(x)
-                                    )}}
-                                    userId={userId || "user-123"}
-                                    onAgentCreated={async (agentId) => {
-                                        console.log("Agent created successfully:", agentId);
-                                        // Select the newly created agent
-                                        await handleAgentSelect(agentId);
-                                        // Switch to sources mode (main view)
-                                        dispatch(setSidebarMode("sources"));
-                                        // Reset studio action to show main grid
-                                        setSelectedStudioAction("");
-                                    }}
                                     onAgentSelect={handleAgentSelect}
-                                    selectedTools={selectedTools}
-                                    onToolsChange={(d) => dispatch(setSelectedTools(d))}
-                                    selectedTool={selectedTool}
-                                    onToolSelect={setSelectedTool}
-                                    suggestedTools={suggestedTools}
-                                    selectedSubagents={selectedSubagents}
-                                    onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
-                                    chatMessages={sidebarMode === "create-agent" ? agentBuilderMessages : chatMessages}
                                     onSendChatMessage={async (message: string) => {
                                         const isAgentBuilder = sidebarMode === "create-agent";
                                         
@@ -1496,7 +1453,6 @@ function KnowledgePageContent({
                                             }
                                         }
                                     }}
-                                    isProcessingChat={sidebarMode === "create-agent" ? isProcessingAgentBuilder : isProcessingChat}
                                     onConversationSelect={async (sessionId: string) => {
                                         console.log(`[Studio] Session selected from sidebar: ${sessionId}`);
                                         if (userId) {
@@ -1552,27 +1508,10 @@ function KnowledgePageContent({
                         >
                             <div className="flex-1 flex overflow-hidden">
                                 <UnifiedSidebar
-                                    isCollapsed={isMobile ? false : isSidebarCollapsed}
-                                    onToggle={() => {
-                                        if (isMobile) {
-                                            dispatch(setMobileSidebar(false));
-                                        } else {
-                                            dispatch(setSidebarCollapsed(!isSidebarCollapsed));
-                                        }
-                                    }}
-                                    sources={sourcesForSidebar}
-                                    isUploading={isUploading}
-                                    uploadProgress={uploadProgress}
-                                    onAddSource={() => dispatch(openModal('showUploadModal'))}
                                     onDeleteSource={handleDeleteDocument}
                                     onClearAll={handleClearAll}
                                     onClearKnowledgeBase={handleClearKnowledgeBase}
                                     stats={stats}
-                                    mode={sidebarMode}
-                                    onModeChange={(x:SidebarMode) => {
-                                        dispatch(setSidebarMode(x)
-                                    )}}
-                                    userId={userId || "user-123"}
                                     onAgentCreated={async (agentId) => {
                                         console.log("Agent created successfully:", agentId);
                                         // Select the newly created agent
@@ -1583,14 +1522,6 @@ function KnowledgePageContent({
                                         setSelectedStudioAction("");
                                     }}
                                     onAgentSelect={handleAgentSelect}
-                                    selectedTools={selectedTools}
-                                    onToolsChange={(tools) => dispatch(setSelectedTools(tools))}
-                                    selectedTool={selectedTool}
-                                    onToolSelect={(tool) => dispatch(setSelectedTool(tool))}
-                                    suggestedTools={suggestedTools}
-                                    selectedSubagents={selectedSubagents}
-                                    onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
-                                    selectedAgentId={selectedAgentId}
                                     onAgentEdit={handleAgentEdit}
                                     onAgentDelete={handleAgentDelete}
                                     selectedAction={selectedStudioAction as any}
@@ -1604,10 +1535,10 @@ function KnowledgePageContent({
 
                     {/* Resize handle between sidebar and chat (only in sources mode) - centered in gap */}
                     {!isSidebarCollapsed && (sidebarMode === "sources" || sidebarMode === "conversations") && !isMobile && (
-                        <div className="hidden md:flex items-center justify-center shrink-0 w-2 relative">
+                        <div className="hidden md:flex items-center justify-center shrink-0 w-2 relative" key={`resize-handle-${sidebarMode}`}>
                             <ResizeHandle
                                 onMouseDown={(e) => {
-                                    console.log("[Resize] startResizingSidebar called");
+                                    console.log("[Resize] startResizingSidebar called, mode:", sidebarMode);
                                     startResizingSidebar(e);
                                 }}
                             />
@@ -1646,29 +1577,15 @@ function KnowledgePageContent({
                                             </div>
                                         ) : (
                                             <ChatPanel
-                                            hasSources={hasSources}
-                                            onUploadClick={() => dispatch(openModal('showUploadModal'))}
-                                            onShareClick={() => dispatch(openModal('showShareModal'))}
-                                            isUploading={isUploading}
                                             stats={stats}
-                                            sessionId={currentSessionId || undefined}
-                                            selectedAgentId={selectedAgentId || undefined}
                                             allowFileUpload={agentFileUploadConfig.allowFileUpload}
                                             allowedFileTypes={agentFileUploadConfig.allowedFileTypes}
                                             onFileSelect={handleAgentFileUpload}
                                             isStudio={true}
-                                            userId={userId || undefined}
                                             onSessionSelect={handleSessionSwitch}
                                             onNewSession={handleNewChat}
                                             onSessionDelete={handleSessionDelete}
-                                            isShared={isSharedFromState || !!shareTokenFromState}
-                                            shareToken={shareTokenFromState || undefined}
-                                            userRole={userConversationRole || undefined}
                                             currentUserId={effectiveUserId}
-                                            readOnly={(() => {
-                                                const readOnlyValue = userConversationRole === "viewer";
-                                                return readOnlyValue;
-                                            })()}
                                             aiContext={aiContext}
                                             onDismissAIContext={() => setAIContext(null)}
                                         />
@@ -1706,27 +1623,7 @@ function KnowledgePageContent({
                 >
                     <div className="flex-1 flex overflow-hidden">
                         <StudioPanel
-                            isCollapsed={isMobile ? false : isStudioCollapsed}
-                            onToggle={() => {
-                                if (isMobile) {
-                                    dispatch(setMobileStudio(false));
-                                } else {
-                                    dispatch(setStudioCollapsed(!isStudioCollapsed));
-                                }
-                            }}
-                            onNoteClick={(viewName: string) => {
-                                if (viewName === 'Architecture') dispatch(openModal('showArchitecture'));
-                                if (viewName === 'Flashcards') dispatch(openModal('showFlashcards'));
-                                if (viewName === 'Report') dispatch(openModal('showReport'));
-                                if (viewName === 'Quiz') dispatch(openModal('showQuiz'));
-                                if (viewName === 'Audio') dispatch(openModal('showAudio'));
-                                if (viewName === 'Video') dispatch(openModal('showVideo'));
-                                if (viewName === 'Infographic') dispatch(openModal('showInfographic'));
-                                if (viewName === 'Slide Deck') dispatch(openModal('showSlideDeck'));
-                            }}
                             onItemClick={handleItemClickFromStudio}
-                            pendingGenerationLabel={pendingGeneration}
-                            hasSources={hasSources}
                             onMindMapNodeClick={(nodeLabel: string, nodeData: any) => {
                                 // Send a contextual query to chat about the clicked node
                                 const rootContext = nodeData?.rootLabel || 'the knowledge base';
@@ -1735,13 +1632,6 @@ function KnowledgePageContent({
                                 console.log('[Studio] WebSocket connected:', wsContext?.isConnected, 'Session ID:', currentSessionId);
                                 handleQuery(query);
                             }}
-                            sidebarMode={sidebarMode}
-                            selectedTool={selectedTool}
-                            selectedTools={selectedTools}
-                            selectedSubagents={selectedSubagents}
-                            onSubagentsChange={(subagents) => dispatch(setSelectedSubagents(subagents))}
-                            onToolSelect={setSelectedTool}
-                            suggestedAgentConfig={suggestedAgentConfig}
                             onAgentCreated={async (agentId) => {
                                 console.log("Agent created successfully:", agentId);
                                 // Select the newly created agent
@@ -1751,24 +1641,10 @@ function KnowledgePageContent({
                                 // Reset studio action to show main grid
                                 setSelectedStudioAction("");
                             }}
-                            selectedAgentId={selectedAgentId}
                             onAgentSelect={handleAgentSelect}
                             onAgentEdit={handleAgentEdit}
                             onAgentDelete={handleAgentDelete}
-                            sessionDocumentsCount={documents.length}
                             agentFeaturesOnItemClick={handleItemClickFromStudio}
-                            agentFeaturesOnNoteClick={(viewName: string) => {
-                                if (viewName === 'Architecture') dispatch(openModal('showArchitecture'));
-                                if (viewName === 'Flashcards') dispatch(openModal('showFlashcards'));
-                                if (viewName === 'Report') dispatch(openModal('showReport'));
-                                if (viewName === 'Quiz') dispatch(openModal('showQuiz'));
-                                if (viewName === 'Audio') dispatch(openModal('showAudio'));
-                                if (viewName === 'Video') dispatch(openModal('showVideo'));
-                                if (viewName === 'Infographic') dispatch(openModal('showInfographic'));
-                                if (viewName === 'Slide Deck') dispatch(openModal('showSlideDeck'));
-                            }}
-                            agentFeaturesPendingGeneration={pendingGeneration}
-                            sessionId={currentSessionId}
                             latestDocumentId={activeDocumentId}
                             activeDocumentName={activeDocumentName}
                         />
@@ -1920,6 +1796,13 @@ function KnowledgePageContent({
                         dispatch(openModal('showArchitecture'));
                         closeMindMapHistory();
                     }}
+                />
+            )}
+
+            {/* Migration Panel */}
+            {showMigrationPanel && (
+                <MigrationPanel
+                    onClose={() => setShowMigrationPanel(false)}
                 />
             )}
         </div>

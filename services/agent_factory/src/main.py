@@ -2418,9 +2418,25 @@ async def delete_agent(
 
 @app.on_event("startup")
 async def startup():
+    """Initialize service on startup."""
+    # Ensure default agents exist
+    try:
+        from .default_agents import ensure_default_agents_exist
+        await ensure_default_agents_exist()
+        logger.info("✅ Default agents initialized")
+    except Exception as e:
+        logger.warning(f"Failed to initialize default agents: {e}")
     logger.info("Agent Factory starting up...")
     # Initialize database schema
     await init_schema()
+    
+    # Ensure default agents exist (after schema is initialized)
+    try:
+        from .default_agents import ensure_default_agents_exist
+        await ensure_default_agents_exist()
+        logger.info("✅ Default agents initialized")
+    except Exception as e:
+        logger.warning(f"Failed to initialize default agents: {e}")
     
     # Initialize knowledge fetch tracking table
     try:

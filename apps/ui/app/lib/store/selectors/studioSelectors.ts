@@ -26,6 +26,7 @@ export const selectShowShareModal = (state: RootState) => state.studioModals.sho
 export const selectShowDailyBriefing = (state: RootState) => state.studioModals.showDailyBriefing;
 export const selectShowMeetingsModal = (state: RootState) => state.studioModals.showMeetingsModal;
 export const selectShowCustomization = (state: RootState) => state.studioModals.showCustomization;
+export const selectShowMigrationModal = (state: RootState) => state.studioModals.showMigrationModal;
 export const selectCustomizationType = (state: RootState) => state.studioModals.customizationType;
 export const selectPendingGeneration = (state: RootState) => state.studioModals.pendingGeneration;
 export const selectAudioConfig = (state: RootState) => state.studioModals.audioConfig;

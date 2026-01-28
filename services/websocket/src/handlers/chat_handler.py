@@ -1188,6 +1188,9 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
     otherwise falls back to regular ChatAgent.
     
     If agent_id is provided in metadata, uses that specific agent instead.
+    
+    Migration intent detection: If message is about database migration and no agent_id
+    is specified, routes to migration agent.
     """
     logger.info(f"Processing chat message for session {message.session_id}")
     
@@ -1204,9 +1207,60 @@ async def process_chat_message(message: ChatMessage) -> ChatResponse:
         use_stale_data = message.metadata.get("use_stale_data", False)
         if use_stale_data:
             logger.info(f"Using stale data mode (knowledge base) for agent: {agent_id or 'default'}")
+    
+    # Migration intent detection: Route to migration agent if message is migration-related
+    # and no specific agent_id was provided
+    if not agent_id:
+        try:
+            from .migration_agent_handler import is_migration_intent, handle_migration_agent_message
+            from .default_agents import MIGRATION_AGENT_ID
+            
+            if is_migration_intent(message.content):
+                logger.info(f"Detected migration intent, routing to migration agent")
+                # Route to migration agent
+                response = await handle_migration_agent_message(
+                    message=message,
+                    user_id=message.user_id,
+                    session_id=message.session_id,
+                )
+                
+                # Add migration agent ID to metadata
+                if response.metadata:
+                    response.metadata["agent_id"] = MIGRATION_AGENT_ID
+                else:
+                    response.metadata = {"agent_id": MIGRATION_AGENT_ID}
+                
+                return response
+        except ImportError as e:
+            logger.debug(f"Migration agent handler not available: {e}")
+        except Exception as e:
+            logger.warning(f"Error in migration intent detection: {e}")
 
     try:
         agent_result = None
+        
+        # Special handling for migration agent
+        try:
+            from .migration_agent_handler import handle_migration_agent_message
+            from .default_agents import MIGRATION_AGENT_ID
+            
+            if agent_id == MIGRATION_AGENT_ID:
+                logger.info(f"Using migration agent handler for agent {agent_id}")
+                response = await handle_migration_agent_message(
+                    message=message,
+                    user_id=message.user_id,
+                    session_id=message.session_id,
+                )
+                if response.metadata:
+                    response.metadata["agent_id"] = MIGRATION_AGENT_ID
+                else:
+                    response.metadata = {"agent_id": MIGRATION_AGENT_ID}
+                return response
+        except ImportError as e:
+            logger.debug(f"Migration agent handler not available: {e}")
+        except Exception as e:
+            logger.warning(f"Error handling migration agent: {e}")
+        
         # If agent_id is provided, load and use that specific agent
         if agent_id:
             try:

@@ -35,12 +35,18 @@ export const useStudioLayout = ({ containerRef }: UseStudioLayoutProps) => {
   const currentSidebarWidthRef = useRef(sidebarWidth);
   const isResizingRef = useRef(false);
   const lastDispatchedWidthRef = useRef(sidebarWidth);
+  const currentModeRef = useRef(sidebarMode);
+  const currentStudioWidthRef = useRef(studioWidth);
+  const currentIsStudioCollapsedRef = useRef(isStudioCollapsed);
 
   // Keep refs in sync with state for use in event handlers
   useEffect(() => {
     currentSidebarWidthRef.current = sidebarWidth;
     lastDispatchedWidthRef.current = sidebarWidth;
-  }, [sidebarWidth]);
+    currentModeRef.current = sidebarMode;
+    currentStudioWidthRef.current = studioWidth;
+    currentIsStudioCollapsedRef.current = isStudioCollapsed;
+  }, [sidebarWidth, sidebarMode, studioWidth, isStudioCollapsed]);
 
   // Detect screen size on mount and resize
   useEffect(() => {
@@ -126,41 +132,104 @@ export const useStudioLayout = ({ containerRef }: UseStudioLayoutProps) => {
 
   // Panel resize handlers - optimized for immediate feedback
   const startResizingSidebar = useCallback((mouseDownEvent: React.MouseEvent) => {
+    // Prevent default to avoid text selection
+    mouseDownEvent.preventDefault();
+    mouseDownEvent.stopPropagation();
+    
+    // Get current mode from ref (always up to date)
+    const mode = currentModeRef.current;
+    
+    // Only allow resizing in appropriate modes
+    if (mode !== "sources" && mode !== "conversations" && mode !== "create-agent" && mode !== "agents") {
+      console.warn('[Resize] Resize not allowed in mode:', mode);
+      return;
+    }
+    
+    console.log('[Resize] Starting sidebar resize, mode:', mode, 'width:', currentSidebarWidthRef.current);
+    
     isResizingRef.current = true;
     const startX = mouseDownEvent.pageX;
 
-    // Find the sidebar element dynamically
-    const resizeHandle = mouseDownEvent.currentTarget as HTMLElement;
-    const wrapperDiv = resizeHandle.parentElement;
-    const sidebarElement = wrapperDiv?.previousElementSibling as HTMLElement | null;
+    // Get container ref early for use in DOM queries
+    const container = containerRef.current;
+    
+    // Use Redux state as the source of truth for starting width
+    // This is more reliable than DOM queries, especially after mode changes
+    let startWidth = currentSidebarWidthRef.current;
+    
+    // Ensure we have a valid starting width (fallback to reasonable default)
+    if (!startWidth || startWidth < 100) {
+      startWidth = currentModeRef.current === "sources" ? 400 : 600;
+      console.warn('[Resize] Invalid starting width, using default:', startWidth);
+    }
+    
+    // Try to get actual DOM width as a fallback/validation, but don't rely on it
+    // This helps with initial positioning but we trust the Redux state
+    try {
+      const resizeHandle = mouseDownEvent.currentTarget as HTMLElement;
+      const wrapperDiv = resizeHandle.parentElement;
+      
+      // Try multiple methods to find the sidebar element
+      let sidebarElement: HTMLElement | null = null;
+      
+      // Method 1: previousElementSibling (most common case)
+      if (wrapperDiv) {
+        sidebarElement = wrapperDiv.previousElementSibling as HTMLElement | null;
+      }
+      
+      // Method 2: If that fails, try finding by class structure
+      if (!sidebarElement && container) {
+        // Look for the sidebar motion.div with the shrink-0 class
+        const leftSection = container.querySelector('.flex-1.flex.gap-0\\.5') as HTMLElement;
+        if (leftSection) {
+          sidebarElement = leftSection.querySelector('.shrink-0.flex.items-stretch') as HTMLElement | null;
+        }
+      }
+      
+      // Method 3: If still not found, try finding by data attribute or specific structure
+      if (!sidebarElement && container) {
+        const allDivs = container.querySelectorAll('div');
+        for (const div of allDivs) {
+          if (div.classList.contains('shrink-0') && 
+              div.classList.contains('flex') && 
+              div.classList.contains('items-stretch') &&
+              div !== resizeHandle && 
+              div !== wrapperDiv) {
+            sidebarElement = div as HTMLElement;
+            break;
+          }
+        }
+      }
 
-    let startWidth: number;
-    if (sidebarElement) {
-      const rect = sidebarElement.getBoundingClientRect();
-      startWidth = rect.width;
-    } else {
-      if (containerRef.current) {
-        const leftSection = containerRef.current.querySelector('.flex-1.flex.overflow-hidden.min-w-0') as HTMLElement;
-        const found = leftSection?.querySelector('.shrink-0.flex.items-stretch') as HTMLElement;
-        if (found) {
-          startWidth = found.getBoundingClientRect().width;
-        } else {
-          startWidth = currentSidebarWidthRef.current;
+      if (sidebarElement) {
+        const rect = sidebarElement.getBoundingClientRect();
+        // Only use DOM width if it's significantly different (more than 10px)
+        // This handles cases where animation hasn't caught up yet
+        if (rect.width > 0 && Math.abs(rect.width - startWidth) > 10) {
+          startWidth = rect.width;
+          console.log('[Resize] Using DOM width:', startWidth, 'instead of Redux width:', currentSidebarWidthRef.current);
         }
       } else {
-        startWidth = currentSidebarWidthRef.current;
+        console.warn('[Resize] Could not find sidebar element in DOM, using Redux state width:', startWidth);
       }
+    } catch (error) {
+      // If DOM query fails, just use the Redux state value
+      console.warn('[Resize] Failed to get sidebar width from DOM, using Redux state:', error);
     }
 
     // Cache values that don't change during resize
-    const currentMode = sidebarMode;
-    const currentStudioWidth = studioWidth;
-    const currentIsStudioCollapsed = isStudioCollapsed;
-    const container = containerRef.current;
+    // Use refs to get the latest values to avoid stale closures
+    const currentMode = currentModeRef.current;
+    const currentStudioWidth = currentStudioWidthRef.current;
+    const currentIsStudioCollapsed = currentIsStudioCollapsedRef.current;
     const gapBetweenSections = 8;
     const gapBetweenSidebarChat = 2;
 
     const onMouseMove = (mouseMoveEvent: MouseEvent) => {
+      if (!container) {
+        console.warn('[Resize] Container ref is null, cannot resize');
+        return;
+      }
       const deltaX = mouseMoveEvent.pageX - startX;
       const newWidth = startWidth + deltaX;
       let finalWidth: number;
@@ -224,7 +293,7 @@ export const useStudioLayout = ({ containerRef }: UseStudioLayoutProps) => {
     document.addEventListener("mouseup", onMouseUp);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
-  }, [dispatch, sidebarMode, studioWidth, isStudioCollapsed, containerRef]);
+  }, [dispatch, containerRef]);
 
   const lastDispatchedStudioWidthRef = useRef(studioWidth);
   

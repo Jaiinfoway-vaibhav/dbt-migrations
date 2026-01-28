@@ -15,36 +15,41 @@ import { StudioItem } from "./components/StudioItem";
 import { NoteItem } from "./components/NoteItem";
 import AgentBuilderConfigPanel from "./components/AgentBuilderConfigPanel";
 import AgentStudioView from "./AgentStudioView";
+import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
+import {
+    selectIsMobile,
+    selectIsStudioCollapsed,
+    selectSidebarMode,
+    selectSelectedTool,
+    selectSelectedTools,
+    selectSelectedSubagents,
+    selectSuggestedAgentConfig,
+    selectSelectedAgentId,
+    selectPendingGeneration,
+    selectCurrentSessionId,
+    selectDocuments,
+} from "@/lib/store/selectors/studioSelectors";
+import {
+    setMobileStudio,
+    setStudioCollapsed,
+    setSidebarMode,
+} from "@/lib/store/slices/studioLayoutSlice";
+import {
+    openModal,
+} from "@/lib/store/slices/studioModalsSlice";
+import {
+    setSelectedSubagents,
+    setSelectedTool,
+} from "@/lib/store/slices/studioAgentsSlice";
 
 interface StudioPanelProps {
-    isCollapsed: boolean;
-    onToggle: () => void;
-    onNoteClick?: (viewName: string) => void;
     onItemClick?: (label: string) => void;
-    pendingGenerationLabel?: string;
-    hasSources: boolean;
     onMindMapNodeClick?: (nodeLabel: string, nodeData: any) => void;
-    sidebarMode?: "sources" | "create-agent" | "agents" | "conversations";
-    selectedTool?: SelectedTool | null;
-    selectedTools?: SelectedTool[];
-    selectedSubagents?: SelectedSubagent[];
-    onSubagentsChange?: (subagents: SelectedSubagent[]) => void;
-    onToolSelect?: (tool: SelectedTool | null) => void;
     onAgentCreated?: (agentId: string) => void;
-    suggestedAgentConfig?: {
-        agent_name?: string;
-        agent_description?: string;
-        system_prompt?: string;
-    } | null;
-    selectedAgentId?: string | null;
     onAgentSelect?: (agentId: string) => void;
     onAgentEdit?: (agentId: string) => void;
     onAgentDelete?: (agentId: string) => void;
-    sessionDocumentsCount?: number;
     agentFeaturesOnItemClick?: (label: string) => void;
-    agentFeaturesOnNoteClick?: (viewName: string) => void;
-    agentFeaturesPendingGeneration?: string;
-    sessionId?: string | null;
     latestDocumentId?: string | null; // Active document ID for mind map
     activeDocumentName?: string | null; // Active document name to display
 }
@@ -84,33 +89,66 @@ const IconMapper = ({ name, size = 18, className = "" }: { name: string; size?: 
 };
 
 const StudioPanel: FC<StudioPanelProps> = ({
-    isCollapsed,
-    onToggle,
-    onNoteClick,
     onItemClick,
-    pendingGenerationLabel,
-    hasSources,
     onMindMapNodeClick,
-    sidebarMode = "sources",
-    selectedTool,
-    selectedTools = [],
-    selectedSubagents = [],
-    onSubagentsChange,
     onAgentCreated,
-    onToolSelect,
-    suggestedAgentConfig,
-    selectedAgentId,
     onAgentSelect,
     onAgentEdit,
     onAgentDelete,
-    sessionDocumentsCount = 0,
     agentFeaturesOnItemClick,
-    agentFeaturesOnNoteClick,
-    agentFeaturesPendingGeneration,
-    sessionId,
     latestDocumentId,
     activeDocumentName,
 }) => {
+    const dispatch = useAppDispatch();
+    
+    // Redux selectors
+    const isMobile = useAppSelector(selectIsMobile);
+    const isStudioCollapsed = useAppSelector(selectIsStudioCollapsed);
+    const isCollapsed = isMobile ? false : isStudioCollapsed;
+    const sidebarMode = useAppSelector(selectSidebarMode);
+    const selectedTool = useAppSelector(selectSelectedTool);
+    const selectedTools = useAppSelector(selectSelectedTools);
+    const selectedSubagents = useAppSelector(selectSelectedSubagents);
+    const suggestedAgentConfig = useAppSelector(selectSuggestedAgentConfig);
+    const selectedAgentId = useAppSelector(selectSelectedAgentId);
+    const pendingGeneration = useAppSelector(selectPendingGeneration);
+    const sessionId = useAppSelector(selectCurrentSessionId);
+    const documents = useAppSelector(selectDocuments);
+    
+    // Computed values
+    const hasSources = documents.length > 0;
+    const sessionDocumentsCount = documents.length;
+    const pendingGenerationLabel = pendingGeneration || undefined;
+    const agentFeaturesPendingGeneration = pendingGeneration || undefined;
+
+    // Handlers that dispatch Redux actions directly
+    const handleToggle = () => {
+        if (isMobile) {
+            dispatch(setMobileStudio(false));
+        } else {
+            dispatch(setStudioCollapsed(!isStudioCollapsed));
+        }
+    };
+
+    const handleNoteViewClick = (viewName: string) => {
+        if (viewName === 'Architecture') dispatch(openModal('showArchitecture'));
+        if (viewName === 'Flashcards') dispatch(openModal('showFlashcards'));
+        if (viewName === 'Report') dispatch(openModal('showReport'));
+        if (viewName === 'Quiz') dispatch(openModal('showQuiz'));
+        if (viewName === 'Audio') dispatch(openModal('showAudio'));
+        if (viewName === 'Video') dispatch(openModal('showVideo'));
+        if (viewName === 'Infographic') dispatch(openModal('showInfographic'));
+        if (viewName === 'Slide Deck') dispatch(openModal('showSlideDeck'));
+    };
+
+    const handleSubagentsChange = (subagents: SelectedSubagent[]) => {
+        dispatch(setSelectedSubagents(subagents));
+    };
+
+    const handleToolSelect = (tool: SelectedTool | null) => {
+        dispatch(setSelectedTool(tool));
+    };
+
     const [currentView, setCurrentView] = useState<'grid' | 'flashcards' | 'architecture' | 'report' | 'quiz'>('grid');
     const [generatingItems, setGeneratingItems] = useState<string[]>([]);
     const [notes, setNotes] = useState<GeneratedNote[]>([]);
@@ -173,10 +211,10 @@ const StudioPanel: FC<StudioPanelProps> = ({
         else if (note.viewType === 'architecture') setCurrentView('architecture');
         else if (note.viewType === 'report') setCurrentView('report');
         else if (note.viewType === 'quiz') setCurrentView('quiz');
-        else if (note.viewType === 'audio') onNoteClick?.('Audio');
-        else if (note.viewType === 'video') onNoteClick?.('Video');
-        else if (note.viewType === 'infographic') onNoteClick?.('Infographic');
-        else if (note.viewType === 'slide_deck') onNoteClick?.('Slide Deck');
+        else if (note.viewType === 'audio') handleNoteViewClick('Audio');
+        else if (note.viewType === 'video') handleNoteViewClick('Video');
+        else if (note.viewType === 'infographic') handleNoteViewClick('Infographic');
+        else if (note.viewType === 'slide_deck') handleNoteViewClick('Slide Deck');
     };
 
     // Show agent builder configuration when in create-agent mode
@@ -184,13 +222,14 @@ const StudioPanel: FC<StudioPanelProps> = ({
         return (
             <AgentBuilderConfigPanel
                 isCollapsed={isCollapsed}
-                onToggle={onToggle}
+                onToggle={handleToggle}
+                onBack={() => dispatch(setSidebarMode("sources"))}
                 selectedTool={selectedTool}
                 selectedTools={selectedTools}
                 selectedSubagents={selectedSubagents}
-                onSubagentsChange={onSubagentsChange}
+                onSubagentsChange={handleSubagentsChange}
                 onAgentCreated={onAgentCreated}
-                onToolSelect={onToolSelect}
+                onToolSelect={handleToolSelect}
                 suggestedAgentConfig={suggestedAgentConfig}
             />
         );
@@ -201,7 +240,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
         if (isCollapsed) {
             return (
                 <div className="w-12 bg-white border-l border-gray-200 flex flex-col items-center py-2 gap-2 transition-all duration-300 shrink-0 relative overflow-visible">
-                    <button onClick={onToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg mb-1 shrink-0">
+                    <button onClick={handleToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg mb-1 shrink-0">
                         <PanelRight size={20} />
                     </button>
                     <div className="flex-1 overflow-y-auto overflow-x-visible w-full flex flex-col items-center gap-2 px-1 pt-1">
@@ -213,7 +252,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
                             isCollapsed={true}
                             sessionDocumentsCount={sessionDocumentsCount}
                             onItemClick={agentFeaturesOnItemClick}
-                            onNoteClick={agentFeaturesOnNoteClick}
+                            onNoteClick={handleNoteViewClick}
                             pendingGenerationLabel={agentFeaturesPendingGeneration}
                         />
                     </div>
@@ -224,7 +263,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
             <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
                 <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
                     <span className="font-semibold text-gray-700 truncate mr-2">Studio</span>
-                    <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                    <button onClick={handleToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
                         <PanelRightClose size={18} />
                     </button>
                 </div>
@@ -236,7 +275,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
                         onAgentDelete={onAgentDelete}
                         sessionDocumentsCount={sessionDocumentsCount}
                         onItemClick={agentFeaturesOnItemClick}
-                        onNoteClick={agentFeaturesOnNoteClick}
+                        onNoteClick={handleNoteClick}
                         pendingGenerationLabel={agentFeaturesPendingGeneration}
                     />
                 </div>
@@ -247,7 +286,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
     if (isCollapsed) {
         return (
             <div className="w-12 bg-white border-l border-gray-200 flex flex-col items-center py-4 gap-4 transition-all duration-300 shrink-0">
-                <button onClick={onToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
+                <button onClick={handleToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
                     <PanelRight size={20} />
                 </button>
             </div>
@@ -259,16 +298,16 @@ const StudioPanel: FC<StudioPanelProps> = ({
             <div className="w-full h-full bg-white border border-gray-200 rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
                 <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
                     <span className="font-semibold text-gray-700 truncate mr-2">Studio</span>
-                    <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                    <button onClick={handleToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
                         <PanelRightClose size={18} />
                     </button>
                 </div>
                 <div className="flex-1 overflow-y-auto">
-                    {currentView === 'flashcards' && <FlashcardsView onExpand={() => onNoteClick?.('Flashcards')} />}
+                    {currentView === 'flashcards' && <FlashcardsView onExpand={() => handleNoteViewClick('Flashcards')} />}
                     {currentView === 'architecture' && (
                         <ArchitectureView
                             isModal={false}
-                            onExpand={() => onNoteClick?.('Architecture')}
+                            onExpand={() => handleNoteViewClick('Architecture')}
                             onNodeClick={(nodeId, nodeData) => {
                                 if (onMindMapNodeClick && nodeData?.label) {
                                     onMindMapNodeClick(nodeData.label, nodeData);
@@ -279,8 +318,8 @@ const StudioPanel: FC<StudioPanelProps> = ({
                             sessionId={sessionId}
                         />
                     )}
-                    {currentView === 'report' && <ReportView isModal={false} onExpand={() => onNoteClick?.('Report')} />}
-                    {currentView === 'quiz' && <QuizView isModal={false} onExpand={() => onNoteClick?.('Quiz')} />}
+                    {currentView === 'report' && <ReportView isModal={false} onExpand={() => handleNoteViewClick('Report')} />}
+                    {currentView === 'quiz' && <QuizView isModal={false} onExpand={() => handleNoteViewClick('Quiz')} />}
                 </div>
                 <div
                     onClick={() => setCurrentView('grid')}
@@ -300,7 +339,7 @@ const StudioPanel: FC<StudioPanelProps> = ({
             {/* Header */}
             <div className="flex items-center justify-between p-4 border-b border-gray-100 shrink-0">
                 <span className="font-semibold text-gray-700 truncate mr-2">Studio</span>
-                <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                <button onClick={handleToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
                     <PanelRightClose size={18} />
                 </button>
             </div>

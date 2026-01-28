@@ -70,5 +70,9 @@ export const TASK_SERVICE_URL = process.env.NEXT_PUBLIC_TASK_SERVICE_URL
 export const CALENDAR_SERVICE_URL = process.env.NEXT_PUBLIC_CALENDAR_SERVICE_URL
   || `${BASE_URL}/calendar`;
 
+// Migration Service - uses /migration/api/* pattern
+export const MIGRATION_SERVICE_URL = process.env.NEXT_PUBLIC_MIGRATION_SERVICE_URL
+  || `${BASE_URL}/migration`;
+
 // API Base URL (for Next.js API routes)
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";

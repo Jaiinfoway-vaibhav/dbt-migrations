@@ -21,6 +21,7 @@ import {
   Trash2,
   Settings2,
   Plug,
+  Database,
 } from "lucide-react";
 import { setSidebarMode } from "@/lib/store/slices/studioLayoutSlice";
 import { useAppDispatch } from "@/lib/store/hooks";
@@ -32,6 +33,7 @@ export type StudioAction =
   | "my-agents"
   | "rag-settings"
   | "integrations"
+  | "database-migration"
   | "ai-day-planner"
   | "ai-meeting-assistant"
   | "ai-calendar-brain"
@@ -88,6 +90,14 @@ const actions: ActionItem[] = [
     label: "Integrations",
     description: "Connect MCP servers & OAuth services",
     color: "emerald",
+    category: "agents",
+  },
+  {
+    id: "database-migration",
+    icon: Database,
+    label: "Database Migration",
+    description: "Migrate MySQL to PostgreSQL with AI assistance",
+    color: "cyan",
     category: "agents",
   },
   {
@@ -265,6 +275,15 @@ const colorMap: Record<string, {
     shadow: "shadow-red-100",
     iconBg: "bg-red-500",
   },
+  emerald: {
+    bg: "bg-emerald-50",
+    bgGradient: "from-emerald-50 to-emerald-100/50",
+    text: "text-emerald-600",
+    hover: "hover:bg-emerald-100",
+    border: "border-emerald-200",
+    shadow: "shadow-emerald-100",
+    iconBg: "bg-emerald-500",
+  },
 };
 
 interface StudioActionsProps {
@@ -372,7 +391,7 @@ export function StudioActions({
                   <AnimatePresence mode="popLayout">
                     {categoryActions.map((action, index) => {
                       const Icon = action.icon;
-                      const colors = colorMap[action.color];
+                      const colors = colorMap[action.color] || colorMap.blue; // Fallback to blue if color not found
                       const isSelected = selectedAction === action.id;
 
                       return (
@@ -498,7 +517,7 @@ export function StudioActions({
                       <div className="grid grid-cols-2 gap-3">
                         {categoryActions.map((action, index) => {
                           const Icon = action.icon;
-                          const colors = colorMap[action.color];
+                          const colors = colorMap[action.color] || colorMap.blue; // Fallback to blue if color not found
                           const isSelected = selectedAction === action.id;
 
                           return (

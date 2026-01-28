@@ -1,4 +1,4 @@
-import { PanelRight, PanelRightClose, Settings, Shield, Database, RefreshCw, Trash2, Loader2, Plus } from "lucide-react";
+import { PanelRight, PanelRightClose, Settings, Shield, Database, RefreshCw, Trash2, Loader2, Plus, ChevronLeft, X } from "lucide-react";
 import { forwardRef, useState, useEffect, useRef, useImperativeHandle } from "react";
 import { SelectedTool } from "../AgentBuilderExplorer";
 import { useUser } from "@clerk/nextjs";
@@ -32,6 +32,7 @@ interface AgentBuilderConfigPanelProps {
     } | null;
     // New props for Edit mode
     initialMetadata?: any; // Make it flexible
+    onBack?: () => void;
 }
 
 // Model options for each provider
@@ -71,6 +72,7 @@ const AgentBuilderConfigPanel = forwardRef<any, AgentBuilderConfigPanelProps>(({
     onToolSelect,
     suggestedAgentConfig,
     initialMetadata,
+    onBack,
 }, ref) => {
     const [showSubagentModal, setShowSubagentModal] = useState(false);
     const [editingSubagent, setEditingSubagent] = useState<SelectedSubagent | null>(null);
@@ -313,13 +315,24 @@ const AgentBuilderConfigPanel = forwardRef<any, AgentBuilderConfigPanelProps>(({
             {/* Header with Tabs */}
             <div className="shrink-0">
                 <div className="flex items-center justify-between p-4 border-b border-gray-100">
-                    <div className="flex items-center gap-2">
-                        <Settings size={18} className="text-indigo-600" />
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                        {onBack && (
+                            <button
+                                onClick={onBack}
+                                className="p-1.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
+                                title="Back to Studio"
+                            >
+                                <ChevronLeft size={18} />
+                            </button>
+                        )}
+                        <Settings size={18} className="text-indigo-600 shrink-0" />
                         <span className="font-semibold text-gray-700 truncate">Agent Settings</span>
                     </div>
-                    <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
-                        <PanelRightClose size={18} />
-                    </button>
+                    {!onBack && (
+                        <button onClick={onToggle} className="p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0">
+                            <PanelRightClose size={18} />
+                        </button>
+                    )}
                 </div>
                 
                 {/* Tab Navigation */}

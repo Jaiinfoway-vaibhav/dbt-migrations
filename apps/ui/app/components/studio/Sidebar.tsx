@@ -18,13 +18,45 @@ import {
     ServerCrash,
     Bot,
     MessageSquare,
-    Clock
+    Clock,
+    ArrowRightLeft
 } from "lucide-react";
 import AgentListPanel from "./AgentListPanel";
 import EditAgentModal from "./EditAgentModal";
 import AgentBuilderExplorer, { SelectedTool, SelectedSubagent } from "./AgentBuilderExplorer";
 import { WEBSOCKET_HTTP_URL } from "@/lib/config/api-urls";
 import AgentBuilderChat from "./AgentBuilderChat";
+import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
+import {
+    selectIsMobile,
+    selectIsSidebarCollapsed,
+    selectSidebarMode,
+    selectDocuments,
+    selectIsUploading,
+    selectUploadProgress,
+    selectSelectedTools,
+    selectSelectedTool,
+    selectSelectedSubagents,
+    selectSuggestedTools,
+    selectIsProcessingChat,
+    selectChatMessages,
+} from "@/lib/store/selectors/studioSelectors";
+import {
+    selectAgentBuilderMessages,
+    selectAgentBuilderIsProcessing,
+} from "@/lib/store/selectors/agentBuilderSelectors";
+import { selectUserId } from "@/lib/store/selectors";
+import {
+    setMobileSidebar,
+    setSidebarCollapsed,
+    setSidebarMode,
+} from "@/lib/store/slices/studioLayoutSlice";
+import {
+    setSelectedTools,
+    setSelectedTool,
+    setSelectedSubagents,
+} from "@/lib/store/slices/studioAgentsSlice";
+import { openModal } from "@/lib/store/slices/studioModalsSlice";
 
 interface UploadProgress {
     filename: string;
@@ -50,69 +82,88 @@ type SidebarMode = "sources" | "create-agent" | "agents" | "conversations";
 
 
 interface SidebarProps {
-    isCollapsed: boolean;
-    onToggle: () => void;
-    sources: Source[];
-    isUploading?: boolean;
-    onAddSource?: () => void;
-    uploadProgress?: UploadProgress[];
     onDeleteSource?: (id: string) => void;
     onClearAll?: () => void;
     onClearKnowledgeBase?: () => Promise<void>;
     stats?: RAGStats | null;
-    mode?: SidebarMode;
-    onModeChange?: (mode: SidebarMode) => void;
-    userId?: string;
     onAgentCreated?: (agentId: string) => void;
     onAgentSelect?: (agentId: string) => void;
-    // Agent builder props
-    selectedTools?: SelectedTool[];
-    onToolsChange?: (tools: SelectedTool[]) => void;
-    selectedTool?: SelectedTool | null;
-    onToolSelect?: (tool: SelectedTool | null) => void;
-    suggestedTools?: SelectedTool[];
-    chatMessages?: Array<{
-        id: string;
-        role: "user" | "assistant";
-        content: string;
-        timestamp: string; // ISO string format for Redux serialization
-        suggestedTools?: SelectedTool[];
-    }>;
     onSendChatMessage?: (message: string) => void;
-    isProcessingChat?: boolean;
-    selectedSubagents?: SelectedSubagent[];
-    onSubagentsChange?: (subagents: SelectedSubagent[]) => void;
     onConversationSelect?: (conversationId: string) => void;
     onNewChat?: () => void;
     refreshTrigger?: number;
+    onOpenMigration?: () => void;
 }
 
 const Sidebar: FC<SidebarProps> = ({
-    isCollapsed,
-    onToggle,
-    sources,
-    isUploading,
-    onAddSource,
-    uploadProgress = [],
     onDeleteSource,
     onClearAll,
     onClearKnowledgeBase,
     stats,
-    mode = "sources",
-    onModeChange,
     onAgentSelect,
-    selectedTools = [],
-    onToolsChange,
-    selectedTool,
-    onToolSelect,
-    suggestedTools = [],
-    chatMessages = [],
     onSendChatMessage,
-    isProcessingChat = false,
-    selectedSubagents = [],
-    onSubagentsChange,
+    onConversationSelect,
     onNewChat,
+    onOpenMigration,
 }) => {
+    const dispatch = useAppDispatch();
+    
+    // Redux selectors
+    const isMobile = useAppSelector(selectIsMobile);
+    const isSidebarCollapsed = useAppSelector(selectIsSidebarCollapsed);
+    const isCollapsed = isMobile ? false : isSidebarCollapsed;
+    const mode = useAppSelector(selectSidebarMode);
+    const documents = useAppSelector(selectDocuments);
+    const sources = documents.map(doc => ({
+        id: doc.id,
+        title: doc.title || doc.filename || 'Untitled',
+        chunks: doc.chunks,
+        status: doc.status || 'done'
+    }));
+    const isUploading = useAppSelector(selectIsUploading);
+    const uploadProgress = useAppSelector(selectUploadProgress);
+    const selectedTools = useAppSelector(selectSelectedTools);
+    const selectedTool = useAppSelector(selectSelectedTool);
+    const suggestedTools = useAppSelector(selectSuggestedTools);
+    const selectedSubagents = useAppSelector(selectSelectedSubagents);
+    const agentBuilderMessages = useAppSelector(selectAgentBuilderMessages);
+    const isProcessingAgentBuilder = useAppSelector(selectAgentBuilderIsProcessing);
+    const isProcessingChat = useAppSelector(selectIsProcessingChat);
+    const chatMessages = useAppSelector(selectChatMessages);
+    
+    // Determine which messages to use based on mode
+    const effectiveChatMessages = mode === "create-agent" ? agentBuilderMessages : chatMessages;
+    const effectiveIsProcessingChat = mode === "create-agent" ? isProcessingAgentBuilder : isProcessingChat;
+    
+    // Handlers that dispatch Redux actions
+    const handleToggle = () => {
+        if (isMobile) {
+            dispatch(setMobileSidebar(false));
+        } else {
+            dispatch(setSidebarCollapsed(!isSidebarCollapsed));
+        }
+    };
+    
+    const handleModeChange = (newMode: SidebarMode) => {
+        dispatch(setSidebarMode(newMode));
+    };
+    
+    const handleAddSource = () => {
+        dispatch(openModal('showUploadModal'));
+    };
+    
+    const handleToolsChange = (tools: SelectedTool[]) => {
+        dispatch(setSelectedTools(tools));
+    };
+    
+    const handleToolSelect = (tool: SelectedTool | null) => {
+        dispatch(setSelectedTool(tool));
+    };
+    
+    const handleSubagentsChange = (subagents: SelectedSubagent[]) => {
+        dispatch(setSelectedSubagents(subagents));
+    };
+    
     const [showClearKBConfirm, setShowClearKBConfirm] = useState(false);
     const [isClearingKB, setIsClearingKB] = useState(false);
     const [showModeDropdown, setShowModeDropdown] = useState(false);
@@ -149,11 +200,11 @@ const Sidebar: FC<SidebarProps> = ({
     if (isCollapsed) {
         return (
             <div className="w-12 bg-white border border-gray-200 rounded-2xl flex flex-col items-center py-4 gap-4 transition-all duration-300 shadow-sm">
-                <button onClick={onToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
+                <button onClick={handleToggle} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
                     <PanelLeft size={20} />
                 </button>
                 {mode === "sources" && (
-                    <button onClick={onAddSource} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
+                    <button onClick={handleAddSource} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg">
                         <Plus size={20} />
                     </button>
                 )}
@@ -175,16 +226,16 @@ const Sidebar: FC<SidebarProps> = ({
     return (
         <div className="w-full h-full bg-white border border-gray-200 rounded-xl md:rounded-2xl flex flex-col transition-all duration-300 overflow-hidden shadow-sm">
             {/* Header */}
-            <div className="flex items-center justify-between p-3 md:p-4 border-b border-gray-100 shrink-0 gap-2">
+            <div className={`flex items-center justify-between p-3 md:p-4 border-b border-gray-100 shrink-0 gap-2 ${mode === "create-agent" ? "hidden" : ""}`}>
                 <div className="flex items-center gap-2 flex-1 min-w-0">
                     {/* Mobile close button - only visible on mobile */}
                     <button
                         onClick={() => {
                             // Switch back to sources mode instead of just closing
-                            if (mode && mode !== "sources" && onModeChange) {
-                                onModeChange("sources");
+                            if (mode && mode !== "sources") {
+                                handleModeChange("sources");
                             } else {
-                                onToggle();
+                                handleToggle();
                             }
                         }}
                         className="md:hidden p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
@@ -192,7 +243,8 @@ const Sidebar: FC<SidebarProps> = ({
                     >
                         <X size={18} />
                     </button>
-                    {/* Mode Selector Dropdown */}
+                    {/* Mode Selector Dropdown - Hidden in create-agent mode */}
+                    {mode !== "create-agent" && (
                     <div className="relative w-fit" ref={dropdownRef}>
                         <button
                             onClick={() => setShowModeDropdown(!showModeDropdown)}
@@ -202,11 +254,6 @@ const Sidebar: FC<SidebarProps> = ({
                                 <>
                                     <BookOpen size={16} className="text-purple-600 shrink-0" />
                                     <span className="font-semibold text-gray-700 truncate text-sm">Sources</span>
-                                </>
-                            ) : mode === "create-agent" ? (
-                                <>
-                                    <Bot size={16} className="text-indigo-600 shrink-0" />
-                                    <span className="font-semibold text-gray-700 truncate text-sm">Create Agent</span>
                                 </>
                             ) : mode === "conversations" ? (
                                 <>
@@ -230,7 +277,7 @@ const Sidebar: FC<SidebarProps> = ({
                             <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-[100] overflow-hidden">
                                 <button
                                     onClick={() => {
-                                        onModeChange?.("sources");
+                                        handleModeChange("sources");
                                         setShowModeDropdown(false);
                                     }}
                                     className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors touch-manipulation ${mode === "sources" ? "bg-purple-50" : ""
@@ -249,27 +296,7 @@ const Sidebar: FC<SidebarProps> = ({
                                 </button>
                                 <button
                                     onClick={() => {
-                                        console.log("on mode change Creating agent", onModeChange);
-                                        onModeChange?.("create-agent");
-                                        setShowModeDropdown(false);
-                                    }}
-                                    className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${mode === "create-agent" ? "bg-indigo-50" : ""
-                                        }`}
-                                >
-                                    <div className={`p-1 md:p-1.5 rounded-lg shrink-0 ${mode === "create-agent" ? "bg-indigo-100" : "bg-gray-100"}`}>
-                                        <Bot size={14} className={`md:w-4 md:h-4 ${mode === "create-agent" ? "text-indigo-600" : "text-gray-600"}`} />
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="font-medium text-xs md:text-sm text-gray-900 truncate">Create Agent</div>
-                                        <div className="text-[10px] md:text-xs text-gray-500 line-clamp-1">Build custom AI agents</div>
-                                    </div>
-                                    {mode === "create-agent" && (
-                                        <CheckCircle size={14} className="md:w-4 md:h-4 text-indigo-600 shrink-0" />
-                                    )}
-                                </button>
-                                <button
-                                    onClick={() => {
-                                        onModeChange?.("agents");
+                                        handleModeChange("agents");
                                         setShowModeDropdown(false);
                                     }}
                                     className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${mode === "agents" ? "bg-blue-50" : ""
@@ -288,7 +315,7 @@ const Sidebar: FC<SidebarProps> = ({
                                 </button>
                                 <button
                                     onClick={() => {
-                                        onModeChange?.("conversations");
+                                        handleModeChange("conversations");
                                         setShowModeDropdown(false);
                                     }}
                                     className={`w-full flex items-center gap-2 md:gap-3 px-3 md:px-4 py-2.5 md:py-3 text-left hover:bg-gray-50 transition-colors border-t border-gray-100 touch-manipulation ${mode === "conversations" ? "bg-green-50" : ""
@@ -308,6 +335,7 @@ const Sidebar: FC<SidebarProps> = ({
                             </div>
                         )}
                     </div>
+                    )}
 
                     {mode === "sources" && stats && (
                         <span className="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded-full flex items-center gap-1 shrink-0">
@@ -326,9 +354,7 @@ const Sidebar: FC<SidebarProps> = ({
                         </button>
                     )}
                 </div>
-                <button onClick={onToggle} className="hidden md:flex p-1.5 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors shrink-0 ml-2">
-                    <PanelLeftClose size={18} />
-                </button>
+            
             </div>
 
             <div className="flex-1 flex flex-col min-h-0">
@@ -346,12 +372,12 @@ const Sidebar: FC<SidebarProps> = ({
                                 }`}>
                                     <AgentBuilderExplorer
                                         selectedTools={selectedTools}
-                                        onToolsChange={onToolsChange || (() => { })}
+                                        onToolsChange={handleToolsChange}
                                         selectedTool={selectedTool}
-                                        onToolSelect={onToolSelect}
+                                        onToolSelect={handleToolSelect}
                                         suggestedTools={suggestedTools}
                                         selectedSubagents={selectedSubagents}
-                                        onSubagentsChange={onSubagentsChange}
+                                        onSubagentsChange={handleSubagentsChange}
                                     />
                                 </div>
                             );
@@ -359,10 +385,12 @@ const Sidebar: FC<SidebarProps> = ({
                         {/* Chat - 65% width */}
                         <div className="flex-1 flex flex-col overflow-hidden">
                             <AgentBuilderChat
-                                messages={chatMessages}
+                                messages={effectiveChatMessages}
                                 onSendMessage={onSendChatMessage || (() => { })}
-                                isProcessing={isProcessingChat}
-                                onToolSuggestion={onToolsChange}
+                                isProcessing={effectiveIsProcessingChat}
+                                onToolSuggestion={handleToolsChange}
+                                onBack={() => handleModeChange("sources")}
+                                onClose={() => handleModeChange("sources")}
                             />
                         </div>
                     </div>
@@ -404,7 +432,7 @@ const Sidebar: FC<SidebarProps> = ({
                             </p>
                         </div>
                         <button
-                            onClick={onAddSource}
+                            onClick={handleAddSource}
                             className="flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-700 text-white rounded-full py-2.5 px-6 text-sm font-medium transition-all shadow-lg shadow-purple-500/20"
                         >
                             <Upload size={16} />
@@ -418,7 +446,7 @@ const Sidebar: FC<SidebarProps> = ({
                     <div className="p-4 flex flex-col gap-4 overflow-y-auto min-h-0">
                         {/* Add sources button */}
                         <button
-                            onClick={onAddSource}
+                            onClick={handleAddSource}
                             className="flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-700 text-white rounded-full py-2.5 px-4 text-sm font-medium transition-all shadow-sm shrink-0"
                         >
                             <Plus size={18} />

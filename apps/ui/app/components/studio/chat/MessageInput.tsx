@@ -207,7 +207,7 @@ export const MessageInput: FC<MessageInputProps> = ({
                     )}
                     
                     {/* Textarea Container */}
-                    <div className="flex-1 relative">
+                    <div className="flex-1 relative flex items-center">
                         <textarea
                             ref={inputRef}
                             value={input}
@@ -218,7 +218,7 @@ export const MessageInput: FC<MessageInputProps> = ({
                                     ? "Processing documents..."
                                     : selectedAgentMetadata?.inputPlaceholder || "Ask anything... (Shift+Enter for new line)"
                             }
-                            className="w-full bg-gray-50 border border-gray-200 rounded-xl md:rounded-2xl py-3 md:py-3.5 pl-4 md:pl-5 pr-24 md:pr-32 text-sm md:text-base outline-none transition-all focus:bg-white focus:ring-2 focus:ring-purple-500/20 focus:border-purple-400 focus:shadow-lg focus:shadow-purple-500/5 disabled:opacity-50 disabled:cursor-not-allowed resize-none leading-relaxed"
+                            className="w-full bg-gray-50 border border-gray-200 rounded-xl md:rounded-2xl py-3 md:py-3.5 pl-4 md:pl-5 pr-24 md:pr-32 text-sm md:text-base outline-none transition-all focus:bg-white focus:ring-2 focus:ring-purple-500/20 focus:border-purple-400 focus:shadow-lg focus:shadow-purple-500/5 disabled:opacity-50 disabled:cursor-not-allowed resize-none leading-relaxed [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
                             disabled={isDisabled}
                             rows={1}
                             style={{
@@ -229,7 +229,7 @@ export const MessageInput: FC<MessageInputProps> = ({
                         />
                         
                         {/* Action Buttons - Positioned inside textarea area */}
-                        <div className="absolute right-2 md:right-3 bottom-2 md:bottom-2.5 flex items-center gap-1.5 md:gap-2">
+                        <div className="absolute right-2 md:right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 md:gap-x-2">
                             {/* Microphone Button */}
                             <button
                                 onClick={isRecording ? stopRecording : startRecording}

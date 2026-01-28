@@ -89,6 +89,11 @@ SERVICES = {
         "type": "python",
         "service_name": "knowledge-graph",
     },
+    "migration": {
+        "command": ["node", "scripts/run-python-service.js", "migration"],
+        "type": "python",
+        "service_name": "migration",
+    },
 }
 
 

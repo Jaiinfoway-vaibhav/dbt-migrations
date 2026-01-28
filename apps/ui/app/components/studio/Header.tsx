@@ -6,25 +6,20 @@ import { useRouter } from "next/navigation";
 import { Share2, Settings, Grid3X3, Plus, Plug, ChevronLeft, Menu, PanelRight, Users, Sparkles, FileText, Network, MessageSquare, History, ChevronDown, Loader2 } from "lucide-react";
 import NotificationCenter from "./NotificationCenter";
 import IntegrationsPanel from "./IntegrationsPanel";
+import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
+import { selectNotebookTitle, selectShowMobileSidebar, selectShowMobileStudio } from "@/lib/store/selectors/studioSelectors";
+import { selectUserId } from "@/lib/store/selectors";
+import { setMobileSidebar, setMobileStudio } from "@/lib/store/slices/studioLayoutSlice";
+import { openModal } from "@/lib/store/slices/studioModalsSlice";
 
 interface HeaderProps {
-    title?: string;
     onCreateNotebook?: () => void;
-    onShare?: () => void;
-    onOpenBriefing?: () => void;
-    onMeetings?: () => void;
     onDocumentHistory?: () => void;
     onMindMapHistory?: () => void;
-    currentUserId?: string;
     onConversationSelect?: (conversationId: string) => void;
-    onMobileSidebarToggle?: () => void;
-    onMobileStudioToggle?: () => void;
-    showMobileSidebar?: boolean;
-    showMobileStudio?: boolean;
     // Chat session management
     onNewChat?: () => void;
     onViewChatHistory?: () => void;
-    currentSessionTitle?: string;
     // Recording state for persistent indicator
     recordingState?: {
         isRecording: boolean;
@@ -36,24 +31,44 @@ interface HeaderProps {
 }
 
 const Header = ({
-    title = "Intellibooks Studio",
     onCreateNotebook,
-    onShare,
-    onOpenBriefing,
-    onMeetings,
     onDocumentHistory,
     onMindMapHistory,
-    currentUserId,
     onConversationSelect,
-    onMobileSidebarToggle,
-    onMobileStudioToggle,
-    showMobileSidebar,
-    showMobileStudio,
     onNewChat,
     onViewChatHistory,
-    currentSessionTitle,
     recordingState
 }: HeaderProps) => {
+    const dispatch = useAppDispatch();
+    
+    // Redux selectors
+    const title = useAppSelector(selectNotebookTitle) || "Intellibooks Studio";
+    const currentSessionTitle = useAppSelector(selectNotebookTitle) || "New Chat";
+    const currentUserId = useAppSelector(selectUserId);
+    const showMobileSidebar = useAppSelector(selectShowMobileSidebar);
+    const showMobileStudio = useAppSelector(selectShowMobileStudio);
+    
+    // Handlers that dispatch Redux actions
+    const handleShare = () => {
+        dispatch(openModal('showShareModal'));
+    };
+    
+    const handleOpenBriefing = () => {
+        dispatch(openModal('showDailyBriefing'));
+    };
+    
+    const handleMeetings = () => {
+        dispatch(openModal('showMeetingsModal'));
+    };
+    
+    const handleMobileSidebarToggle = () => {
+        dispatch(setMobileSidebar(!showMobileSidebar));
+    };
+    
+    const handleMobileStudioToggle = () => {
+        dispatch(setMobileStudio(!showMobileStudio));
+    };
+    
     const [showIntegrations, setShowIntegrations] = useState(false);
     const [showChatDropdown, setShowChatDropdown] = useState(false);
     const chatDropdownRef = useRef<HTMLDivElement>(null);
@@ -75,15 +90,13 @@ const Header = ({
             <header className="flex items-center justify-between px-2 min-[375px]:px-2.5 sm:px-3 md:px-6 py-2 min-[375px]:py-2.5 sm:py-3 bg-white/80 backdrop-blur-xl border-b border-gray-200/50 shrink-0 relative z-40 gap-1 min-[375px]:gap-1.5 sm:gap-2">
                 <div className="flex items-center gap-1.5 min-[375px]:gap-2 sm:gap-2.5 md:gap-4 flex-1 min-w-0 overflow-hidden">
                     {/* Mobile menu button */}
-                    {onMobileSidebarToggle && (
-                        <button
-                            onClick={onMobileSidebarToggle}
-                            className="md:hidden p-1.5 min-[375px]:p-2 hover:bg-gray-100 rounded-lg transition-colors shrink-0 flex items-center justify-center"
-                            aria-label="Toggle sidebar"
-                        >
-                            <Menu className="w-4 h-4 min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5 text-gray-600" />
-                        </button>
-                    )}
+                    <button
+                        onClick={handleMobileSidebarToggle}
+                        className="md:hidden p-1.5 min-[375px]:p-2 hover:bg-gray-100 rounded-lg transition-colors shrink-0 flex items-center justify-center"
+                        aria-label="Toggle sidebar"
+                    >
+                        <Menu className="w-4 h-4 min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5 text-gray-600" />
+                    </button>
                     <button
                         onClick={() => router.push("/dashboard")}
                         className="hidden md:flex p-2 hover:bg-gray-100 rounded-lg transition-colors shrink-0"
@@ -170,7 +183,7 @@ const Header = ({
                     </button>
 
                     <button
-                        onClick={onMeetings}
+                        onClick={handleMeetings}
                         className="flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors relative shrink-0 h-[32px] min-[375px]:h-[36px] sm:h-auto w-[32px] min-[375px]:w-[36px] sm:w-auto"
                         title="Meetings"
                         aria-label="Meetings"
@@ -208,15 +221,13 @@ const Header = ({
                     )}
                     
                     {/* Mobile Studio toggle */}
-                    {onMobileStudioToggle && (
-                        <button
-                            onClick={onMobileStudioToggle}
-                            className="md:hidden flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0 h-[32px] min-[375px]:h-[36px] w-[32px] min-[375px]:w-[36px]"
-                            aria-label="Toggle studio"
-                        >
-                            <PanelRight className="w-4 h-4 min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5" />
-                        </button>
-                    )}
+                    <button
+                        onClick={handleMobileStudioToggle}
+                        className="md:hidden flex items-center justify-center p-1.5 min-[375px]:p-2 sm:p-2.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors shrink-0 h-[32px] min-[375px]:h-[36px] w-[32px] min-[375px]:w-[36px]"
+                        aria-label="Toggle studio"
+                    >
+                        <PanelRight className="w-4 h-4 min-[375px]:w-[18px] min-[375px]:h-[18px] sm:w-5 sm:h-5" />
+                    </button>
 
                     <div className="shrink-0">
                         <NotificationCenter 

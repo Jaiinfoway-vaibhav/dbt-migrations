@@ -16,6 +16,7 @@ import {
   selectShowDailyBriefing,
   selectShowMeetingsModal,
   selectShowCustomization,
+  selectShowMigrationModal,
   selectCustomizationType,
   selectAudioConfig,
   selectVideoConfig,
@@ -46,6 +47,7 @@ import { MeetingsModal } from "@/components/chat/MeetingsModal";
 import { createContentHandlers } from '@/lib/handlers/studio-content-handlers';
 import { useStudioDocuments } from '@/lib/hooks/use-studio-documents';
 import { selectUser } from '@/lib/store/selectors';
+import MigrationModal from "./MigrationModal";
 
 interface ModalsContainerProps {
   onQuery?: (query: string, documentId?: string | null) => void;
@@ -94,6 +96,7 @@ const ModalsContainer: FC<ModalsContainerProps> = ({
   const showDailyBriefing = useAppSelector(selectShowDailyBriefing);
   const showMeetingsModal = useAppSelector(selectShowMeetingsModal);
   const showCustomization = useAppSelector(selectShowCustomization);
+  const showMigrationModal = useAppSelector(selectShowMigrationModal);
   const customizationType = useAppSelector(selectCustomizationType);
   const audioConfig = useAppSelector(selectAudioConfig);
   const videoConfig = useAppSelector(selectVideoConfig);
@@ -230,6 +233,15 @@ const ModalsContainer: FC<ModalsContainerProps> = ({
           currentSessionId={currentSessionId}
           onSessionUpdate={onSessionUpdate}
           recordingState={recordingState}
+        />
+      )}
+
+      {showMigrationModal && (
+        <MigrationModal
+          isOpen={showMigrationModal}
+          onClose={() => dispatch(closeModal('showMigrationModal'))}
+          userId={currentUserId}
+          sessionId={currentSessionId || undefined}
         />
       )}
     </>

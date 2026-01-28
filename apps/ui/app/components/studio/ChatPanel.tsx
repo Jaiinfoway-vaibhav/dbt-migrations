@@ -7,14 +7,22 @@ import DatabaseConfigModal from "./DatabaseConfigModal";
 import { AIContextCard } from "@/components/ai/AIContextCard";
 import type { AIContext } from "@/lib/ai-features/types";
 import { ActionHandlers } from "@/lib/ai-features/actionHandlers";
-import { useAppSelector } from "@/lib/store/hooks";
+import { useAppSelector, useAppDispatch } from "@/lib/store/hooks";
 import { 
     selectActiveSessionGlobalChat, 
     selectActiveSessionId, 
     selectChatMessagesForAgent,
     selectSelectedAgentId,
-    selectUseStaleData
+    selectUseStaleData,
+    selectDocuments,
+    selectIsUploading,
+    selectCurrentSessionId,
+    selectShareToken,
+    selectIsSharedSession,
+    selectUserConversationRole,
 } from "@/lib/store/selectors/studioSelectors";
+import { selectUserId } from "@/lib/store/selectors";
+import { openModal } from "@/lib/store/slices/studioModalsSlice";
 
 interface Message {
     id: string;
@@ -36,18 +44,13 @@ interface RAGStats {
 }
 
 interface ChatPanelProps {
-    hasSources: boolean;
-    onUploadClick?: () => void;
-    isUploading?: boolean;
     messages?: Message[]; // For shared conversations only
     onSendMessage?: (message: string) => void;
-    onShareClick?: () => void;
     isQuerying?: boolean;
     stats?: RAGStats | null;
     useWebSocket?: boolean;
-    sessionId?: string;
     readOnly?: boolean;
-    selectedAgentId?: string;
+    selectedAgentId?: string; // Override Redux selectedAgentId if provided
     allowFileUpload?: boolean;
     allowedFileTypes?: string[];
     onFileSelect?: (file: File) => void;
@@ -55,15 +58,11 @@ interface ChatPanelProps {
     aiContext?: AIContext | null;
     onDismissAIContext?: () => void;
     isStudio?: boolean;
-    userId?: string;
+    userId?: string; // Override Redux userId if provided
     onSessionSelect?: (sessionId: string) => void;
     onNewSession?: () => void;
     onSessionDelete?: (sessionId: string) => Promise<void>;
-    // Shared session props
-    isShared?: boolean; // Whether this is a shared session
-    shareToken?: string; // Share token if viewing via public link
-    userRole?: "owner" | "editor" | "viewer"; // User's role for this session
-    currentUserId?: string; // Current user's ID for message attribution
+    currentUserId?: string; // Override for message attribution
 }
 
 // Helper to check if session is UUID (shared conversation)
@@ -108,17 +107,13 @@ const sortMessages = (messages: Message[]): Message[] => {
 };
 
 const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof useWebSocketContext> | null }> = ({
-    hasSources,
-    isUploading,
     onSendMessage,
-    onShareClick,
     isQuerying: externalIsQuerying = false,
     stats,
     useWebSocket = true,
     wsContext = null,
     readOnly = false,
-    sessionId,
-    selectedAgentId,
+    selectedAgentId: propSelectedAgentId,
     allowFileUpload = false,
     allowedFileTypes = [],
     onFileSelect,
@@ -126,16 +121,14 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     aiContext = null,
     onDismissAIContext,
     isStudio = false,
-    userId,
+    userId: propUserId,
     onSessionSelect,
     onNewSession,
     onSessionDelete,
-    isShared = false,
-    shareToken,
-    userRole,
-    currentUserId,
+    currentUserId: propCurrentUserId,
     messages: externalMessages, // Messages prop from parent (e.g., share page)
 }) => {
+    const dispatch = useAppDispatch();
     const [input, setInput] = useState("");
     const [isTranscribing, setIsTranscribing] = useState(false);
     const [isDatabaseConfigOpen, setIsDatabaseConfigOpen] = useState(false);
@@ -144,16 +137,35 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
     const inputRef = useRef<HTMLTextAreaElement>(null);
 
     // Redux selectors
+    const documents = useAppSelector(selectDocuments);
+    const hasSources = documents.length > 0;
+    const isUploading = useAppSelector(selectIsUploading);
+    const reduxSessionId = useAppSelector(selectCurrentSessionId);
     const reduxSelectedAgentId = useAppSelector(selectSelectedAgentId);
+    const reduxUserId = useAppSelector(selectUserId);
+    const shareToken = useAppSelector(selectShareToken);
+    const isShared = useAppSelector(selectIsSharedSession);
+    const userRole = useAppSelector(selectUserConversationRole);
     const useStaleData = useAppSelector(selectUseStaleData);
-    const effectiveSelectedAgentId = selectedAgentId || reduxSelectedAgentId;
+    
+    // Effective values (props override Redux)
+    const effectiveSelectedAgentId = propSelectedAgentId || reduxSelectedAgentId;
+    const effectiveUserId = propCurrentUserId || propUserId || reduxUserId;
+    const sessionId = reduxSessionId;
+    
     const globalChatMessages = useAppSelector(selectActiveSessionGlobalChat);
     const agentChatMessages = useAppSelector(selectChatMessagesForAgent(effectiveSelectedAgentId));
+    
+    // Handlers that dispatch Redux actions
+    const handleUploadClick = () => {
+        dispatch(openModal('showUploadModal'));
+    };
+    
+    const handleShareClick = () => {
+        dispatch(openModal('showShareModal'));
+    };
     // Determine which messages to use
     const reduxMessages = effectiveSelectedAgentId ? agentChatMessages : globalChatMessages;
-    
-    // Determine effective user ID for message attribution
-    const effectiveUserId = currentUserId || userId;
     
     // WebSocket state
     const shouldUseWebSocket = useWebSocket && wsContext !== null;
@@ -318,7 +330,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
         } else if (onSendMessage) {
             onSendMessage(trimmedInput);
         }
-    }, [input, isQuerying, shouldUseWebSocket, wsContext, selectedAgentId, onSendMessage, useStaleData, isShared, effectiveUserId]);
+    }, [input, isQuerying, shouldUseWebSocket, wsContext, effectiveSelectedAgentId, onSendMessage, useStaleData, isShared, effectiveUserId]);
 
     // Handle query click
     const handleQueryClick = useCallback((query: string) => {
@@ -345,13 +357,13 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
         if (!trimmed) return;
 
         if (shouldUseWebSocket && wsContext) {
-            wsContext.sendMessage(trimmed, effectiveSessionId || undefined, selectedAgentId ? { agent_id: selectedAgentId, use_stale_data: useStaleData } : { use_stale_data: useStaleData });
+            wsContext.sendMessage(trimmed, effectiveSessionId || undefined, effectiveSelectedAgentId ? { agent_id: effectiveSelectedAgentId, use_stale_data: useStaleData } : { use_stale_data: useStaleData });
             setInput("");
         } else if (onSendMessage) {
             onSendMessage(trimmed);
             setInput("");
         }
-    }, [shouldUseWebSocket, wsContext, effectiveSessionId, selectedAgentId, onSendMessage]);
+    }, [shouldUseWebSocket, wsContext, effectiveSessionId, effectiveSelectedAgentId, onSendMessage, useStaleData]);
 
     const showEmptyState = messages.length === 0;
     const isConnected = shouldUseWebSocket 
@@ -363,7 +375,7 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             <ChatHeader
                 stats={stats}
                 isConnected={wsIsConnected}
-                onShareClick={onShareClick}
+                onShareClick={handleShareClick}
                 onDatabaseConfigClick={() => setIsDatabaseConfigOpen(true)}
                 readOnly={readOnly || (isShared && userRole === "viewer")}
                 isStudio={isStudio}
@@ -382,12 +394,12 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
             )}
 
             {/* Share Panel - for shared sessions */}
-            {isShared && effectiveSessionId && userId && userRole && (
+            {isShared && effectiveSessionId && effectiveUserId && userRole && (
                 <SharePanel
                     isOpen={isSharePanelOpen}
                     onClose={() => setIsSharePanelOpen(false)}
                     sessionId={effectiveSessionId}
-                    userId={userId}
+                    userId={effectiveUserId}
                     userRole={userRole}
                     shareToken={shareToken}
                 />
@@ -455,16 +467,14 @@ const ChatPanelInternal: FC<ChatPanelProps & { wsContext?: ReturnType<typeof use
 };
 
 const ChatPanel: FC<ChatPanelProps> = (props) => {
-    const { useWebSocket = true, selectedAgentId } = props;
+    const { useWebSocket = true } = props;
     const wsContextRaw = useWebSocketContext();
     const wsContext = useWebSocket ? wsContextRaw : null;
 
     return (
         <ChatPanelInternal 
             {...props} 
-            selectedAgentId={selectedAgentId} 
             wsContext={wsContext} 
-            sessionId={props.sessionId} 
         />
     );
 };

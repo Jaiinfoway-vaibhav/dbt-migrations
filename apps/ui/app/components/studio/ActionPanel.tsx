@@ -34,12 +34,15 @@ import {
   Eye,
   Settings2,
   Plug,
+  Database,
 } from "lucide-react";
 import MCPConnectionManager from "./MCPConnectionManager";
 import { useAIOrchestrator } from "@/lib/ai-features/useAIOrchestrator";
 import type { AIFeatureType } from "@/lib/ai-features/types";
 import { useUser } from '@clerk/nextjs';
 import { RAG_SERVICE_URL } from "@/lib/config/api-urls";
+import { useAppDispatch } from "@/lib/store/hooks";
+import { openModal } from "@/lib/store/slices/studioModalsSlice";
 
 interface ActionPanelProps {
   action: StudioAction;
@@ -753,6 +756,25 @@ export function ActionPanel({
                 server: t.server || "custom",
               }))}
             />
+          </div>
+        );
+
+      case "database-migration":
+        return (
+          <div className="space-y-3 h-full bg-gradient-to-b from-cyan-50/50 to-white p-4 rounded-lg overflow-auto">
+            <div className="flex items-center gap-2 pb-2 border-b border-gray-200">
+              <Database className="w-5 h-5 text-cyan-600" />
+              <h3 className="text-base font-bold text-gray-900">Database Migration</h3>
+            </div>
+            <p className="text-sm text-gray-600 mb-4">
+              Migrate your MySQL database to PostgreSQL with AI-powered assistance. The agent will help you through the process.
+            </p>
+            <div className="bg-white p-6 rounded-lg border border-gray-200">
+              <p className="text-sm text-gray-700 mb-4">
+                Click the button below to open the migration wizard and start migrating your database.
+              </p>
+              <OpenMigrationButton />
+            </div>
           </div>
         );
 

@@ -401,6 +401,22 @@ async def list_user_agents(user_id: str) -> List[Dict[str, Any]]:
                 )
             except Exception:
                 logger.warning("Failed to log list_user_agents debug payload to MLflow: %s", str(e))
+        # Add default/system agents available to all users
+        try:
+            from .default_agents import get_default_agents
+            default_agents = get_default_agents()
+            
+            # Add default agents to the result
+            # Mark them as not owned by the user
+            for default_agent in default_agents:
+                default_agent["is_owner"] = False
+                default_agent["is_reused"] = False
+            
+            agents.extend(default_agents)
+            logger.info(f"✅ [list_user_agents] Added {len(default_agents)} default agents to result")
+        except Exception as e:
+            logger.warning(f"Failed to add default agents: {e}")
+        
         return agents
     except Exception as e:
         logger.error(f"❌ [list_user_agents] Error executing main query: {e}", exc_info=True)

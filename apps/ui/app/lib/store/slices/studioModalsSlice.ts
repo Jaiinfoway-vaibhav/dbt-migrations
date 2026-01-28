@@ -14,6 +14,7 @@ export interface StudioModalsState {
   showDailyBriefing: boolean;
   showMeetingsModal: boolean;
   showCustomization: boolean;
+  showMigrationModal: boolean;
   customizationType: string;
   pendingGeneration: string | undefined;
   audioConfig: any | null;
@@ -36,6 +37,7 @@ const initialState: StudioModalsState = {
   showDailyBriefing: false,
   showMeetingsModal: false,
   showCustomization: false,
+  showMigrationModal: false,
   customizationType: '',
   pendingGeneration: undefined,
   audioConfig: null,
@@ -57,7 +59,8 @@ type ModalName =
   | 'showShareModal'
   | 'showDailyBriefing'
   | 'showMeetingsModal'
-  | 'showCustomization';
+  | 'showCustomization'
+  | 'showMigrationModal';
 
 const studioModalsSlice = createSlice({
   name: 'studioModals',
@@ -105,6 +108,7 @@ const studioModalsSlice = createSlice({
       state.showDailyBriefing = false;
       state.showMeetingsModal = false;
       state.showCustomization = false;
+      state.showMigrationModal = false;
       state.customizationType = '';
       state.pendingGeneration = undefined;
     },

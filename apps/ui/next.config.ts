@@ -60,6 +60,11 @@ const nextConfig: NextConfig = {
         source: '/mcp/api/:path*',
         destination: 'http://localhost:8005/api/:path*',
       },
+      // Migration Service API: /migration/api/* → localhost:8011/api/* (strip /migration prefix)
+      {
+        source: '/migration/api/:path*',
+        destination: 'http://localhost:8011/api/:path*',
+      },
       // RAG Service API (direct): /api/rag/* → localhost:8002/api/rag/*
       {
         source: '/api/rag/:path*',

@@ -9,6 +9,7 @@
     "daily-briefing": 8008,
     "intelligence-engine": 8016,
     "communication-service": 8010,
+    "migration": 8011,
     "knowledge-graph": 8020,
     "activity-hub": 8021
   },
