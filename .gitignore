@@ -135,3 +135,7 @@ chroma_db/
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Environment backup files
+*.env.backup*
+env.backup*
