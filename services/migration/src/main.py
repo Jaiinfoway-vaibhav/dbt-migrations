@@ -795,22 +795,55 @@ async def create_dbt_pull_request(migration_id: str, request: Dict[str, Any]):
         if not Path(project_path).exists():
             raise HTTPException(status_code=404, detail="DBT project not found")
         
+        # Check GitHub configuration
+        github_token = os.getenv("GITHUB_TOKEN")
+        github_owner = os.getenv("GITHUB_REPO_OWNER")
+        github_repo = os.getenv("GITHUB_REPO_NAME")
+        
+        logger.info(f"GitHub config: token={'set' if github_token else 'NOT SET'}, owner={github_owner}, repo={github_repo}")
+        
+        if not github_token:
+            raise HTTPException(status_code=400, detail="GITHUB_TOKEN environment variable is not set")
+        if not github_owner or not github_repo:
+            raise HTTPException(status_code=400, detail="GITHUB_REPO_OWNER and GITHUB_REPO_NAME must be set")
+        
         git_integration = DBTGitIntegration(
             project_path=str(project_path),
-            github_token=os.getenv("GITHUB_TOKEN"),
-            repo_owner=os.getenv("GITHUB_REPO_OWNER"),
-            repo_name=os.getenv("GITHUB_REPO_NAME"),
+            github_token=github_token,
+            repo_owner=github_owner,
+            repo_name=github_repo,
         )
         
         title = request.get("title", f"DBT changes for migration {migration_id}")
         description = request.get("description", "")
         
+        # Initialize repository if needed
+        init_result = git_integration.init_repository()
+        logger.info(f"Repository init result: {init_result}")
+        
         # Create a branch for this migration
         branch_name = f"migration/{migration_id}"
-        git_integration.create_branch(branch_name)
+        branch_result = git_integration.create_branch(branch_name)
+        logger.info(f"Branch creation result: {branch_result}")
         
-        # Push the branch (if remote is configured)
+        if not branch_result.get("success"):
+            raise HTTPException(status_code=500, detail=f"Failed to create branch: {branch_result.get('error')}")
+        
+        # Commit any uncommitted changes
+        status = git_integration.get_status()
+        if status.get("has_changes"):
+            logger.info(f"Committing uncommitted changes: {status.get('modified_files')}, {status.get('untracked_files')}")
+            commit_result = git_integration.commit_changes(f"DBT changes for migration {migration_id}")
+            logger.info(f"Commit result: {commit_result}")
+        
+        # Push the branch
         push_result = git_integration.push_branch(branch_name)
+        logger.info(f"Push result: {push_result}")
+        
+        if not push_result.get("success"):
+            error_msg = push_result.get("error", "Unknown push error")
+            logger.error(f"Failed to push branch: {error_msg}")
+            raise HTTPException(status_code=500, detail=f"Failed to push branch: {error_msg}")
         
         # Create PR via GitHub API
         pr_body = description or f"""## Migration PR

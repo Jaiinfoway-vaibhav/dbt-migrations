@@ -226,18 +226,38 @@ profiles/profiles.yml
         Returns:
             Result dict
         """
-        # Checkout the source branch
+        # Check if branch already exists
+        branch_check = self._run_git("rev-parse", "--verify", branch_name)
+        if branch_check.returncode == 0:
+            # Branch exists, just checkout
+            result = self._run_git("checkout", branch_name)
+            if result.returncode == 0:
+                logger.info(f"Checked out existing branch: {branch_name}")
+                return {"success": True, "branch": branch_name}
+        
+        # Get current branch to see if we have any commits
+        current_branch = self._run_git("rev-parse", "--abbrev-ref", "HEAD")
+        
+        # Try to checkout the source branch
         checkout_result = self._run_git("checkout", from_branch)
         if checkout_result.returncode != 0:
             # Try master if main doesn't exist
             checkout_result = self._run_git("checkout", "master")
             if checkout_result.returncode != 0:
-                return {"success": False, "error": f"Could not checkout {from_branch}"}
+                # Neither main nor master exists - we're probably on a fresh repo
+                # Just create the branch from current state
+                logger.warning(f"Could not checkout {from_branch} or master, creating branch from current state")
 
         # Create and checkout new branch
         result = self._run_git("checkout", "-b", branch_name)
         
         if result.returncode != 0:
+            # Branch might already exist, try just checking out
+            if "already exists" in result.stderr:
+                checkout_result = self._run_git("checkout", branch_name)
+                if checkout_result.returncode == 0:
+                    logger.info(f"Checked out existing branch: {branch_name}")
+                    return {"success": True, "branch": branch_name}
             return {"success": False, "error": result.stderr}
 
         logger.info(f"Created branch: {branch_name}")
@@ -311,37 +331,52 @@ profiles/profiles.yml
             branch_result = self._run_git("rev-parse", "--abbrev-ref", "HEAD")
             branch_name = branch_result.stdout.strip()
 
+        logger.info(f"Attempting to push branch '{branch_name}' to remote '{remote}'")
+        logger.info(f"GitHub config: owner={self.repo_owner}, repo={self.repo_name}, token={'set' if self.github_token else 'NOT SET'}")
+
+        if not self.github_token:
+            logger.error("GITHUB_TOKEN is not set - push will likely fail")
+            return {"success": False, "error": "GITHUB_TOKEN environment variable is not set"}
+        
+        if not self.repo_owner or not self.repo_name:
+            logger.error("GITHUB_REPO_OWNER or GITHUB_REPO_NAME is not set")
+            return {"success": False, "error": "GitHub repository not configured (GITHUB_REPO_OWNER and GITHUB_REPO_NAME required)"}
+
         # Check if remote exists, if not configure it
         remote_result = self._run_git("remote", "get-url", remote)
-        if remote_result.returncode != 0 and self.repo_owner and self.repo_name:
+        if remote_result.returncode != 0:
             # Configure the remote with token for authentication
-            if self.github_token:
-                remote_url = f"https://{self.github_token}@github.com/{self.repo_owner}/{self.repo_name}.git"
-            else:
-                remote_url = f"https://github.com/{self.repo_owner}/{self.repo_name}.git"
-            logger.info(f"Configuring remote {remote} -> https://github.com/{self.repo_owner}/{self.repo_name}.git")
+            remote_url = f"https://{self.github_token}@github.com/{self.repo_owner}/{self.repo_name}.git"
+            logger.info(f"Adding remote {remote} -> https://github.com/{self.repo_owner}/{self.repo_name}.git (with token)")
             add_result = self._run_git("remote", "add", remote, remote_url)
             if add_result.returncode != 0:
-                logger.warning(f"Could not add remote: {add_result.stderr}")
-        elif remote_result.returncode == 0 and self.github_token:
-            # Update existing remote URL to include token if not already
+                logger.error(f"Could not add remote: {add_result.stderr}")
+                return {"success": False, "error": f"Failed to add remote: {add_result.stderr}"}
+        else:
+            # Update existing remote URL to include token
             current_url = remote_result.stdout.strip()
-            if "github.com" in current_url and self.github_token not in current_url:
+            logger.info(f"Remote already exists with URL: {current_url[:50]}...")
+            if "github.com" in current_url:
                 new_url = f"https://{self.github_token}@github.com/{self.repo_owner}/{self.repo_name}.git"
+                logger.info(f"Updating remote URL to include token")
                 self._run_git("remote", "set-url", remote, new_url)
 
+        # First push attempt
+        logger.info(f"Running: git push -u {remote} {branch_name}")
         result = self._run_git("push", "-u", remote, branch_name)
         
         if result.returncode != 0:
-            # If push fails, it might be auth issue or branch doesn't exist on remote
-            # Try force pushing to create the branch
-            logger.warning(f"Push failed, trying with --force: {result.stderr}")
+            logger.warning(f"Initial push failed: {result.stderr}")
+            
+            # If push fails, try force pushing to create the branch
+            logger.info(f"Retrying with --force")
             result = self._run_git("push", "-u", "--force", remote, branch_name)
             
             if result.returncode != 0:
+                logger.error(f"Force push also failed: {result.stderr}")
                 return {"success": False, "error": result.stderr}
 
-        logger.info(f"Pushed branch: {branch_name} to {remote}")
+        logger.info(f"Successfully pushed branch: {branch_name} to {remote}")
         
         return {"success": True, "branch": branch_name, "remote": remote}
 
